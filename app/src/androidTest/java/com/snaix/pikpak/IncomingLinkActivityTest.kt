@@ -14,9 +14,12 @@ import android.view.View
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.inspector.WindowInspector
+import android.widget.Button
 import android.widget.EditText
 import android.widget.PopupWindow
 import android.widget.TextView
+import androidx.core.view.allViews
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -46,6 +49,45 @@ class IncomingLinkActivityTest {
 
     @Test
     fun sharedFolderLinkRequiresANewerCoreWithoutOpeningTheRoot() = verifySharedFolderLink(supported = false)
+
+    @Test
+    fun loginUtilityButtonsHaveSpaceBetweenThem() {
+        val app = instrumentation.targetContext.applicationContext as Application
+        val id = UUID.randomUUID().toString()
+        WorkspaceFixtureApplication(app).use { fixture ->
+            val callbacks = fixtureCallbacks(id, AtomicReference<MainActivity>()) {
+                CloudModel(fixture, object : Gateway {
+                    override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
+                        check(operation == "init")
+                        return false
+                    }
+                })
+            }
+            val intent = Intent(app, MainActivity::class.java).putExtra("fixtureId", id)
+            main { app.registerActivityLifecycleCallbacks(callbacks) }
+            try {
+                launchFixtureActivity(MainActivity::class.java, intent).use { screen ->
+                    val layout = CountDownLatch(1)
+                    val buttons = screen.onActivity { activity ->
+                        activity.showFixture(activity.model, signedIn = false)
+                        val titles = listOf(activity.getString(R.string.ui_local_gcid), activity.getString(R.string.ui_appearance))
+                        activity.window.decorView.allViews.filterIsInstance<Button>()
+                            .filter { it.text.toString() in titles }.toList().also {
+                                assertEquals(2, it.size)
+                                it.last().doOnLayout { layout.countDown() }
+                            }
+                    }
+                    assertTrue("Login buttons were laid out", layout.await(5, TimeUnit.SECONDS))
+                    screen.onActivity {
+                        val (left, right) = buttons.sortedBy { button -> button.left }
+                        assertEquals(it.dp(8), right.left - left.right)
+                    }
+                }
+            } finally {
+                main { app.unregisterActivityLifecycleCallbacks(callbacks) }
+            }
+        }
+    }
 
     private fun verifySharedFolderLink(supported: Boolean) {
         val app = instrumentation.targetContext.applicationContext as Application

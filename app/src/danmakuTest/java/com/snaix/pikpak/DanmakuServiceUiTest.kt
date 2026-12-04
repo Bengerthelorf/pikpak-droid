@@ -1,13 +1,17 @@
 package com.snaix.pikpak
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ListView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.appcompat.widget.Toolbar
@@ -15,6 +19,8 @@ import androidx.core.view.allViews
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -31,6 +37,49 @@ import kotlin.concurrent.thread
 @OptIn(UnstableApi::class)
 @SdkSuppress(minSdkVersion = 29)
 class DanmakuServiceUiTest {
+    @Test fun settingsAndPlayerUseTheSameDisplayOptions() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val context = instrument.targetContext
+        val prefs = context.danmakuPreferences()
+        val oldOpacity = prefs.all["opacity"] as? Int
+        fun opacityDialog(): Pair<View, SeekBar> {
+            val label = context.getString(R.string.danmaku_opacity)
+            for (root in WindowInspector.getGlobalWindowViews().asReversed()) {
+                val slider = root.allViews.filterIsInstance<SeekBar>().firstOrNull { it.contentDescription == label }
+                if (slider != null) return root to slider
+            }
+            error("Danmaku opacity control is missing")
+        }
+        try {
+            launchFixtureActivity(SettingsActivity::class.java, Intent(context, SettingsActivity::class.java)).use { screen ->
+                screen.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.workspace_settings_preferences)
+                        as PreferenceFragmentCompat
+                    checkNotNull(fragment.findPreference<Preference>("danmaku_appearance")).performClick()
+                    val (root, slider) = opacityDialog()
+                    slider.progress = 45
+                    check(root.findViewById<View>(android.R.id.button1).performClick())
+                }
+            }
+            assertEquals(55, DanmakuAppearance.read(prefs).opacity)
+            val video = Uri.parse("android.resource://${instrument.context.packageName}/raw/gesture_playback")
+            launchFixtureActivity(PlaybackActivity::class.java, PlaybackActivity.localIntent(context, video, "Danmaku")).use { screen ->
+                menu(screen)
+                click(screen, R.string.danmaku_appearance)
+                screen.onActivity {
+                    val (root, slider) = opacityDialog()
+                    assertEquals(45, slider.progress)
+                    check(root.findViewById<View>(android.R.id.button2).performClick())
+                }
+            }
+            assertEquals(55, DanmakuAppearance.read(prefs).opacity)
+        } finally {
+            prefs.edit().apply {
+                if (oldOpacity != null) putInt("opacity", oldOpacity) else remove("opacity")
+            }.commit()
+        }
+    }
+
     @Test fun liveMovieFromPlayerMenu() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveDanmaku") == "true")
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -194,14 +243,27 @@ class DanmakuServiceUiTest {
     }
 
     private fun menu(screen: FixtureActivity<PlaybackActivity>) {
-        await(screen, "player toolbar") { activity ->
+        await(screen, "danmaku beside subtitles") { activity ->
             val surface = activity.window.decorView.allViews.filterIsInstance<PlayerView>().firstOrNull()
             if (surface?.player?.playbackState != Player.STATE_READY) return@await null
             surface.showController()
-            val toolbar = activity.window.decorView.allViews.filterIsInstance<Toolbar>().firstOrNull { it.isShown } ?: return@await null
-            true.takeIf { toolbar.isOverflowMenuShowing || toolbar.showOverflowMenu() }
+            val button = surface.findViewById<ImageButton>(R.id.playback_danmaku)
+            if (!button.isShown || !button.isLaidOut) return@await null
+            val subtitles = surface.findViewById<ImageButton>(R.id.playback_subtitles)
+            val row = surface.findViewById<ViewGroup>(R.id.playback_secondary_controls)
+            assertSame(row, button.parent)
+            assertSame(subtitles, row.getChildAt(row.indexOfChild(button) + 1))
+            assertEquals(subtitles.left, button.right)
+            assertEquals(subtitles.top, button.top)
+            assertEquals(subtitles.width, button.width)
+            assertEquals(subtitles.height, button.height)
+            assertEquals(subtitles.imageTintList?.defaultColor, button.imageTintList?.defaultColor)
+            assertNotNull(button.drawable)
+            assertEquals(activity.getString(R.string.danmaku_title), button.contentDescription)
+            val menu = activity.window.decorView.allViews.filterIsInstance<Toolbar>().first().menu
+            assertFalse((0 until menu.size()).any { menu.getItem(it).title == activity.getString(R.string.danmaku_title) })
+            true.takeIf { button.performClick() }
         }
-        click(screen, R.string.danmaku_title)
     }
 
     private fun configure(screen: FixtureActivity<PlaybackActivity>, address: String) {

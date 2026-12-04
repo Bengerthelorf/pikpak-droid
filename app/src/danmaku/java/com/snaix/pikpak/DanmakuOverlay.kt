@@ -1,6 +1,7 @@
 package com.snaix.pikpak
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,11 +14,15 @@ import androidx.media3.ui.PlayerView
 
 /** All positions derive from the media clock, including after a seek or a speed change. */
 internal class DanmakuOverlay(context: Context, private val player: Player) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = context.dp(18).toFloat()
-        setShadowLayer(context.dp(2).toFloat(), 0f, 1f, Color.BLACK)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val preferences = context.danmakuPreferences()
+    private var appearance = DanmakuAppearance.read(preferences)
+    private var rowHeight = 1f
+    private val refreshAppearance = Runnable { updateAppearance() }
+    private val appearanceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        removeCallbacks(refreshAppearance)
+        post(refreshAppearance)
     }
-    private val rowHeight = paint.fontSpacing + context.dp(4)
     private val redraw = Runnable { invalidate() }
     var comments = emptyList<DanmakuComment>()
         private set
@@ -26,6 +31,7 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        updateAppearance()
     }
 
     /** Follow the active video surface, keeping captions above comments in both player layouts. */
@@ -51,10 +57,12 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = arrange()
 
     private fun arrange(force: Boolean = false) {
-        val count = ((height * 0.55f / rowHeight).toInt()).coerceIn(1, 7)
+        val maxLanes = (appearance.area * 7 + 27) / 55
+        val count = (height * (appearance.area / 100f) / rowHeight).toInt().coerceIn(1, maxLanes)
         if (!force && lanes.size == count) return
         val rows = List(count) { mutableListOf<DanmakuComment>() }
         for (item in comments) {
+            if (!appearance.shows(item.mode)) continue
             val indices = if (item.mode == 4) rows.indices.reversed() else rows.indices
             val available = indices.firstOrNull { index ->
                 val last = rows[index].lastOrNull()
@@ -65,7 +73,25 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
         lanes = rows
     }
 
+    private fun updateAppearance() {
+        appearance = DanmakuAppearance.read(preferences)
+        paint.textSize = context.dp(appearance.fontSize).toFloat()
+        paint.setShadowLayer(context.dp(2).toFloat(), 0f, 1f,
+            Color.argb(255 * appearance.opacity / 100, 0, 0, 0))
+        rowHeight = paint.fontSpacing + context.dp(4)
+        arrange(force = true)
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        preferences.registerOnSharedPreferenceChangeListener(appearanceListener)
+        updateAppearance()
+    }
+
     override fun onDetachedFromWindow() {
+        preferences.unregisterOnSharedPreferenceChangeListener(appearanceListener)
+        removeCallbacks(refreshAppearance)
         removeCallbacks(redraw)
         super.onDetachedFromWindow()
     }
@@ -90,6 +116,7 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
             val y = if (item.mode == 4) height - (lanes.lastIndex - index) * rowHeight - rowHeight / 2
                 else (index + 1) * rowHeight
             paint.color = item.color
+            paint.alpha = Color.alpha(item.color) * appearance.opacity / 100
             canvas.drawText(item.text, x, y, paint)
         }
         if (!player.isPlaying || !isShown) return
@@ -101,5 +128,5 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
         }
     }
 
-    private fun lifetime(item: DanmakuComment) = if (item.mode == 1) 6000L else 3500L
+    private fun lifetime(item: DanmakuComment) = if (item.mode == 1) appearance.seconds * 1000L else 3500L
 }

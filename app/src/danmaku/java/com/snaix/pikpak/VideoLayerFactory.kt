@@ -2,7 +2,8 @@ package com.snaix.pikpak
 
 import android.content.ActivityNotFoundException
 import android.os.Bundle
-import android.view.Menu
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.media3.ui.PlayerView
@@ -31,9 +32,10 @@ internal fun createVideoLayer(
     return object : VideoLayer {
         override val view = overlay
         override fun attachTo(surface: PlayerView?) = overlay.attachTo(surface)
-        override fun addMenu(menu: Menu) {
-            menu.add(R.string.danmaku_title).setOnMenuItemClickListener { controller.menu(); true }
-        }
+        override fun createControl(parent: ViewGroup) = LayoutInflater.from(parent.context)
+            .inflate(R.layout.playback_danmaku_control, parent, false).apply {
+                setOnClickListener { controller.menu() }
+            }
         override fun restore(saved: Bundle?, retained: VideoLayerState?) =
             controller.restore(saved, (retained as? LoadedComments)?.items.orEmpty())
         override fun save(out: Bundle) = controller.save(out)

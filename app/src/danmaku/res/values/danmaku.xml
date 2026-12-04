@@ -20,4 +20,17 @@
     <string name="danmaku_official">DanDanPlay</string>
     <string name="danmaku_denied">Access denied. Check the device clock and service credentials.</string>
     <string name="danmaku_limit">Danmaku request limit reached. Try again later.</string>
+    <string name="danmaku_appearance">Danmaku display</string>
+    <string name="danmaku_appearance_summary">Types, text size, opacity, area and scroll duration</string>
+    <string name="danmaku_scrolling">Scrolling comments</string>
+    <string name="danmaku_top">Top comments</string>
+    <string name="danmaku_bottom">Bottom comments</string>
+    <string name="danmaku_font_size">Text size</string>
+    <string name="danmaku_font_size_value">Text size %1$d</string>
+    <string name="danmaku_opacity">Opacity</string>
+    <string name="danmaku_opacity_value">Opacity %1$d%%</string>
+    <string name="danmaku_area">Display area</string>
+    <string name="danmaku_area_value">Display area %1$d%%</string>
+    <string name="danmaku_scroll_duration">Scroll duration</string>
+    <string name="danmaku_scroll_duration_value">Scroll duration %1$d s</string>
 </resources>

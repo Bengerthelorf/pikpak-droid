@@ -170,14 +170,22 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             })
             val videoSettings = VideoQualitySettings(context.appearancePreferences())
             addPreference(Preference(context).apply {
-                key = "player_upscale"
-                setTitle(R.string.video_processing_mode)
+                key = "player_video_processing"
+                setTitle(R.string.video_processing_title)
                 isPersistent = false
                 isIconSpaceReserved = false
-                fun updateSummary() { summary = getString(videoSettings.mode.label) + "\n" + getString(videoSettings.mode.description()) }
+                fun updateSummary() {
+                    summary = getString(R.string.video_mode_button, getString(videoSettings.mode.label)) + "\n" +
+                        getString(R.string.video_frame_interpolation) + " · " +
+                        context.frameInterpolationLabel(videoSettings.frameMultiplier)
+                }
                 updateSummary()
-                setOnPreferenceClickListener { chooseProcessingMode(context, videoSettings) { updateSummary() }; true }
+                setOnPreferenceClickListener {
+                    showVideoProcessingDefaults(context, videoSettings) { updateSummary() }
+                    true
+                }
             })
+            addDanmakuSettings(this)
             val drawer = PreferenceCategory(context).apply { setTitle(R.string.drawer_quota_category) }
             addPreference(drawer)
             drawer.addPreference(MultiSelectListPreference(context).apply {

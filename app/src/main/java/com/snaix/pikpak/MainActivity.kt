@@ -369,7 +369,10 @@ private class LoginView(
         }
         val utility = activity.row()
         utility.addView(activity.button(activity.getString(R.string.ui_local_gcid)) { actions.chooseHash() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        utility.addView(activity.button(activity.getString(R.string.ui_appearance), actions::theme), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        utility.addView(activity.button(activity.getString(R.string.ui_appearance), actions::theme),
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                marginStart = activity.resources.getDimensionPixelSize(R.dimen.action_button_spacing)
+            })
         content.addFullWidth(utility)
         root.addView(ScrollView(activity).apply { addView(content) }, ToolbarLayout.ToolbarLayoutParams(MATCH_PARENT, MATCH_PARENT))
         job = activity.lifecycleScope.launch {

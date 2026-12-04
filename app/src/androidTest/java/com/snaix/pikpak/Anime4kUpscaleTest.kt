@@ -21,6 +21,7 @@ import androidx.media3.effect.BaseGlShaderProgram
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -46,47 +47,49 @@ class Anime4kUpscaleTest {
         assertFalse(Anime4kUpscale.supports(format.buildUpon().setDrmInitData(drm).build()))
     }
 
-    @Test fun gpuDoublesDimensionsAndSharpensEdgesWithinTheLocalRange() {
+    @Test fun fullMuLutMatchesThePublishedWeights() {
         val display = GlUtil.getDefaultEglDisplay()
         val context = GlUtil.createEglContext(display)
         val surface = GlUtil.createFocusedPlaceholderEglSurface(context, display)
         try {
-            val shader = Anime4kUpscale(VideoPreset.Balanced, 24, 16).toGlShaderProgram(instrument.targetContext, false) as BaseGlShaderProgram
+            val effect = Anime4kUpscale(VideoPreset.Cinema, 32, 24)
+            val shader = effect.toGlShaderProgram(instrument.targetContext, false) as BaseGlShaderProgram
+            val width = 8
+            val height = 6
+            val pattern = IntArray(width * height) { index ->
+                val x = index % width
+                val y = height - 1 - index / width
+                val luma = 45 + (x * 17 + y * 9 + x * y * 2) % 150
+                Color.rgb(luma, luma, luma)
+            }
+            val bitmap = Bitmap.createBitmap(pattern, width, height, Bitmap.Config.ARGB_8888)
+            val input = GlUtil.createTexture(bitmap)
+            bitmap.recycle()
+            val size = shader.configure(width, height)
+            assertEquals(Size(32, 24), size)
+            val output = GlUtil.createTexture(size.width, size.height, false)
+            val fbo = GlUtil.createFboForTexture(output)
             try {
-                val size = shader.configure(12, 8)
-                assertEquals(Size(24, 16), size)
-                val pattern = IntArray(12 * 8) { if (it % 12 < 6) Color.rgb(64, 64, 64) else Color.rgb(192, 192, 192) }
-                val bitmap = Bitmap.createBitmap(pattern, 12, 8, Bitmap.Config.ARGB_8888)
-                val input = GlUtil.createTexture(bitmap)
-                bitmap.recycle()
-                val output = GlUtil.createTexture(size.width, size.height, false)
-                val fbo = GlUtil.createFboForTexture(output)
-                try {
-                    GlUtil.focusFramebufferUsingCurrentContext(fbo, size.width, size.height)
-                    shader.drawFrame(input, 0L)
-                    val pixels = ByteBuffer.allocateDirect(size.width * size.height * 4)
-                    GLES20.glReadPixels(0, 0, size.width, size.height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
-                    GlUtil.checkGlError()
-                    fun channel(x: Int, y: Int, c: Int) = pixels[(y * size.width + x) * 4 + c].toInt() and 255
-                    // Bilinear interpolation yields 96 and 160 beside this edge. The five-tap
-                    // Gaussian, strength 0.8 and 3×3 clamp yield approximately 80 and 176.
-                    for (y in 0 until size.height) {
-                        for (c in 0..2) {
-                            assertTrue(channel(2, y, c) in 63..65)
-                            assertTrue("dark edge ${channel(11, y, c)}", channel(11, y, c) in 77..83)
-                            assertTrue("bright edge ${channel(12, y, c)}", channel(12, y, c) in 173..179)
-                            assertTrue(channel(21, y, c) in 191..193)
-                            assertTrue((0 until size.width).all { channel(it, y, c) in 63..193 })
-                        }
-                        assertTrue((0 until size.width).all { channel(it, y, 3) == 255 })
-                    }
-                } finally {
-                    GlUtil.deleteFbo(fbo)
-                    GlUtil.deleteTexture(output)
-                    GlUtil.deleteTexture(input)
+                GlUtil.focusFramebufferUsingCurrentContext(fbo, size.width, size.height)
+                shader.drawFrame(input, 0L)
+                val pixels = ByteBuffer.allocateDirect(size.width * size.height * 4)
+                GLES20.glReadPixels(0, 0, size.width, size.height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                GlUtil.checkGlError()
+                // CPU reference using the published S/D/Y tables and four input rotations.
+                val expected = listOf(Triple(0, 0, 43), Triple(4, 5, 62), Triple(7, 17, 117),
+                    Triple(13, 6, 113), Triple(15, 12, 141), Triple(20, 9, 127),
+                    Triple(24, 3, 136), Triple(19, 22, 31), Triple(31, 23, 138))
+                for ((x, y, value) in expected) {
+                    val address = ((size.height - 1 - y) * size.width + x) * 4
+                    val actual = pixels[address].toInt() and 255
+                    assertTrue("MuLUT pixel ($x,$y): expected $value, got $actual",
+                        kotlin.math.abs(value - actual) <= 3)
                 }
-                assertEquals(Size(24, 14), shader.configure(1920, 1080))
+                assertEquals(EnhancedFrame(Size(width, height), size), effect.lastRenderedFrame)
             } finally {
+                GlUtil.deleteFbo(fbo)
+                GlUtil.deleteTexture(output)
+                GlUtil.deleteTexture(input)
                 shader.release()
             }
         } finally {
@@ -101,7 +104,10 @@ class Anime4kUpscaleTest {
         val surface = GlUtil.createFocusedPlaceholderEglSurface(context, display)
         try {
             val cases = listOf(
-                Triple(VideoPreset.Efficient, Size(1280, 720), Size(1920, 1080)),
+                Triple(VideoPreset.PowerSave, Size(640, 480), Size(960, 720)),
+                Triple(VideoPreset.Balanced, Size(1280, 720), Size(1920, 1080)),
+                Triple(VideoPreset.PowerSave, Size(1920, 1080), Size(3840, 2160)),
+                Triple(VideoPreset.Cinema, Size(1920, 1080), Size(3840, 2160)),
                 Triple(VideoPreset.Animation, Size(1920, 1080), Size(3840, 2160)),
                 Triple(VideoPreset.Balanced, Size(2560, 1440), Size(3840, 2160)),
                 Triple(VideoPreset.Cinema, Size(3840, 2160), Size(3840, 2160)),
@@ -117,7 +123,11 @@ class Anime4kUpscaleTest {
                 try {
                     assertEquals(target, shader.configure(source.width, source.height))
                     GlUtil.focusFramebufferUsingCurrentContext(fbo, target.width, target.height)
+                    val start = SystemClock.elapsedRealtimeNanos()
                     shader.drawFrame(input, 0)
+                    GLES20.glFinish()
+                    val millis = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+                    android.util.Log.i("VideoProcessingTest", "$preset $source -> $target: ${millis}ms")
                     val pixel = ByteBuffer.allocateDirect(4)
                     GLES20.glReadPixels(target.width / 2, target.height / 2, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
                     GlUtil.checkGlError()
@@ -144,7 +154,7 @@ class Anime4kUpscaleTest {
                 val player = activity.miniPlayer
                 val tracks = player.currentTracks.groups.map { "${it.type}/${it.isSelected}/${it.isSupported}" }
                 "lifecycle=${activity.lifecycle.currentState} destroyed=${activity.isDestroyed} " +
-                    "checked=${menu(activity).findItem(R.id.playback_local_upscale).isChecked} " +
+                    "enhanced=${activity.renderedEnhancement()} " +
                     "state=${player.playbackState} position=${player.currentPosition} play=${player.playWhenReady} " +
                     "error=${player.playerError?.errorCodeName} size=${player.videoSize.width}×${player.videoSize.height} " +
                     "frames=${player.videoDecoderCounters?.renderedOutputBufferCount} tracks=$tracks"
@@ -153,10 +163,10 @@ class Anime4kUpscaleTest {
         }
         try {
             waitFor("video format and available control") {
-                it.miniPlayer.playbackState == Player.STATE_READY && menu(it).findItem(R.id.playback_local_upscale).isEnabled
+                it.miniPlayer.playbackState == Player.STATE_READY && menu(it).findItem(R.id.playback_quality).isEnabled
             }
             val selection = screen.onActivity {
-                assertFalse(menu(it).findItem(R.id.playback_local_upscale).isChecked)
+                assertNull(it.renderedEnhancement())
                 val player = it.miniPlayer
                 loadTestDanmaku(it)
                 player.pause()
@@ -174,11 +184,12 @@ class Anime4kUpscaleTest {
                     screen.onActivity { it.selectVideoProcessing(if (enabled) VideoPreset.Balanced else VideoPreset.Native, VideoTarget.Window) }
                 }
                 waitFor("restored video and captions with upscale=$enabled") {
-                    it.miniPlayer.playbackState == Player.STATE_READY && it.miniPlayer.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)
+                    it.miniPlayer.playbackState == Player.STATE_READY && it.miniPlayer.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT) &&
+                        (!enabled || it.renderedEnhancement() != null)
                 }
                 screen.onActivity {
                     val player = it.miniPlayer
-                    assertEquals(enabled, menu(it).findItem(R.id.playback_local_upscale).isChecked)
+                    assertEquals(enabled, it.renderedEnhancement() != null)
                     assertEquals(3_200L, player.currentPosition)
                     assertFalse(player.playWhenReady)
                     assertEquals(1.5f, player.playbackParameters.speed, 0f)
@@ -201,7 +212,7 @@ class Anime4kUpscaleTest {
 
 internal fun chooseBalancedProcessing(activity: PlaybackActivity) {
     val menu = activity.window.decorView.allViews.filterIsInstance<Toolbar>().first().menu
-    check(menu.performIdentifierAction(R.id.playback_local_upscale, 0))
+    check(menu.performIdentifierAction(R.id.playback_quality, 0))
     val dialog = android.view.inspector.WindowInspector.getGlobalWindowViews().last { root ->
         root.allViews.any { it is android.widget.RadioButton }
     }

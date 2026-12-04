@@ -2,36 +2,48 @@ package com.snaix.pikpak
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.inspector.WindowInspector
 import android.widget.EditText
 import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.core.view.allViews
+import androidx.core.view.doOnLayout
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class IsolatedQualitySettings : ExternalResource() {
     private val prefs get() = InstrumentationRegistry.getInstrumentation().targetContext.appearancePreferences()
     private fun isVideo(key: String) = key.startsWith("video_output.") || key == "video_processing_mode"
     private var saved = emptyMap<String, String>()
+    private var frameMultiplier: Int? = null
 
     override fun before() {
         saved = prefs.all.filterKeys(::isVideo).mapValues { it.value as String }
-        prefs.edit().apply { saved.keys.forEach(::remove) }.apply()
+        frameMultiplier = prefs.all["video_frame_multiplier"] as? Int
+        prefs.edit().apply {
+            saved.keys.forEach(::remove)
+            remove("video_frame_multiplier")
+        }.apply()
     }
 
     override fun after() {
         prefs.edit().apply {
             prefs.all.keys.filter(::isVideo).forEach(::remove)
             saved.forEach(::putString)
+            frameMultiplier?.let { putInt("video_frame_multiplier", it) } ?: remove("video_frame_multiplier")
         }.apply()
     }
 }
@@ -50,7 +62,9 @@ class QualityRoutingTest {
             launchFixtureActivity(SettingsActivity::class.java, Intent(context, SettingsActivity::class.java)).use { screen ->
                 var applied: Pair<QualityInput, VideoTarget?>? = null
                 fun open() = screen.onActivity { host ->
-                    showQualityRouting(host, inputs, inputs[0].source, settings) { input, out -> applied = input to out }
+                    showQualityRouting(host, inputs, inputs[0].source, settings, { "" }, { _, _ -> "" }) { input, out ->
+                        applied = input to out
+                    }
                 }
                 fun dialog() = WindowInspector.getGlobalWindowViews().last { root ->
                     root.allViews.any { it is RadioButton || it is EditText && it.isShown }
@@ -58,20 +72,46 @@ class QualityRoutingTest {
                 fun row(label: String): View = dialog().allViews.filterIsInstance<TextView>().first { it.text.toString() == label }
                 fun accept() { check(dialog().findViewById<View>(android.R.id.button1).performClick()) }
                 open()
+                val expanded = CountDownLatch(1)
                 screen.onActivity {
-                    row(it.getString(R.string.video_custom_size)).performClick()
+                    val initial = dialog().allViews.filterIsInstance<RadioButton>().map { button -> button.text.toString() }.toList()
+                    assertTrue(it.getString(R.string.video_suggested_size, "1080p") in initial)
+                    assertFalse("2160p" in initial)
+                    row(it.getString(R.string.video_more_resolutions)).performClick()
+                    assertTrue(row("2160p").isShown)
+                    row(it.getString(R.string.video_custom_size)).doOnLayout { expanded.countDown() }
+                }
+                assertTrue("Expanded resolution buttons were laid out", expanded.await(5, TimeUnit.SECONDS))
+                screen.onActivity {
+                    val collapse = row(it.getString(R.string.video_fewer_resolutions))
+                    val custom = row(it.getString(R.string.video_custom_size))
+                    assertEquals(it.dp(8), custom.top - collapse.bottom)
+                    val frameChoices = dialog().allViews.filterIsInstance<RadioGroup>().single()
+                    val centers = (0 until frameChoices.childCount).map { index ->
+                        frameChoices.getChildAt(index).let { choice -> (choice.top + choice.bottom) / 2 }
+                    }
+                    assertTrue("Frame-rate choices line up vertically", centers.max() - centers.min() <= 1)
+                    custom.performClick()
                     dialog().allViews.filterIsInstance<EditText>().first().setText("1234")
                     accept()
                     assertTrue((row("1234p") as RadioButton).isChecked)
+                    val doubleRate = dialog().allViews.filterIsInstance<RadioButton>()
+                        .single { button -> button.contentDescription == it.frameInterpolationLabel(2) }
+                    doubleRate.performClick()
+                    assertTrue(doubleRate.isChecked)
+                    assertEquals(1, settings.frameMultiplier)
                     accept()
                 }
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 assertEquals("720", applied?.first?.key)
                 assertEquals(VideoTarget(1234), VideoQualitySettings(prefs).target("720"))
+                assertEquals(2, settings.frameMultiplier)
                 open()
                 SystemClock.sleep(350)
                 screen.onActivity {
-                    assertTrue((row("1234p") as RadioButton).isChecked)
+                    val target = row("1234p") as RadioButton
+                    assertTrue(target.isChecked)
+                    assertRoutingAccent(target)
                     val root = dialog().findViewById<View>(android.R.id.content)
                     val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
                     try {
@@ -85,14 +125,33 @@ class QualityRoutingTest {
                 }
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 assertEquals(VideoTarget.None, settings.target("720"))
+                assertEquals(2, settings.frameMultiplier)
                 assertNull(settings.target("1080"))
-                settings.mode = VideoPreset.PowerSave
-                assertTrue(VideoTarget(720) in settings.targets(1440, null, true))
-                assertFalse(VideoTarget.Source in settings.targets(1440, null, true))
-                settings.mode = VideoPreset.Animation
-                assertTrue(VideoTarget.Source in settings.targets(1440, null, true))
-                assertEquals(listOf(VideoTarget.None), settings.targets(720, null, false))
+                assertTrue(VideoTarget(720) in VideoTarget.choices(1440, null, true))
+                assertTrue(VideoTarget.Source in VideoTarget.choices(1440, null, true))
+                assertEquals(listOf(VideoTarget.None), VideoTarget.choices(720, null, false))
+                prefs.edit().putString("video_processing_mode", "Efficient").apply()
+                assertEquals(VideoPreset.PowerSave, settings.mode)
+                prefs.edit().putString("video_processing_mode", "Balanced").apply()
+                assertEquals(VideoPreset.Auto, settings.mode)
             }
         } finally { context.deleteSharedPreferences(preferences) }
     }
+
+}
+
+internal fun assertRoutingAccent(target: RadioButton) {
+    if (Build.VERSION.SDK_INT < 31) return
+    val context = target.context
+    val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    val expected = context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+    assertEquals(expected, target.buttonTintList?.getColorForState(target.drawableState, 0))
+    val columns = (target.parent as View).parent as View
+    val bitmap = Bitmap.createBitmap(columns.width, columns.height, Bitmap.Config.ARGB_8888)
+    try {
+        columns.draw(Canvas(bitmap))
+        val center = columns.width / 2
+        assertTrue("The routing curve uses the selected control's wallpaper accent",
+            (0 until columns.height).any { y -> bitmap.getPixel(center, y) == expected })
+    } finally { bitmap.recycle() }
 }

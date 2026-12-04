@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.core.view.children
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -147,15 +148,14 @@ class MediaSmokeTest {
                 val transport = surface.findViewById<View>(R.id.playback_transport)
                 val transportBounds = Rect()
                 assertTrue(transport.getGlobalVisibleRect(transportBounds))
-                val controlIds = intArrayOf(
+                val primaryControls = intArrayOf(
                     androidx.media3.ui.R.id.exo_rew_with_amount, androidx.media3.ui.R.id.exo_play_pause,
-                    androidx.media3.ui.R.id.exo_ffwd_with_amount, R.id.playback_subtitles,
-                    androidx.media3.ui.R.id.exo_settings, androidx.media3.ui.R.id.exo_fullscreen,
-                )
-                val controlBounds = controlIds.map { id ->
-                    val button = surface.findViewById<View>(id)
+                    androidx.media3.ui.R.id.exo_ffwd_with_amount,
+                ).map { surface.findViewById<View>(it) }
+                val secondaryControls = surface.findViewById<ViewGroup>(R.id.playback_secondary_controls)
+                val controlBounds = (primaryControls + secondaryControls.children.toList()).map { button ->
                     Rect().apply {
-                        val name = activity.resources.getResourceEntryName(id)
+                        val name = activity.resources.getResourceEntryName(button.id)
                         assertTrue("$name has no visible hit target", button.getGlobalVisibleRect(this))
                         assertTrue("$name extends outside the playback transport", transportBounds.contains(this))
                         assertEquals("$name has a clipped width", activity.dp(48), width())
@@ -168,7 +168,8 @@ class MediaSmokeTest {
                 assertTrue(fullscreen.performClick())
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
                 val navigation = ArrayList<View>()
-                decor.findViewsWithText(navigation, "返回文件", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                decor.findViewsWithText(navigation, activity.getString(R.string.ui_back_to_files),
+                    View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
                 assertTrue(navigation.single().performClick())
                 assertFalse(activity.isFinishing)
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)

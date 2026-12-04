@@ -1,5 +1,11 @@
 <resources>
-    <style name="AppTheme" parent="OneUITheme" />
+    <style name="AppTheme" parent="OneUITheme">
+        <item name="colorAccent">@color/app_accent</item>
+        <item name="colorControlActivated">?attr/colorAccent</item>
+        <item name="android:colorAccent">?attr/colorAccent</item>
+    </style>
+    <color name="app_accent">@color/sesl_primary_dark_color_light</color>
+    <dimen name="action_button_spacing">8dp</dimen>
     <declare-styleable name="WorkspaceText">
         <attr name="android:textColorPrimary" />
         <attr name="android:textColorSecondary" />

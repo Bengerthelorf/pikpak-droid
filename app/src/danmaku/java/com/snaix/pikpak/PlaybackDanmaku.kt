@@ -47,6 +47,7 @@ internal class PlaybackDanmaku(
         }
         actions.add(R.string.danmaku_service to ::configureService)
         actions.add(R.string.danmaku_import to chooseDocument)
+        actions.add(R.string.danmaku_appearance to { showDanmakuAppearance(activity) })
         if (overlay.loaded || job?.isActive == true) actions.add(R.string.danmaku_off to {
             job?.cancel()
             sourceUri = null

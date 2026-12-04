@@ -15,7 +15,9 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.inspector.WindowInspector
+import android.widget.Button
 import android.widget.ListView
+import android.widget.RadioButton
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.appcompat.widget.Toolbar
@@ -118,11 +120,14 @@ class PlaybackAppearanceTest {
                         assertEquals(4_000L, player.currentPosition)
                         assertTrue(!player.playWhenReady)
                         surface.showController()
-                        activity.getString(R.string.playback_quality_dimensions, "Second", 128, 72)
+                        activity.getString(R.string.playback_source_resolution, "Second", 72)
                     }
                     openQuality()
                     val selectedRow = awaitView(screen) { windowLabel(it, label) }
-                    screen.onActivity { selectedRow.rootView.findViewById<View>(android.R.id.button2).performClick() }
+                    screen.onActivity {
+                        assertEquals("128×72", selectedRow.tooltipText)
+                        selectedRow.rootView.findViewById<View>(android.R.id.button2).performClick()
+                    }
                     val restored = awaitFixtureActivity(PlaybackActivity::class.java) {
                         screen.onActivity { activity ->
                             // The launch intent can still contain the pre-refresh signatures.
@@ -164,7 +169,9 @@ class PlaybackAppearanceTest {
                 activity.window.decorView.allViews.filterIsInstance<Toolbar>().first()
             }
             for (overflow in listOf(true, false)) {
-                val label = if (overflow) "导入本地字幕" else "播放速度"
+                val label = screen.onActivity { activity ->
+                    activity.getString(if (overflow) R.string.ui_import_local_subtitles else R.string.ui_playback_speed)
+                }
                 screen.onActivity {
                     surface.controllerShowTimeoutMs = 800
                     surface.showController()
@@ -184,17 +191,36 @@ class PlaybackAppearanceTest {
     }
 
     @Test
+    fun playbackRecoveryButtonsHaveSpaceBetweenThem() {
+        val context = instrument.targetContext
+        val missingVideo = Uri.parse("android.resource://${instrument.context.packageName}/raw/missing_spacing_fixture")
+        val intent = PlaybackActivity.localIntent(context, missingVideo, sampleName)
+        launchFixtureActivity(PlaybackActivity::class.java, intent).use { screen ->
+            fun action(activity: PlaybackActivity, title: Int) = activity.window.decorView.allViews
+                .filterIsInstance<Button>().firstOrNull {
+                    it.isShown && it.isLaidOut && it.text.toString() == activity.getString(title)
+                }
+            val retry = awaitView(screen) { action(it, R.string.ui_retry_playback) }
+            val external = awaitView(screen) { action(it, R.string.ui_external_player) }
+            screen.onActivity { assertEquals(it.dp(8), external.top - retry.bottom) }
+        }
+    }
+
+    @Test
     fun bufferingToolbarAndQualityDialogRemainLegible() {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
         checkAppearances(::checkToolbarAndQuality)
     }
 
     private fun checkToolbarAndQuality(mode: ThemeMode) {
-        // Hold a connection locally so this test can inspect the real pre-metadata state.
+        // Hold the connection until the dialog is inspected using the advertised stream sizes.
         ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
-            val labels = listOf("原画 · 1080p", "720P")
+            val labels = listOf("原畫 · 1080p", "1080p", "720p")
+            val sizes = listOf(1920 to 1080, 1920 to 1080, 1280 to 720)
             val sources = JSONArray(labels.mapIndexed { i, label ->
-                JSONObject().put("available", true).put("label", label)
+                val (width, height) = sizes[i]
+                JSONObject().put("available", true).put("label", if (i == 0) label else label.uppercase())
+                    .put("is_original", i == 0).put("width", width).put("height", height)
                     .put("url", "https://127.0.0.1:${server.localPort}/$i")
             })
             val intent = Intent(instrument.targetContext, PlaybackActivity::class.java)
@@ -202,7 +228,7 @@ class PlaybackAppearanceTest {
             launchFixtureActivity(PlaybackActivity::class.java, intent).use { scenario ->
                 val toolbar = awaitView(scenario) { activity ->
                     activity.window.decorView.allViews.filterIsInstance<Toolbar>().firstOrNull { bar ->
-                        bar.width > 0 && bar.allViews.any { it.isShown && it.contentDescription?.startsWith("画质") == true }
+                        bar.width > 0 && bar.findViewById<View>(R.id.playback_quality)?.isShown == true
                     }
                 }
                 scenario.onActivity { activity ->
@@ -220,24 +246,31 @@ class PlaybackAppearanceTest {
                     assertTrue(activity.findViewById<TextView>(R.id.playback_unknown_duration).isShown)
                 }
                 capture(scenario, toolbar.rootView, "toolbar", mode, sampleName, darkSurface = true)
-                scenario.onActivity {
-                    val quality = toolbar.allViews.first { it.isClickable && it.contentDescription?.startsWith("画质") == true }
-                    assertTrue(quality.performClick())
-                }
+                scenario.onActivity { assertTrue(toolbar.findViewById<View>(R.id.playback_quality).performClick()) }
                 val choice = awaitView(scenario) { activity -> windowLabel(activity, labels.first()) }
-                scenario.onActivity {
-                    val root = choice.rootView
-                    for (name in listOf("画质") + labels + "取消") {
-                        assertReadable(label(root, name)!!, root, backing(mode))
+                val panel = scenario.onActivity { choice.rootView }
+                scenario.onActivity { activity ->
+                    val title = activity.getString(R.string.video_processing_title)
+                    val cancel = activity.getString(android.R.string.cancel)
+                    for (name in listOf(title, cancel)) {
+                        assertReadable(label(panel, name)!!, panel, backing(mode))
                     }
-                    val list = root.allViews.filterIsInstance<ListView>().first()
-                    assertTrue(list.isItemChecked(0))
+                    labels.forEachIndexed { index, name ->
+                        val row = checkNotNull(label(panel, name))
+                        val (width, height) = sizes[index]
+                        assertEquals("${width}×${height}", row.tooltipText)
+                        assertReadable(row, panel, backing(mode))
+                    }
+                    assertTrue((choice as RadioButton).isChecked)
+                    assertTrue(label(panel, activity.getString(R.string.video_window))!!.performClick())
                 }
-                capture(scenario, choice.rootView, "quality", mode, labels.first())
-                scenario.onActivity { assertTrue(label(choice.rootView, "取消")!!.performClick()) }
+                val target = awaitView(scenario) { activity -> windowLabel(activity, activity.getString(R.string.video_window)) }
+                scenario.onActivity { assertRoutingAccent(target as RadioButton) }
+                capture(scenario, panel, "quality", mode, labels.first())
+                scenario.onActivity { assertTrue(panel.findViewById<View>(android.R.id.button2).performClick()) }
                 scenario.onActivity { assertTrue(toolbar.showOverflowMenu()) }
-                val overflow = awaitView(scenario) { windowLabel(it, "导入本地字幕") }
-                capture(scenario, overflow.rootView, "overflow", mode, "导入本地字幕")
+                val overflow = awaitView(scenario) { windowLabel(it, it.getString(R.string.ui_import_local_subtitles)) }
+                capture(scenario, overflow.rootView, "overflow", mode, overflow.text.toString())
                 scenario.onActivity { toolbar.dismissPopupMenus() }
             }
         }
@@ -272,20 +305,20 @@ class PlaybackAppearanceTest {
             scenario.onActivity {
                 assertTrue(surface.findViewById<View>(androidx.media3.ui.R.id.exo_settings).performClick())
             }
-            val speed = awaitView(scenario) { windowLabel(it, "播放速度") }
+            val speed = awaitView(scenario) { windowLabel(it, it.getString(R.string.ui_playback_speed)) }
             scenario.onActivity {
                 assertReadable(speed, speed.rootView, backing(mode))
             }
-            capture(scenario, speed.rootView, "settings", mode, "播放速度")
+            capture(scenario, speed.rootView, "settings", mode, speed.text.toString())
             scenario.onActivity {
                 clickListRow(speed)
             }
-            val normal = awaitView(scenario) { windowLabel(it, "正常") }
+            val normal = awaitView(scenario) { windowLabel(it, it.getString(R.string.ui_normal_speed)) }
             scenario.onActivity {
                 assertReadable(normal, normal.rootView, backing(mode))
-                assertReadable(label(normal.rootView, "取消")!!, normal.rootView, backing(mode))
+                assertReadable(normal.rootView.findViewById(android.R.id.button2), normal.rootView, backing(mode))
             }
-            capture(scenario, normal.rootView, "speed", mode, "正常")
+            capture(scenario, normal.rootView, "speed", mode, normal.text.toString())
             scenario.onActivity {
                 clickListRow(label(normal.rootView, "1.5×")!!)
                 assertEquals(1.5f, surface.player!!.playbackParameters.speed, 0.001f)
@@ -295,13 +328,13 @@ class PlaybackAppearanceTest {
                     surface.showController()
                     assertTrue(surface.findViewById<View>(androidx.media3.ui.R.id.exo_settings).performClick())
                 }
-                val audio = awaitView(scenario) { windowLabel(it, "音轨") }
+                val audio = awaitView(scenario) { windowLabel(it, it.getString(R.string.ui_audio_track)) }
                 scenario.onActivity { clickListRow(audio) }
-                val automatic = awaitView(scenario) { windowLabel(it, "自动") }
+                val automatic = awaitView(scenario) { windowLabel(it, it.getString(R.string.ui_automatic)) }
                 return scenario.onActivity { automatic.rootView.allViews.filterIsInstance<ListView>().first() }
             }
             val automatic = audioChoices()
-            capture(scenario, automatic.rootView, "audio", mode, "自动")
+            capture(scenario, automatic.rootView, "audio", mode, surface.context.getString(R.string.ui_automatic))
             scenario.onActivity {
                 assertTrue(automatic.isItemChecked(0))
                 assertTrue(automatic.performItemClick(automatic.getChildAt(1), 1, automatic.adapter.getItemId(1)))
@@ -315,9 +348,9 @@ class PlaybackAppearanceTest {
                 surface.showController()
                 assertTrue(surface.findViewById<View>(R.id.playback_subtitles).performClick())
             }
-            val captions = awaitView(scenario) { windowLabel(it, "关闭") }
-            capture(scenario, captions.rootView, "subtitles", mode, "关闭")
-            scenario.onActivity { assertTrue(label(captions.rootView, "取消")!!.performClick()) }
+            val captions = awaitView(scenario) { windowLabel(it, it.getString(R.string.ui_subtitles_off)) }
+            capture(scenario, captions.rootView, "subtitles", mode, captions.text.toString())
+            scenario.onActivity { assertTrue(captions.rootView.findViewById<View>(android.R.id.button2).performClick()) }
         }
     }
 

@@ -6,7 +6,7 @@
 
 采用原生 One UI 界面的第三方 PikPak 安卓客户端。浏览云盘、播放视频，也能从其他应用接收磁力链接。
 
-**[下载 0.1.0 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.0/PikPak-Droid-0.1.0-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.0) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
+**[下载 0.1.1 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.1/PikPak-Droid-0.1.1-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.1) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
 
 | 云盘 | 侧边栏 | 播放器 |
 | :---: | :---: | :---: |
@@ -16,13 +16,11 @@
 
 ## 功能
 
-以下介绍当前开发版，各正式版的功能见发布说明。
-
 - **浏览云盘**　切换列表与图标视图，自选文件夹封面，按类型、大小或时间分组。打开子目录后返回，会停在之前浏览的位置。
 - **查找文件**　搜索整个云盘或当前文件夹。已缓存的目录会先显示，后台刷新时仍可继续浏览。搜索结果中的文件夹可直接进入真实路径，文件菜单的「查看所在目录」会定位到对应文件。
-- **播放视频**　切换画质、音轨和字幕，字幕可从手机或云盘选取。双击左右两侧跳转，下滑收为可拖动的小窗，返回桌面可继续画中画播放。长按画面可临时加速。画质面板左侧显示可用片源，右侧可选「无」、跟随窗口、预设或自定义目标分辨率。设置中可选省电、高效、均衡、自动、实拍或动画模式。应用会记住各源分辨率的目标。
+- **播放视频**　切换画质、音轨和字幕，字幕可从手机或云盘选取。双击左右两侧跳转，下滑收为可拖动的小窗，返回桌面可继续画中画播放。长按画面可临时加速。画质面板分别选择片源和本机处理目标，显示实际运行的模型和尺寸。实拍使用 MuLUT，轻档降低模型处理尺寸，画质档按选定尺寸重建。动画使用 Anime4K CNN。1080p 及以下 SDR 片源可选 2～4 倍运动插帧，输出受屏幕刷新率限制。
 - **播放记录**　从侧边栏查看 PikPak 云端记录。内置播放器按文件上报进度，再次打开时读取同账号在其他客户端留下的断点。
-- **弹幕**　内置弹弹play 的安装包可直接在播放器的「更多 → 弹幕 → 在弹弹play 搜索」中选择剧集或电影，无需注册或填写密钥。确认搜索后才发送片名和集号。弹幕会跟随视频进入小窗和系统画中画。也可导入本机 XML 或使用兼容服务。[弹弹play 开放弹幕网络](https://www.dandanplay.com)
+- **弹幕**　点播放控件中字幕左边的弹幕图标，即可搜索弹弹play、导入本机 XML 或使用兼容服务。确认搜索后才发送片名和集号。设置与播放器共用弹幕显示选项，包括类型、字号、不透明度、覆盖区域和滚动时间。弹幕会跟随视频进入小窗和系统画中画。[弹弹play 开放弹幕网络](https://www.dandanplay.com)
 - **管理传输**　上传文件和文件夹，把云端文件下载到手机，或从其他应用分享磁力链接以建立云下载任务。点进度通知查看详情。本机网络传输显示速率和当前文件的预计剩余时间，云下载显示服务器报告的进度。
 - **收藏与分享**　从侧边栏直接打开收藏的文件或目录，创建带提取码的分享，也能浏览别人分享的内容并选择转存。
 
@@ -47,7 +45,7 @@ PikPak-Droid 与 pikpaktui 共用 Rust 核心。打开「设置 → PikPak Core�
 
 发布者在构建时提供弹弹play 应用凭据。CI 可设置 <code>DANDANPLAY_APP_ID</code> 和 <code>DANDANPLAY_APP_SECRET</code>。本地构建也可在 Gradle 用户目录的 <code>pikpak-droid/dandanplay.json</code> 中保存 <code>appId</code> 和 <code>appSecret</code> 两个字段。环境变量优先。凭据应保存在源码库之外，打包后仍可从 APK 提取。播放器优先使用包内凭据，缺少时兼容旧开发版的单机配置。自行构建且未配置凭据时，可使用 XML 和兼容服务。[开发者中心](https://dev.dandanplay.com/) · [官方接入文档](https://doc.dandanplay.com/open/)
 
-当前开发版内置 Core 0.0.68 的本地集成修订 <code>1660127</code>，包含云端播放记录和画质元数据；正式发布版的来源记录在各自版本的核心清单中。
+0.1.1 内置 pikpaktui Core 0.0.69，支持云端播放记录、画质元数据和传输进度。[Core 0.0.69 发布说明](https://github.com/Bengerthelorf/pikpaktui/releases/tag/v0.0.69)
 
 默认 APK 输出到 <code>app/build/outputs/apk/debug/app-debug.apk</code>。仓库内附带的 ARM64 核心版本和 SHA-256 记录在 <a href="core/bundled/manifest.json">核心清单</a>中。
 

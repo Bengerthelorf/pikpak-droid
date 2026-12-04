@@ -20,4 +20,17 @@
     <string name="danmaku_official">彈彈play</string>
     <string name="danmaku_denied">彈幕服務拒絕存取，請檢查裝置時間與服務憑證。</string>
     <string name="danmaku_limit">彈幕請求已達上限，請稍後再試。</string>
+    <string name="danmaku_appearance">彈幕顯示</string>
+    <string name="danmaku_appearance_summary">類型、字級、不透明度、顯示區域和捲動時間</string>
+    <string name="danmaku_scrolling">捲動彈幕</string>
+    <string name="danmaku_top">頂端彈幕</string>
+    <string name="danmaku_bottom">底部彈幕</string>
+    <string name="danmaku_font_size">字級</string>
+    <string name="danmaku_font_size_value">字級 %1$d</string>
+    <string name="danmaku_opacity">不透明度</string>
+    <string name="danmaku_opacity_value">不透明度 %1$d%%</string>
+    <string name="danmaku_area">顯示區域</string>
+    <string name="danmaku_area_value">顯示區域 %1$d%%</string>
+    <string name="danmaku_scroll_duration">捲動時間</string>
+    <string name="danmaku_scroll_duration_value">捲動時間 %1$d 秒</string>
 </resources>
