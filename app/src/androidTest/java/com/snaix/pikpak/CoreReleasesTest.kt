@@ -42,7 +42,8 @@ class CoreReleasesTest {
             rejected { CoreReleases.newer(it, "0.0.1") }
         }
         val missing = runCatching { parse(release(asset("pikpaktui-aarch64-linux.tar.gz"))) }.exceptionOrNull()
-        assertTrue(missing?.message.orEmpty().contains("v1.2.3 尚未发布 Android ARM64 核心"))
+        assertTrue(missing is IllegalArgumentException)
+        assertEquals(appString(R.string.model_core_missing_android, "v1.2.3"), missing?.message)
         rejected { parse(release(asset(), asset())) }
         rejected { parse(release(asset()).put("draft", true)) }
         rejected { parse(release(asset()).put("prerelease", true)) }
