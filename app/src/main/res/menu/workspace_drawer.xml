@@ -11,6 +11,7 @@
     <group android:id="@+id/nav_library" android:checkableBehavior="single">
         <item android:id="@+id/nav_files" android:orderInCategory="20" android:title="@string/drawer_drive_destination" app:showAsAction="always" />
         <item android:id="@+id/nav_recent" android:orderInCategory="20" android:title="@string/drawer_recent" app:showAsAction="always" />
+        <item android:id="@+id/nav_watch_history" android:orderInCategory="20" android:title="@string/watch_history" app:showAsAction="always" />
         <item android:id="@+id/nav_trash" android:orderInCategory="20" android:title="@string/drawer_trash_destination" app:showAsAction="always" />
     </group>
     <group android:id="@+id/nav_stars" android:checkableBehavior="single">

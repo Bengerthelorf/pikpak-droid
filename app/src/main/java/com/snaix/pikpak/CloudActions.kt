@@ -234,6 +234,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             else -> buildList {
                 val single = files.singleOrNull()
                 if (single != null) {
+                    add(Choice(context.getString(R.string.search_show_in_folder), Symbol.Folder) { model.showInFolder(single) })
                     if (!single.folder) add(Choice(context.getString(R.string.ui_preview), Symbol.Image) { quickPreview(single) })
                     if (single.folder && model.page == Page.Files) add(Choice(context.getString(R.string.ui_choose_folder_cover), Symbol.Image) {
                         chooseFolderCover(single)
@@ -395,6 +396,12 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             complete(it as JSONObject)
         }
 
+    fun playHistory(record: WatchRecord) {
+        if (!model.signedIn || model.page != Page.WatchHistory) return
+        val current = model.watchRecords.firstOrNull { it.fileId == record.fileId } ?: return
+        play(CloudFile(current.fileId, current.title, folder = false), useFolderCaptions = false)
+    }
+
     private fun play(file: CloudFile, useFolderCaptions: Boolean = true) {
         val origin = model.location
         val directory = when {
@@ -414,9 +421,9 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                     candidate.name.startsWith("$captionStem.", ignoreCase = true)
             }
         } else emptyList()
-        withLinks(file) { response ->
+        model.playbackLinks(file) { response, watchStart ->
             if (PlaybackSource.from(response).isNotEmpty()) {
-                context.startActivity(PlaybackActivity.intent(context, file, response, captions, folderPath))
+                context.startActivity(PlaybackActivity.intent(context, file, response, captions, folderPath, watchStart))
             } else {
                 val media = response.optJSONArray("play").objects()
                 model.notice = if (media.any { it.optString("reason").contains("quota") }) {
@@ -516,17 +523,92 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         return editDialog(context.getString(R.string.ui_new_cloud_download), listOf(link.layout, name.layout, target), context.getString(R.string.ui_start_download), listOf(link),
             valid = { linkFromSharedText(link.value)?.let(::isOfflineLink) == true }) {
             val url = linkFromSharedText(link.value) ?: return@editDialog
+            (context as? MainActivity)?.askTransferNotifications()
             model.command(
                 context.getString(R.string.ui_creating_cloud_download), "offline", "url" to url, "name" to name.value.trim(),
                 "parent" to destination?.id, done = context.getString(R.string.ui_cloud_download_created), refresh = false,
-            ) { model.openCloudTasks() }
+            ) { response ->
+                val json = response as? JSONObject
+                (json?.optJSONObject("task") ?: json)?.stringOrNull("id")?.let { model.watchTransfer(TaskTab.Cloud, it) }
+                model.openCloudTasks()
+            }
         }
+    }
+
+    fun transferDetails(tab: TaskTab, id: String) {
+        val owner = model.transferAccountScope()
+        if (tab != TaskTab.Cloud) {
+            val initial = model.localTransfers.find { it.tab == tab && it.id == id } ?: return
+            result(initial.title, initial.detailText(), updates = model.observe {
+                model.localTransfers.find { it.id == id && model.transferAccountScope() == owner }?.detailText().orEmpty()
+            })
+            return
+        }
+        val initial = model.records.find { model.page == Page.Tasks && it.optString("id") == id }
+        if (owner == null) {
+            result(initial?.stringOrNull("name") ?: tab.title, initial?.taskDetailText().orEmpty())
+            return
+        }
+        val body = context.label(initial?.taskDetailText().orEmpty(), 15f).apply {
+            setPadding(context.dp(24), context.dp(12), context.dp(24), context.dp(12))
+            setTextIsSelectable(true)
+        }
+        val scroll = ScrollView(context).apply { addView(body) }
+        val box = AlertDialog.Builder(context).setTitle(initial?.stringOrNull("name") ?: tab.title)
+            .setView(scroll).setPositiveButton(R.string.ui_done, null)
+            .setNeutralButton(R.string.search_next_page, null).create()
+        show(box)
+        val nextButton = box.getButton(AlertDialog.BUTTON_NEUTRAL)
+        nextButton.visibility = View.GONE
+        var pageToken: String? = null
+        val visited = mutableSetOf<String>()
+        var job: Job? = null
+        fun renderPage() {
+            job?.cancel()
+            job = context.lifecycleScope.launch {
+                while (model.signedIn && model.transferAccountScope() == owner) {
+                    var finished = false
+                    try {
+                        val task = model.cloudTaskSnapshot(id, owner)
+                        if (task == null) { body.text = context.getString(R.string.ui_waiting_for_status); break }
+                        var childrenError: String? = null
+                        val page = try { model.cloudTaskChildren(id, owner, pageToken) }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (error: Exception) { childrenError = error.localizedMessage; null }
+                        if (model.transferAccountScope() != owner) { box.dismiss(); return@launch }
+                        val rows = page?.optJSONArray("statuses").objects()
+                        val next = page?.stringOrNull("next_page_token")?.takeUnless(visited::contains)
+                        nextButton.visibility = if (next == null) View.GONE else View.VISIBLE
+                        nextButton.setOnClickListener {
+                            if (next != null && visited.add(next)) { pageToken = next; scroll.scrollTo(0, 0); renderPage() }
+                        }
+                        box.setTitle(task.stringOrNull("name") ?: tab.title)
+                        body.text = buildList {
+                            add(task.taskDetailText())
+                            childrenError?.let(::add)
+                            rows.forEach { child ->
+                                val name = child.stringOrNull("file_name") ?: child.stringOrNull("name") ?: child.stringOrNull("file_id")
+                                if (name != null) add(listOfNotNull(name, child.taskStatusText().takeIf { child.has("phase") }).joinToString(" · "))
+                            }
+                        }.joinToString("\n")
+                        finished = task.optString("phase") !in setOf("PHASE_TYPE_PENDING", "PHASE_TYPE_RUNNING")
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (error: Exception) { body.text = error.localizedMessage; nextButton.visibility = View.GONE }
+                    if (finished) break
+                    kotlinx.coroutines.delay(5000)
+                }
+                if (model.transferAccountScope() != owner) box.dismiss()
+            }
+        }
+        box.setOnDismissListener { job?.cancel() }
+        renderPage()
     }
 
     fun taskMenu(task: JSONObject) {
         val id = task.optString("id")
         if (id.isBlank()) return
         choices(task.optString("name").ifBlank { context.getString(R.string.ui_cloud_download_task) }, buildList {
+            add(Choice(context.getString(R.string.ui_view_details), Symbol.Info) { transferDetails(TaskTab.Cloud, id) })
             val fileId = task.stringOrNull("file_id")
             if (task.optString("phase") == "PHASE_TYPE_COMPLETE" && fileId != null) {
                 add(Choice(context.getString(R.string.ui_open_cloud_result), Symbol.Folder) {

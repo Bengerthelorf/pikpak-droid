@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="search_show_in_folder">查看所在目录</string>
+    <string name="search_locating_folder">正在查找所在目录…</string>
+    <string name="search_path_unavailable">无法确定文件夹路径</string>
+    <string name="search_item_no_longer_here">此项目已不在这个目录中</string>
     <string name="search_drive_title">搜索文件</string>
     <string name="search_list_hint">搜索当前列表</string>
     <string name="search_input_hint">文件或文件夹名称</string>

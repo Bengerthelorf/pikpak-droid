@@ -18,17 +18,13 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SeslProgressBar
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import dev.oneuiproject.oneui.layout.ToolbarLayout
@@ -39,13 +35,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : MiniPlayerHostActivity() {
-    internal val model: CloudModel by viewModels {
-        viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
-                CloudModel(app, transferHistory = TransferHistory(app))
-            }
-        }
+    internal val model get() = (application as DroidApplication).cloudModel
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var pendingTransfer: Intent? = null
+
+    internal fun askTransferNotifications() {
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (android.os.Build.VERSION.SDK_INT < 33 || checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("notifications", MODE_PRIVATE)
+        if (prefs.getBoolean("transfer_requested", false)) return
+        prefs.edit().putBoolean("transfer_requested", true).apply()
+        notificationPermission.launch(permission)
     }
 
     private lateinit var actions: CloudActions
@@ -61,20 +61,24 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private val upload = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = transferPicker.takeUpload()
+        if (uris.isNotEmpty()) askTransferNotifications()
         if (uris.isNotEmpty()) model.finishTransferPicker(target) { model.upload(uris, it) }
     }
     private val uploadTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val target = transferPicker.takeUpload()
+        if (uri != null) askTransferNotifications()
         if (uri != null) model.finishTransferPicker(target) { model.uploadTree(uri, it) }
     }
     private val save = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val selection = transferPicker.takeDownloadSelection()
+        if (uri != null) askTransferNotifications()
         if (uri != null) model.finishTransferPicker(selection?.files?.singleOrNull()) {
             model.exportPicked(it, uri, selection?.accountScope)
         }
     }
     private val saveTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val files = transferPicker.takeDownloadSelection()?.files?.takeIf(List<CloudFile>::isNotEmpty)
+        if (uri != null) askTransferNotifications()
         if (uri != null) model.finishTransferPicker(files) { model.exportTree(it, uri) }
     }
     private val hash = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -95,6 +99,8 @@ class MainActivity : MiniPlayerHostActivity() {
         transferPicker = TransferPickerState(cacheDir, savedInstanceState)
         enableEdgeToEdge()
         actions = productionActions()
+        pendingTransfer = savedInstanceState?.getParcelable("pendingTransfer")
+            ?: intent.takeIf { savedInstanceState == null && it.action == TransferService.DETAIL }
         if (savedInstanceState != null) {
             savedInstanceState.getStringArrayList("pendingLinks")?.let(pendingLinks::addAll)
             restoredIncomingDialog = savedInstanceState.getBundle("incomingDialog")
@@ -162,7 +168,7 @@ class MainActivity : MiniPlayerHostActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 model.observe { model.signedIn && !model.starting && model.busy == null }.collect { ready ->
-                    if (ready) showPendingLink()
+                    if (ready) { openPendingTransfer(); showPendingLink() }
                 }
             }
         }
@@ -170,6 +176,7 @@ class MainActivity : MiniPlayerHostActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putParcelable("pendingTransfer", pendingTransfer)
         transferPicker.saveInstanceState(outState)
         outState.putStringArrayList("pendingLinks", ArrayList(pendingLinks))
         outState.putBundle("incomingDialog", incomingDialog?.takeIf { it.isShowing }?.onSaveInstanceState() ?: restoredIncomingDialog)
@@ -212,7 +219,7 @@ class MainActivity : MiniPlayerHostActivity() {
             }
         }
         content.addView(next)
-        if (stage == 2) showPendingLink()
+        if (stage == 2 && !fixtureMode) { openPendingTransfer(); showPendingLink() }
     }
 
     internal fun showFixture(fixture: CloudModel, signedIn: Boolean = true) {
@@ -259,7 +266,23 @@ class MainActivity : MiniPlayerHostActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        acceptLinkIntent(intent)
+        if (intent.action == TransferService.DETAIL) {
+            pendingTransfer = intent
+            openPendingTransfer()
+        } else acceptLinkIntent(intent)
+    }
+
+    private fun openPendingTransfer() {
+        val request = pendingTransfer ?: return
+        if (model.starting || !model.signedIn || viewStage != 2) return
+        pendingTransfer = null
+        val owner = request.getStringExtra("owner") ?: return
+        val id = request.getStringExtra("task") ?: return
+        val tab = TaskTab.entries.find { it.name == request.getStringExtra("tab") } ?: return
+        if (owner != model.transferAccountScope()) return
+        model.selectTaskTab(tab)
+        model.open(Page.Tasks)
+        actions.transferDetails(tab, id)
     }
 
     private fun acceptLinkIntent(intent: Intent) {

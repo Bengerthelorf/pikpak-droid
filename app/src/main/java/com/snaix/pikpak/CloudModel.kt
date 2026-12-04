@@ -54,7 +54,8 @@ internal enum class Page(val titleRes: Int, val icon: Symbol) {
     Files(R.string.drawer_files, Symbol.Folder), Tasks(R.string.drawer_tasks, Symbol.Download),
     Shares(R.string.drawer_shares, Symbol.Share), Account(R.string.drawer_account, Symbol.Person),
     Favorites(R.string.drawer_favorites, Symbol.Star), Trash(R.string.drawer_trash, Symbol.Trash),
-    Recent(R.string.drawer_recent, Symbol.Clock), SharedFiles(R.string.shared_contents, Symbol.Folder);
+    Recent(R.string.drawer_recent, Symbol.Clock), WatchHistory(R.string.watch_history, Symbol.Play),
+    SharedFiles(R.string.shared_contents, Symbol.Folder);
 
     val isDrawerDestination: Boolean get() = this != SharedFiles
 }
@@ -92,7 +93,12 @@ internal data class WorkspaceLocation(
     val share: ShareBrowser? = null,
     val parent: WorkspaceLocation? = null,
     val search: DriveSearch? = null,
+    val returnTo: WorkspaceLocation? = null,
 ) {
+    val drivePath: List<WorkspaceLocation> get() {
+        val path = generateSequence(this) { it.parent }.toList().asReversed()
+        return path.takeIf { it.all { node -> node.page == Page.Files && node.search == null } }.orEmpty()
+    }
     val title: String get() = folder?.name ?: appString(when {
         search != null -> R.string.search_drive_title
         page == Page.Account -> R.string.my_account
@@ -106,6 +112,8 @@ internal data class WorkspaceLocation(
     }
 }
 
+internal class FileReveal(val id: String)
+
 internal class CloudModel(
     application: Application,
     private val api: Gateway = CloudApi(application),
@@ -113,6 +121,7 @@ internal class CloudModel(
     private val transferHistory: TransferHistory = TransferHistory(),
     private val folderStatsDispatcher: CoroutineDispatcher = sharedFolderStatsDispatcher,
     private val rememberedSignIn: RememberedSignIn? = if (api is CloudApi) DeviceSignInStore(application) else null,
+    private val notifyTransfer: ((TaskTab, String, String) -> Unit)? = null,
     private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
 ) : AndroidViewModel(application) {
     private val state = ViewState()
@@ -177,6 +186,15 @@ internal class CloudModel(
     private var loadGeneration = 0
     private var sessionGeneration = 0
     private val accountCache = DrawerAccountCache(application)
+    private val watchHistory = WatchHistory(application)
+    var watchRecords by state.property<List<WatchRecord>>(emptyList())
+        private set
+    var cachedWatchRecords by state.property(false)
+        private set
+    var nextWatchPage by state.property<String?>(null)
+        private set
+    private val watchPageTokens = mutableSetOf<String>()
+    private var displayedWatchOwner: String? = null
     private var accountRequest: Deferred<Unit>? = null
     private var accountReadAt: Long? = null
     private var favoritesRequest: Deferred<List<CloudFile>>? = null
@@ -193,6 +211,8 @@ internal class CloudModel(
     var starting by state.property(true)
         private set
     var location by state.property(home)
+        private set
+    var fileReveal by state.property<FileReveal?>(null)
         private set
     var entries by state.property<List<CloudFile>>(emptyList())
         private set
@@ -335,6 +355,11 @@ internal class CloudModel(
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(appearanceChanges)
+        viewModelScope.launch {
+            WatchReporter.changed.collect { owner ->
+                if (signedIn && page == Page.WatchHistory && owner == displayedWatchOwner) refresh()
+            }
+        }
         viewModelScope.launch {
             DriveSearchCache.cleared.drop(1).collect {
                 resetDriveSearch()
@@ -496,6 +521,93 @@ internal class CloudModel(
         prefs.edit().putString(APPEARANCE_THEME, value.name).apply()
     }
 
+    fun loadMoreWatchHistory() {
+        if (page == Page.WatchHistory && nextWatchPage != null && !loading) refresh(moreHistory = true)
+    }
+
+    private suspend fun refreshWatchHistory(append: Boolean) {
+        val token = if (append) nextWatchPage ?: return else null
+        val owner = withContext(Dispatchers.IO) {
+            if (!api.supportsWatchHistory) throw CloudError("unsupported", appString(R.string.watch_update_core))
+            api.watchOwner()
+        }
+        if (append && owner != displayedWatchOwner) throw CloudError("owner_changed", appString(R.string.watch_owner_changed))
+        if (!append) {
+            watchPageTokens.clear()
+            nextWatchPage = null
+            if (watchRecords.isEmpty() || owner != displayedWatchOwner) watchRecords = watchHistory.cached(owner)
+            cachedWatchRecords = watchRecords.isNotEmpty()
+            displayedWatchOwner = owner
+        }
+        val page = withContext(Dispatchers.IO) { api.watchPage(owner, token) }
+        val rows = if (append) watchRecords + page.events else page.events
+        watchRecords = rows.distinctBy(WatchRecord::fileId)
+        cachedWatchRecords = false
+        if (token != null) watchPageTokens.add(token)
+        nextWatchPage = page.next?.takeUnless(watchPageTokens::contains)
+        if (!append) watchHistory.cacheFirstPage(owner, watchRecords)
+    }
+
+    fun playbackLinks(file: CloudFile, complete: (JSONObject, WatchStart) -> Unit) {
+        val deviceAccount = transferHistory.verifiedAccountScope()
+        val deviceScope = transferHistory.currentAccountScope()
+        val fromHistory = page == Page.WatchHistory
+        val knownOwner = displayedWatchOwner
+        val known = watchRecords.firstOrNull { it.fileId == file.id }
+        fun fallback(owner: String?, warning: Int): WatchStart {
+            val cached = known?.takeIf { owner != null && owner == knownOwner }
+                ?: watchHistory.cached(owner).firstOrNull { it.fileId == file.id }
+            return WatchStart(cached?.resumeMs ?: watchHistory.legacyPosition(deviceAccount, file.id), false, warning, owner)
+        }
+        work(appString(R.string.ui_loading_link), {
+            val owner = try {
+                withContext(Dispatchers.IO) { if (api.supportsWatchHistory) api.watchOwner() else null }
+            } catch (error: CloudError) {
+                // A legacy session can still obtain a drive stream without a server user ID.
+                // A cloud history entry must always resolve under its verified server owner.
+                if (error.code != "owner_unavailable" || fromHistory || deviceScope == null) throw error
+                val links = withContext(Dispatchers.IO) { api.deviceScopedPlaybackLinks(transferHistory, deviceScope, file.id) }
+                return@work links to WatchStart(0, false, R.string.watch_requires_signin, deviceScope = deviceScope)
+            }
+            if (owner == null) {
+                if (fromHistory) throw CloudError("unsupported", appString(R.string.watch_update_core))
+                val links = withContext(Dispatchers.IO) {
+                    if (deviceScope != null) api.deviceScopedPlaybackLinks(transferHistory, deviceScope, file.id)
+                    else api.call("links", "id" to file.id) as JSONObject
+                }
+                return@work links to fallback(null, R.string.watch_update_core)
+                    .copy(legacyScope = deviceAccount, deviceScope = deviceScope)
+            }
+            if (known != null && knownOwner != owner) throw CloudError("owner_changed", appString(R.string.watch_owner_changed))
+            // Await progress independently of a blocking JNI call. A late response must never
+            // move playback after its first frame, or hold up a usable stream indefinitely.
+            val lookup = viewModelScope.async(Dispatchers.IO) { api.watchProgress(owner, file.id) }
+            var retained = false
+            try {
+                val links = readWithRetry("links", "id" to file.id, "owner" to owner) as JSONObject
+                val start = try {
+                    kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                        val record = lookup.await()
+                        WatchStart(record?.resumeMs ?: watchHistory.legacyPosition(deviceAccount, file.id),
+                            true, owner = owner, baselineMs = record?.positionMs)
+                    } ?: run {
+                        val ticket = WatchLookups.retain(owner, file.id, lookup)
+                        retained = true
+                        fallback(owner, R.string.watch_resume_unavailable).copy(lookupTicket = ticket)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (error is CloudError && error.code in setOf("auth", "owner_changed", "owner_unavailable")) throw error
+                    fallback(owner, R.string.watch_resume_unavailable)
+                }
+                links to start
+            } finally {
+                if (!retained) lookup.cancel()
+            }
+        }) { (links, start) -> complete(links, start) }
+    }
+
     fun open(destination: Page) {
         val target = when {
             destination == Page.Files -> home
@@ -524,6 +636,10 @@ internal class CloudModel(
     }
 
     fun openFolder(file: CloudFile) {
+        if (location.search != null) {
+            locateDriveItem(file, openFolder = true)
+            return
+        }
         val folder = Folder(file.id, file.name)
         val target = if (page == Page.SharedFiles) {
             location.copy(folder = folder, parent = location)
@@ -531,6 +647,70 @@ internal class CloudModel(
             WorkspaceLocation(Page.Files, folder = folder, parent = location)
         }
         navigate(target)
+    }
+
+    fun showInFolder(file: CloudFile) = locateDriveItem(file, openFolder = false)
+
+    private fun locateDriveItem(file: CloudFile, openFolder: Boolean) {
+        val origin = location
+        val term = query
+        val scope = origin.search?.scope
+        val knownParent = when {
+            scope == DriveSearchScope.CurrentFolder -> origin.parent
+            origin.page == Page.Files && origin.search == null -> origin
+            else -> null
+        }?.takeIf { it.drivePath.isNotEmpty() }
+        fun arrived(parent: WorkspaceLocation, name: String) {
+            if (location !== origin || query != term || origin.search?.scope != scope) return
+            val target = if (openFolder) WorkspaceLocation(Page.Files, Folder(file.id, name), parent = parent) else parent
+            if (target !== origin) navigate(target.copy(returnTo = origin))
+            else clearSelection()
+            if (!openFolder) fileReveal = FileReveal(file.id)
+        }
+        if (knownParent != null) {
+            arrived(knownParent, file.name)
+            return
+        }
+        val owner = transferHistory.verifiedAccountScope()
+        work(appString(R.string.search_locating_folder), action = {
+            val chain = mutableListOf<Folder>()
+            var itemName = file.name
+            try {
+                // A cached search result can outlive a rename or a move. Resolve the selected item first.
+                var id = file.id
+                var readingItem = true
+                val visited = mutableSetOf<String>()
+                while (id.isNotEmpty()) {
+                    if (location !== origin || query != term || origin.search?.scope != scope) throw CancellationException()
+                    check(id != "*" && visited.add(id)) { appString(R.string.search_path_unavailable) }
+                    val info = readWithRetry("info", "id" to id) as JSONObject
+                    val name = info.getString("name")
+                    if (readingItem) itemName = name else chain += Folder(id, name)
+                    // Older cores can omit parent_id. Only treat absence as root if the item is listed there.
+                    if (info.isNull("parent_id")) {
+                        check(readWithRetry("files", "parent" to "").files().any { it.id == id }) {
+                            appString(R.string.search_path_unavailable)
+                        }
+                        break
+                    }
+                    id = info.getString("parent_id")
+                    readingItem = false
+                }
+                chain.reverse()
+            } catch (error: CloudError) {
+                if (owner == null || error.code !in setOf("connect", "network", "timeout", "unavailable")) throw error
+                val cached = withContext(Dispatchers.IO) { listingCache.cachedParentPath(owner, file) { ensureActive() } }
+                    ?: throw error
+                chain.clear()
+                chain.addAll(cached)
+            }
+            val parent = chain.fold(home) { route, folder -> WorkspaceLocation(Page.Files, folder, parent = route) }
+            parent to itemName
+        }) { (parent, name) -> arrived(parent, name) }
+    }
+
+    fun openAncestor(ancestor: WorkspaceLocation) {
+        if (generateSequence(location.parent) { it.parent }.any { it === ancestor }) navigate(ancestor)
     }
 
     fun searchDrive(text: String = "") {
@@ -592,7 +772,7 @@ internal class CloudModel(
 
     private fun navigate(target: WorkspaceLocation) {
         displayedDirectory?.let { recentDirectories.put(it, entries) }
-        if (generateSequence(target) { it.parent }.none { it.search != null }) {
+        if (generateSequence(target) { it.parent }.none { it.search != null || it.returnTo?.search != null }) {
             discardSearchCatalog()
             if ((driveSearchMemory?.rows?.length() ?: 0) > 4_000) driveSearchMemory = null
         }
@@ -612,7 +792,7 @@ internal class CloudModel(
             query = ""
             return true
         }
-        val parent = location.parent ?: return false
+        val parent = location.returnTo ?: location.parent ?: return false
         navigate(parent)
         return true
     }
@@ -629,6 +809,11 @@ internal class CloudModel(
     fun clearSelection() { selected = emptySet() }
 
     private fun clearContent() {
+        watchRecords = emptyList()
+        displayedWatchOwner = null
+        nextWatchPage = null
+        cachedWatchRecords = false
+        fileReveal = null
         displayedDirectory = null
         stopFolderStats()
         entries = emptyList()
@@ -819,7 +1004,7 @@ internal class CloudModel(
         displayDriveListing(files, fresh)
     }
 
-    fun refresh(freshStats: Boolean = false, debounceSearch: Boolean = false, forceSearch: Boolean = false): Job? {
+    fun refresh(freshStats: Boolean = false, debounceSearch: Boolean = false, forceSearch: Boolean = false, moreHistory: Boolean = false): Job? {
         if (!signedIn) return null
         loadJob?.cancel()
         stopFolderStats()
@@ -847,6 +1032,7 @@ internal class CloudModel(
                     Page.Shares -> records = readWithRetry("shares").objects()
                     Page.Account -> requestAccount(force = freshStats)?.await()
                     Page.Recent -> records = readWithRetry("events").objects()
+                    Page.WatchHistory -> refreshWatchHistory(moreHistory)
                     Page.SharedFiles -> if (share != null) {
                         entries = readWithRetry(
                             "share_folder", "share" to share.id, "token" to share.token,
@@ -861,6 +1047,13 @@ internal class CloudModel(
                 if (error is CloudError && error.code == "auth") {
                     expireSession(error.message)
                 } else {
+                    if (currentPage == Page.WatchHistory && error is CloudError &&
+                        error.code in setOf("owner_changed", "owner_unavailable")) {
+                        watchRecords = emptyList()
+                        displayedWatchOwner = null
+                        nextWatchPage = null
+                        cachedWatchRecords = false
+                    }
                     loadError = error.message
                     failPendingStats()
                 }
@@ -1627,6 +1820,7 @@ internal class CloudModel(
             index < TransferHistory.LIMIT || item.id in transferQueue
         }
         transferHistory.save(localTransfers)
+        watchTransfer(tab, record.id)
         selectTaskTab(tab)
         if (tab == TaskTab.Download) clearSelection()
         startNextTransfer()
@@ -1661,6 +1855,7 @@ internal class CloudModel(
         val record = localTransfers.firstOrNull { it.id == id && it.canControl && it.tab == TaskTab.Download } ?: return
         if (record.status !in setOf(TransferStatus.Paused, TransferStatus.Failed)) return
         updateTransfer(id) { it.copy(status = TransferStatus.Queued, failure = null) }
+        watchTransfer(record.tab, record.id)
         startNextTransfer()
     }
 
@@ -1704,13 +1899,14 @@ internal class CloudModel(
         updateTransfer(id) { it.copy(status = TransferStatus.Running) }
         viewModelScope.launch {
             val updates = MutableStateFlow(next.progress)
+            val speed = TransferRate()
             var waitingForName = work.nameFromFirstFile && next.progress.currentFile == null
             fun display(progress: TransferProgress, transform: (LocalTransfer) -> LocalTransfer = { it }) {
                 if (transferQueue[id] !== work) return
                 updateTransfer(id) { record ->
                     val name = progress.currentFile?.takeIf { waitingForName }
                     if (name != null) waitingForName = false
-                    transform(record.copy(title = name ?: record.title, progress = progress))
+                    transform(record.copy(title = name ?: record.title, progress = progress, bytesPerSecond = speed.sample(progress, elapsedMillis())))
                 }
             }
             val observer = launch {
@@ -1819,6 +2015,28 @@ internal class CloudModel(
                 complete(emptyList(), error.message)
             }
         }
+
+    fun watchTransfer(tab: TaskTab, id: String) {
+        val owner = transferAccountScope() ?: return
+        if (signedIn && id.isNotBlank()) notifyTransfer?.invoke(tab, id, owner)
+    }
+
+    suspend fun cloudTaskSnapshot(id: String, owner: String): JSONObject? {
+        if (!signedIn || transferAccountScope() != owner) return null
+        val result = withContext(Dispatchers.IO) {
+            if (api.supportsTaskDetails) api.call("task_detail", "id" to id) as? JSONObject
+            else api.call("tasks").objects().firstOrNull { it.optString("id") == id }
+        }
+        return result.takeIf { signedIn && transferAccountScope() == owner }
+    }
+
+    suspend fun cloudTaskChildren(id: String, owner: String, pageToken: String?): JSONObject? {
+        if (!signedIn || owner != transferAccountScope()) return null
+        val page = withContext(Dispatchers.IO) {
+            if (api.supportsTaskDetails) api.call("task_statuses", "id" to id, "page_token" to pageToken) as? JSONObject else null
+        }
+        return page.takeIf { signedIn && owner == transferAccountScope() }
+    }
 
     suspend fun pollTasks() {
         while (true) {

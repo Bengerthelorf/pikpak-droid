@@ -9,6 +9,7 @@ import android.view.inspector.WindowInspector
 import android.widget.ListView
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.appcompat.widget.Toolbar
 import androidx.core.view.allViews
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -30,11 +31,13 @@ import java.net.SocketException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 @OptIn(UnstableApi::class)
 class CloudSubtitlePlaybackTest {
+    @get:org.junit.Rule val qualityPreferences = IsolatedQualitySettings()
     private val instrument get() = InstrumentationRegistry.getInstrumentation()
     private val folder = "Translations"
     private val caption = "Traditional Chinese.SRT"
@@ -86,7 +89,7 @@ class CloudSubtitlePlaybackTest {
 
     private fun exercisePlayback(video: String, embedded: Boolean) {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
-        withFixtureDrive {
+        withFixtureDrive { linkRequests ->
             val uri = Uri.parse("android.resource://${instrument.context.packageName}/raw/$video")
             val suggestions = if (embedded) listOf(CloudFile("caption", caption, false)) else emptyList()
             val intent = PlaybackActivity.intent(instrument.targetContext, CloudFile("", "Movie.mp4", false),
@@ -150,6 +153,23 @@ class CloudSubtitlePlaybackTest {
                     player.currentCues.cues.firstOrNull { it.text.toString() == cue }
                 }
                 assertEquals(cue, rendered.text.toString())
+                if (embedded) {
+                    val calls = linkRequests.get()
+                    val restored = awaitFixtureActivity(PlaybackActivity::class.java) {
+                        screen.onActivity { activity ->
+                            player.pause()
+                            player.seekTo(2_000L)
+                            chooseBalancedProcessing(activity)
+                        }
+                    }
+                    restored.use { current ->
+                        await(current, "attached cloud caption after local upscaling") { activity ->
+                            activity.miniPlayer.currentCues.cues.firstOrNull { it.text.toString() == cue }
+                        }
+                        assertTrue(calls > 0)
+                        assertEquals("decoder replacement reuses the signed sidecar", calls, linkRequests.get())
+                    }
+                }
             }
         }
     }
@@ -182,7 +202,7 @@ class CloudSubtitlePlaybackTest {
         error("Timed out waiting for $description")
     }
 
-    private fun withFixtureDrive(action: () -> Unit) {
+    private fun withFixtureDrive(action: (AtomicInteger) -> Unit) {
         val test = instrument.context
         val target = instrument.targetContext
         assumeTrue("Fixture folders require an installation without a personal directory cache",
@@ -199,6 +219,7 @@ class CloudSubtitlePlaybackTest {
             ServerSocket(0, 8, loopback).use { api ->
                 tls.serverSocketFactory.createServerSocket(0, 8, loopback).use { cdn ->
                     val captionUrl = "https://127.0.0.1:${cdn.localPort}/caption.srt"
+                    val linkRequests = AtomicInteger()
                     serve(cdn, "application/x-subrip") { "1\n00:00:00,000 --> 00:00:09,500\n$cue\n\n" }
                     serve(api, "application/json") { request ->
                         when (request.path) {
@@ -209,7 +230,10 @@ class CloudSubtitlePlaybackTest {
                                     {"name":"notes.txt","id":"text","kind":"drive#file"}]}"""
                                 else -> error("Unexpected folder $parent")
                             }
-                            "/drive/v1/files/caption" -> """{"name":"$caption","web_content_link":"$captionUrl"}"""
+                            "/drive/v1/files/caption" -> {
+                                linkRequests.incrementAndGet()
+                                """{"name":"$caption","web_content_link":"$captionUrl"}"""
+                            }
                             else -> error("Unexpected API path ${request.path}")
                         }
                     }
@@ -217,7 +241,7 @@ class CloudSubtitlePlaybackTest {
                     val init = JSONObject().put("op", "init").put("path", session.path)
                     assertTrue(JSONObject(NativeClient.request(init.toString())).getBoolean("value"))
                     HttpsURLConnection.setDefaultSSLSocketFactory(tls.socketFactory)
-                    action()
+                    action(linkRequests)
                 }
             }
         } finally {

@@ -1,0 +1,218 @@
+package com.snaix.pikpak
+
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.inspector.WindowInspector
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.appcompat.widget.Toolbar
+import androidx.core.view.allViews
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.net.InetAddress
+import java.net.SocketException
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.thread
+
+@OptIn(UnstableApi::class)
+@SdkSuppress(minSdkVersion = 29)
+class DanmakuServiceUiTest {
+    @Test fun liveMovieFromPlayerMenu() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveDanmaku") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        assumeTrue(!context.getSharedPreferences("danmaku_service", Context.MODE_PRIVATE).contains("address"))
+        val video = Uri.parse("android.resource://${instrumentation.context.packageName}/raw/gesture_playback")
+        val intent = PlaybackActivity.localIntent(context, video, "你的名字.2016.1080p.mp4")
+        launchFixtureActivity(PlaybackActivity::class.java, intent).use { screen ->
+            menu(screen)
+            click(screen, R.string.danmaku_search)
+            click(screen, R.string.danmaku_find)
+            val movie = await(screen, "official movie result") { activity ->
+                dialogViews(activity).filterIsInstance<ListView>().flatMap { it.allViews }
+                    .filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.startsWith("你的名字") }
+                    ?.text?.toString()
+            }
+            click(screen, movie)
+            loaded(screen)
+            screen.onActivity { activity ->
+                val layer = activity.videoLayer!!.view as DanmakuOverlay
+                assertTrue(layer.isShown && layer.isAttachedToWindow)
+                android.util.Log.i("DanmakuLive", "Player loaded ${layer.comments.size} comments")
+            }
+            menu(screen)
+            click(screen, R.string.danmaku_off)
+            assertFalse(screen.onActivity { (it.videoLayer!!.view as DanmakuOverlay).loaded })
+        }
+    }
+
+    @Test fun switchServiceAndRestoreOnlyItsOwnEpisodeThroughPlayerMenu() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val transfers = context.getSharedPreferences("local_transfers", Context.MODE_PRIVATE)
+        val services = context.getSharedPreferences("danmaku_service", Context.MODE_PRIVATE)
+        val bindings = context.getSharedPreferences("danmaku_matches", Context.MODE_PRIVATE)
+        // Use only a fresh test account; never replace a signed-in user's identity or endpoint.
+        assumeTrue(!transfers.contains("owner") && !transfers.getBoolean("pending_owner_change", false) && !services.contains("address"))
+        val owner = UUID.randomUUID().toString()
+        val file = CloudFile(UUID.randomUUID().toString(), "Private.File.S01E02.mkv", false)
+        val video = Uri.parse("android.resource://${instrumentation.context.packageName}/raw/gesture_playback")
+        val tls = loopbackTls(instrumentation.context)
+        val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
+        tls.serverSocketFactory.createServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
+            val address = "https://127.0.0.1:${server.localPort}"
+            val sourceA = "$address/library-a/token"
+            val sourceB = "$address/library-b/token"
+            val requests = CopyOnWriteArrayList<String>()
+            val worker = thread(isDaemon = true, name = "danmaku UI fixture") {
+                while (!server.isClosed) {
+                    val client = try { server.accept() } catch (error: SocketException) {
+                        if (server.isClosed) break else throw error
+                    }
+                    client.use { socket ->
+                        socket.soTimeout = 5_000
+                        val reader = socket.getInputStream().bufferedReader()
+                        val path = reader.readLine().orEmpty().substringAfter("GET ").substringBefore(" HTTP")
+                        while (!reader.readLine().isNullOrEmpty()) {}
+                        requests.add(path)
+                        val body = when (path) {
+                            "/library-a/token/api/v2/search/episodes?anime=Example&v2=true&episode=2" ->
+                                """{"animes":[{"animeTitle":"Example","episodes":[{"episodeId":7,"episodeTitle":"Two"}]}]}"""
+                            "/library-a/token/api/v2/comment/7?withRelated=true" ->
+                                """{"comments":[{"p":"1,1,255,123","m":"Fixture"}]}"""
+                            else -> "{}"
+                        }
+                        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+                            "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body").toByteArray())
+                    }
+                }
+            }
+            fun launch(snapshot: Bundle? = null): FixtureActivity<PlaybackActivity> {
+                val intent = PlaybackActivity.intent(context, file, JSONObject(), emptyList()).setData(video)
+                snapshot?.let { intent.putExtra(InAppPlayback.EXTRA_RECOVER, it) }
+                return launchFixtureActivity(PlaybackActivity::class.java, intent)
+            }
+            val match = digestKey("danmaku-match", "$owner:${file.id}", DanDanPlay.compatible(sourceA, DanmakuCache(context.cacheDir, owner)).serviceId)
+            try {
+                HttpsURLConnection.setDefaultSSLSocketFactory(tls.socketFactory)
+                transfers.edit().putString("owner", owner).commit()
+                val snapshot = launch().use { screen ->
+                    menu(screen)
+                    configure(screen, "$sourceA/api/v2/")
+                    click(screen, R.string.danmaku_search_custom)
+                    await(screen, "editable title and episode") { activity ->
+                        val fields = dialogViews(activity).filterIsInstance<EditText>().filter { it.isShown }.toList()
+                        if (fields.size != 2) return@await null
+                        assertEquals("Private File", fields[0].text.toString())
+                        assertEquals("2", fields[1].text.toString())
+                        fields[0].setText("Example")
+                        true
+                    }
+                    assertTrue("No filename sent before search", requests.isEmpty())
+                    click(screen, R.string.danmaku_find)
+                    click(screen, "Example · Two")
+                    loaded(screen)
+                    assertEquals(7L, bindings.getLong(match, 0))
+                    screen.onActivity { it.playbackSnapshot() }
+                }
+                launch(snapshot).use { screen ->
+                    loaded(screen)
+                    menu(screen)
+                    configure(screen, sourceB)
+                    assertNull(screen.onActivity { label(it, it.getString(R.string.danmaku_matched)) })
+                    assertFalse(screen.onActivity { (it.videoLayer?.view as? DanmakuOverlay)?.loaded == true })
+                    configure(screen, sourceA)
+                    click(screen, R.string.danmaku_matched)
+                    loaded(screen)
+                    menu(screen)
+                    configure(screen, sourceB)
+                }
+                launch(snapshot).use { screen ->
+                    menu(screen)
+                    await(screen, "second service menu") { label(it, it.getString(R.string.danmaku_search_custom)) }
+                    assertFalse(screen.onActivity { (it.videoLayer?.view as? DanmakuOverlay)?.loaded == true })
+                    assertNull(screen.onActivity { label(it, it.getString(R.string.danmaku_matched)) })
+                }
+                assertEquals(1, requests.count { "/search/" in it })
+                assertEquals(1, requests.count { "/comment/" in it })
+                assertTrue(requests.all { it.startsWith("/library-a/") })
+            } finally {
+                HttpsURLConnection.setDefaultSSLSocketFactory(previous)
+                services.edit().remove("address").commit()
+                transfers.edit().remove("owner").commit()
+                bindings.edit().remove(match).commit()
+                server.close()
+                worker.join(5_000)
+            }
+        }
+    }
+
+    private fun dialogViews(activity: PlaybackActivity): Sequence<View> =
+        WindowInspector.getGlobalWindowViews().asReversed().asSequence()
+            .filter { it !== activity.window.decorView && it.display?.displayId == activity.window.decorView.display?.displayId &&
+                it.hasWindowFocus() }
+            .flatMap { it.allViews }
+
+    private fun label(activity: PlaybackActivity, name: String): TextView? =
+        dialogViews(activity).filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == name }
+
+    private fun <T : Any> await(screen: FixtureActivity<PlaybackActivity>, description: String, read: (PlaybackActivity) -> T?): T {
+        val deadline = SystemClock.elapsedRealtime() + 12_000
+        do {
+            screen.onActivity(read)?.let { return it }
+            SystemClock.sleep(40)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        error("Timed out waiting for $description")
+    }
+
+    private fun click(screen: FixtureActivity<PlaybackActivity>, res: Int) = click(screen, screen.onActivity { it.getString(res) })
+
+    private fun click(screen: FixtureActivity<PlaybackActivity>, name: String) {
+        await(screen, name) { activity ->
+            val view = label(activity, name) ?: return@await null
+            val list = view.rootView.allViews.filterIsInstance<ListView>().firstOrNull { it.getPositionForView(view) >= 0 }
+            val clicked = if (list == null) view.performClick() else {
+                val pos = list.getPositionForView(view)
+                list.performItemClick(list.getChildAt(pos - list.firstVisiblePosition), pos, list.getItemIdAtPosition(pos))
+            }
+            true.takeIf { clicked }
+        }
+    }
+
+    private fun menu(screen: FixtureActivity<PlaybackActivity>) {
+        await(screen, "player toolbar") { activity ->
+            val surface = activity.window.decorView.allViews.filterIsInstance<PlayerView>().firstOrNull()
+            if (surface?.player?.playbackState != Player.STATE_READY) return@await null
+            surface.showController()
+            val toolbar = activity.window.decorView.allViews.filterIsInstance<Toolbar>().firstOrNull { it.isShown } ?: return@await null
+            true.takeIf { toolbar.isOverflowMenuShowing || toolbar.showOverflowMenu() }
+        }
+        click(screen, R.string.danmaku_title)
+    }
+
+    private fun configure(screen: FixtureActivity<PlaybackActivity>, address: String) {
+        click(screen, R.string.danmaku_service)
+        await(screen, "service address") { activity ->
+            dialogViews(activity).filterIsInstance<EditText>().singleOrNull { it.isShown }?.also { it.setText(address) }
+        }
+        click(screen, R.string.ui_done)
+        await(screen, "configured service menu") { label(it, it.getString(R.string.danmaku_search_custom)) }
+    }
+
+    private fun loaded(screen: FixtureActivity<PlaybackActivity>) =
+        await(screen, "matched comments") { (it.videoLayer?.view as? DanmakuOverlay)?.takeIf { overlay -> overlay.loaded } }
+}

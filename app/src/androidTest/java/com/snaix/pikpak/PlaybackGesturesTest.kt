@@ -64,23 +64,37 @@ class PlaybackGesturesTest {
         waitUntil("video surface ready for taps") {
             full.onActivity { !surface(it).isControllerFullyVisible && player.currentPosition == 25_000L }
         }
-        tapVideo(full, .85f, .38f)
-        full.onActivity { activity ->
-            tap(activity, surface(activity), .85f, .38f)
-            assertFixedSeekHighlight(activity, .85f, .38f)
+        fun sideTaps(activity: PlaybackActivity, xFraction: Float, yFraction: Float, count: Int): List<Long> {
+            val video = surface(activity)
+            val origin = IntArray(2).also(video::getLocationInWindow)
+            val x = origin[0] + video.width * xFraction
+            val y = origin[1] + video.height * yFraction
+            val interval = ViewConfiguration.getDoubleTapTimeout().toLong() / 3
+            val press = interval / 4
+            val start = SystemClock.uptimeMillis() - (count - 1) * interval - press
+            return List(count) { index ->
+                val down = start + index * interval
+                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val at = if (action == MotionEvent.ACTION_DOWN) down else down + press
+                    val event = MotionEvent.obtain(down, at, action, x, y, 0)
+                    try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                player.currentPosition
+            }
         }
-        waitUntil("right double tap seeks ten seconds") { full.onActivity { player.currentPosition == 35_000L } }
-        tapVideo(full, .85f, .38f)
-        waitUntil("third tap seeks ten more seconds") { full.onActivity { player.currentPosition == 45_000L } }
-        full.onActivity {
-            assertEquals(it.getString(R.string.gesture_seconds_forward, 20),
-                it.findViewById<TextView>(R.id.playback_seek_feedback).text.toString())
+        full.onActivity { activity ->
+            // Sampling pixels goes after the sequence so rendering speed cannot change its input timing.
+            val positions = sideTaps(activity, .85f, .38f, 3)
+            assertEquals("right double tap seeks ten seconds", 35_000L, positions[1])
+            assertEquals("third tap seeks ten more seconds", 45_000L, positions[2])
+            assertEquals(activity.getString(R.string.gesture_seconds_forward, 20),
+                activity.findViewById<TextView>(R.id.playback_seek_feedback).text.toString())
+            assertFixedSeekHighlight(activity, .85f, .38f)
         }
         finishTapSequence()
 
-        tapVideo(full, .15f, .62f)
         full.onActivity { activity ->
-            tap(activity, surface(activity), .15f, .62f)
+            sideTaps(activity, .15f, .62f, 2)
             assertFixedSeekHighlight(activity, .15f, .62f)
         }
         waitUntil("left double tap seeks ten seconds") { full.onActivity { player.currentPosition == 35_000L } }
@@ -164,7 +178,7 @@ class PlaybackGesturesTest {
     }
 
     @Test fun pausedLandscapeVideoRetainsItsPositionAndSubtitleSelection() = withVideo("native_playback") { workspace, full, player ->
-        full.onActivity {
+        val comments = full.onActivity {
             player.pause()
             player.seekTo(3_200)
             player.setPlaybackSpeed(1.5f)
@@ -173,6 +187,7 @@ class PlaybackGesturesTest {
                 .setOverrideForType(TrackSelectionOverride(texts.mediaTrackGroup, 0)).build()
             surface(it).showController()
             tapButton(it, androidx.media3.ui.R.id.exo_fullscreen)
+            loadTestDanmaku(it)
         }
         waitUntil("landscape playback mode requested") {
             full.onActivity { it.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE &&
@@ -184,6 +199,10 @@ class PlaybackGesturesTest {
         mini.onActivity {
             assertEquals(3_200L, player.currentPosition)
             assertFalse(player.playWhenReady)
+            assertDanmaku(it.findViewById(R.id.playback_mini_video), comments, Color.RED)
+            player.seekTo(5_500)
+            assertDanmaku(it.findViewById(R.id.playback_mini_video), comments, Color.GREEN)
+            player.seekTo(3_200)
             tapButton(it, R.id.playback_mini_video)
         }
         val restored = awaitFull(mini, player)
@@ -196,6 +215,7 @@ class PlaybackGesturesTest {
             assertEquals(1.5f, player.playbackParameters.speed, .001f)
             assertEquals(3_200L, player.currentPosition)
             assertFalse(player.playWhenReady)
+            assertDanmaku(surface(it), comments, Color.RED)
         }
     }
 
@@ -257,7 +277,7 @@ class PlaybackGesturesTest {
         val target = instrumentation.targetContext
         assumeTrue(target.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
         withVideo { workspace, full, player ->
-            full.onActivity { player.play() }
+            val comments = full.onActivity { player.play(); loadTestDanmaku(it) }
             waitUntil("video starts before minimizing") { full.onActivity { player.isPlaying } }
             swipeDown(full)
             val mini = awaitMini(workspace, player)
@@ -265,11 +285,16 @@ class PlaybackGesturesTest {
             ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
                 "input -d $display keyevent KEYCODE_HOME")).use { it.readBytes() }
             waitUntil("system pinned the mini window before dismissal") { mini.onActivity { it.isInPictureInPictureMode } }
-            waitUntil("system PiP exposes and accepts its dismiss action") {
-                performSystemPipAction(AccessibilityNodeInfo.ACTION_DISMISS)
-            }
-            waitUntil("dismissing system PiP destroys the parked player") {
+            clickSystemPipButton(mini, "dismiss")
+            waitUntil("dismissing system PiP destroys the parked player", { mini.onActivity {
+                "pip=${it.isInPictureInPictureMode}, lifecycle=${it.lifecycle.currentState}, " +
+                    "parked=${InAppPlayback.mini.value != null}, released=${player.isReleased}, finishing=${it.isFinishing}"
+            } }) {
                 full.onActivity { InAppPlayback.mini.value == null && player.isReleased }
+            }
+            mini.onActivity {
+                assertFalse(comments?.isAttachedToWindow == true)
+                assertTrue(comments?.parent == null)
             }
             val launcher = checkNotNull(target.packageManager.getLaunchIntentForPackage(target.packageName)?.component)
             ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
@@ -370,9 +395,10 @@ class PlaybackGesturesTest {
 
     private fun checkHomeStream(fromMini: Boolean, url: Uri, requests: AtomicInteger) {
         withVideo(remote = url) { workspace, full, player ->
-            full.onActivity {
+            val comments = full.onActivity {
                 player.seekTo(10_000)
                 player.play()
+                loadTestDanmaku(it)
             }
             waitUntil("video playing before Home") { full.onActivity { player.isPlaying && player.currentPosition > 10_000 } }
             val before = requests.get()
@@ -422,6 +448,7 @@ class PlaybackGesturesTest {
                         assertTrue(activity.isInPictureInPictureMode)
                         val video = activity.window.decorView.allViews.filterIsInstance<PlayerView>().first { it.isShown }
                         assertTrue(video.player === player)
+                        assertDanmaku(video, comments, testDanmakuColor(player.currentPosition))
                         assertFalse(video.useController)
                         assertFalse(activity.findViewById<View>(R.id.playback_transport)?.isShown == true)
                         assertFalse(activity.findViewById<View>(R.id.playback_center_play_pause)?.isShown == true)
@@ -431,8 +458,12 @@ class PlaybackGesturesTest {
                     waitUntil("system play resumes in PiP") { workspace.onActivity { player.isPlaying } }
                 } finally { automation.dropShellPermissionIdentity() }
             }
-            expandSystemPip(host)
-            waitUntil("expanded PiP returns to the original window and playing video") { host.onActivity {
+            clickSystemPipButton(host, "expand_button")
+            waitUntil("expanded PiP returns to the original window and playing video", { host.onActivity {
+                val surface = if (it is PlaybackActivity) surface(it) else it.findViewById<PlayerView>(R.id.playback_mini_video)
+                "activity=${it.localClassName}, pip=${it.isInPictureInPictureMode}, focus=${it.hasWindowFocus()}, " +
+                    "shown=${surface?.isShown}, samePlayer=${surface?.player === player}, playing=${player.isPlaying}"
+            } }) { host.onActivity {
                 val visiblePlayer = if (it is PlaybackActivity) surface(it).player
                     else it.findViewById<PlayerView>(R.id.playback_mini_video)?.player
                 !it.isInPictureInPictureMode && it.hasWindowFocus() && visiblePlayer === player && player.isPlaying
@@ -440,6 +471,8 @@ class PlaybackGesturesTest {
             host.onActivity {
                 assertTrue("return keeps the original media item", player.currentMediaItem === item)
                 assertTrue("playback time does not reset", player.currentPosition >= start)
+                val video = if (it is PlaybackActivity) surface(it) else it.findViewById<PlayerView>(R.id.playback_mini_video)
+                if (comments != null) assertTrue(video.allViews.any { layer -> layer === comments && layer.isShown })
             }
             assertEquals("no extra HTTPS video GET at Home, pause or restore", before, requests.get())
             android.util.Log.i("PlaybackPiPCheck", "mini=$fromMini https=$before->${requests.get()} buffering=${rebuffer.get()}")
@@ -447,7 +480,7 @@ class PlaybackGesturesTest {
         }
     }
 
-    private fun expandSystemPip(host: FixtureActivity<out Activity>) {
+    private fun clickSystemPipButton(host: FixtureActivity<out Activity>, buttonId: String) {
         val automation = instrumentation.uiAutomation
         val info = automation.serviceInfo
         val previousFlags = info.flags
@@ -459,27 +492,16 @@ class PlaybackGesturesTest {
             val display = host.onActivity { it.window.decorView.display.displayId }
             var menuOpenedAt = 0L
             var lastActions = emptySet<String>()
-            waitUntil("system PiP menu offers fullscreen", { "PiP controls=$lastActions" }) {
+            waitUntil("system PiP menu offers $buttonId", { "PiP controls=$lastActions" }) {
                 val windows = automation.windows
                 val pinned = windows.firstOrNull { it.isInPictureInPictureMode }
-                val expand = windows.asSequence().mapNotNull { it.root }
+                val controls = windows.asSequence().mapNotNull { it.root }
                     .flatMap { accessibilityTree(it) }
                     .filter { it.packageName?.toString() == "com.android.systemui" && it.isVisibleToUser }
                     .toList()
-                lastActions = expand.mapNotNull { it.viewIdResourceName?.substringAfterLast('/') }.toSet()
-                val button = expand.firstOrNull {
-                    it.viewIdResourceName?.substringAfterLast('/') in setOf("expand_button", "expand_container")
-                }
-                if (button != null) {
-                    val rect = Rect().also(button::getBoundsInScreen)
-                    if (!rect.isEmpty) {
-                        shellTap(display, rect)
-                        return@waitUntil true
-                    }
-                }
-                val root = pinned?.root
-                if (root?.actionList?.any { it.id == AccessibilityNodeInfo.ACTION_EXPAND } == true &&
-                    root.performAction(AccessibilityNodeInfo.ACTION_EXPAND)) return@waitUntil true
+                lastActions = controls.mapNotNull { it.viewIdResourceName?.substringAfterLast('/') }.toSet()
+                val button = controls.firstOrNull { it.viewIdResourceName?.substringAfterLast('/') == buttonId && it.isClickable }
+                if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return@waitUntil true
                 val now = SystemClock.elapsedRealtime()
                 if (now - menuOpenedAt > 2_500) {
                     menuOpenedAt = now
@@ -499,6 +521,12 @@ class PlaybackGesturesTest {
                 }
                 false
             }
+            waitUntil("system completes PiP $buttonId", { "PiP controls=$lastActions" }) {
+                val pinnedWindow = automation.windows.any { it.isInPictureInPictureMode }
+                !pinnedWindow && host.onActivity {
+                    !it.isInPictureInPictureMode || it.isFinishing || it.isDestroyed
+                }
+            }
         } finally {
             info.flags = previousFlags
             automation.serviceInfo = info
@@ -515,24 +543,10 @@ class PlaybackGesturesTest {
             "input -d $display tap ${bounds.centerX()} ${bounds.centerY()}")).use { it.readBytes() }
     }
 
-    private fun performSystemPipAction(action: Int): Boolean {
-        val automation = instrumentation.uiAutomation
-        val info = automation.serviceInfo
-        val originalFlags = info.flags
-        try {
-            info.flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-            automation.serviceInfo = info
-            return automation.windows.filter { it.isInPictureInPictureMode }
-                .mapNotNull { it.root }
-                .any { root -> root.actionList.any { it.id == action } && root.performAction(action) }
-        } finally {
-            info.flags = originalFlags
-            automation.serviceInfo = info
-        }
-    }
-
     private fun surface(activity: PlaybackActivity) =
         activity.window.decorView.allViews.filterIsInstance<PlayerView>().first()
+
+    private fun testDanmakuColor(position: Long) = if (position / 3_500 % 2 == 0L) Color.RED else Color.GREEN
 
     private fun awaitMini(workspace: FixtureActivity<MainActivity>, player: ExoPlayer): FixtureActivity<MainActivity> {
         var result: MainActivity? = null

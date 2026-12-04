@@ -10,6 +10,9 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Size
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -38,6 +41,8 @@ internal class CloudError(
 internal interface Gateway {
     val supportsFolderIndex: Boolean get() = false
     val supportsDriveSearch: Boolean get() = false
+    val supportsWatchHistory: Boolean get() = false
+    val supportsTaskDetails: Boolean get() = false
     val supportsShareBrowsing: Boolean get() = false
     fun call(operation: String, vararg args: Pair<String, Any?>): Any?
 
@@ -66,6 +71,8 @@ internal class CloudApi(private val context: Context) : Gateway {
     private val capabilities by lazy { coreCapabilities() }
     override val supportsFolderIndex: Boolean get() = "folder_index" in capabilities
     override val supportsDriveSearch: Boolean get() = "drive_search_cached" in capabilities
+    override val supportsTaskDetails: Boolean get() = "task_details" in capabilities
+    override val supportsWatchHistory: Boolean get() = "playback_history" in capabilities
     override val supportsShareBrowsing: Boolean get() = CoreRuntime.supportsShareBrowsing
 
     override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
@@ -93,8 +100,9 @@ internal class CloudApi(private val context: Context) : Gateway {
                 val latest = runCatching { call("transfer_progress", token) as JSONObject }.getOrNull()
                 latest?.takeIf { it.optLong("total") > 0 || it.optLong("bytes") > 0 }?.let {
                     val stage = when (it.optString("stage")) {
+                        "Preparing upload" -> TransferStage.Preparing
+                        "Instant upload", "Finalizing on server" -> TransferStage.Finishing
                         "Hashing" -> TransferStage.Hashing
-                        "Finalizing on server" -> TransferStage.Finishing
                         else -> progress.stage
                     }
                     progress.copy(stage = stage, bytes = it.optLong("bytes"), byteTotal = it.optLong("total").takeIf { bytes -> bytes > 0 })
@@ -112,6 +120,8 @@ internal class CloudApi(private val context: Context) : Gateway {
 private fun errorText(code: String) = when (code) {
     "pending" -> appString(R.string.model_cloud_pending)
     "auth" -> appString(R.string.model_cloud_auth)
+    "owner_changed" -> appString(R.string.watch_owner_changed)
+    "owner_unavailable" -> appString(R.string.watch_requires_signin)
     "login" -> appString(R.string.model_cloud_login)
     "session_save" -> appString(R.string.model_cloud_session_save)
     "own_share" -> appString(R.string.model_cloud_own_share)
@@ -136,6 +146,7 @@ internal data class CloudFile(
     val created: String = "",
     val fileSize: ULong? = bytes.takeIf { it >= 0 }?.toULong(),
     val folderStats: FolderStats? = null,
+    val parentId: String? = null,
 ) {
     val modifiedAt = modified.cloudInstant()
     val createdAt = created.cloudInstant()
@@ -164,6 +175,7 @@ internal data class CloudFile(
             thumbnail = httpsUri(value.stringOrNull("thumbnail_link")),
             created = value.optString("created_time"),
             fileSize = value.stringOrNull("size")?.toULongOrNull(),
+            parentId = if (value.isNull("parent_id")) null else value.getString("parent_id"),
         )
     }
 }
@@ -389,14 +401,59 @@ internal class LocalTransfers(private val context: Context, private val gateway:
         private var currentTarget = destination.takeUnless { tree }
         private var staging: File? = null
         private var exported = 0
+        private val stagedFiles = mutableMapOf<String, File>()
+        private val stageFailures = mutableMapOf<String, Exception>()
+
+        // Only stage independent leaves. Commit SAF documents in directory order so a later
+        // failure still leaves earlier completed files visible and safe to retry.
+        private fun stagePair(pending: ArrayDeque<Pair<CloudFile, DocumentFile?>>, control: TransferControl,
+            report: (TransferProgress) -> Unit) {
+            if (!tree || pending.size < 2 || stagedFiles.isNotEmpty()) return
+            val pair = pending.take(2).map { it.first }
+            if (pair.any { it.folder || it.bytes <= 0 } || pair[0].id == pair[1].id) return
+            val budget = context.cacheDir.usableSpace / 2
+            if (pair[0].bytes > budget || pair[1].bytes > budget - pair[0].bytes) return
+            val workers = pair.map { control.child() }
+            val paths = pair.map { file -> temporaryDirectory().also { stagedFiles[file.id] = it } }
+            val sizes = java.util.concurrent.atomic.AtomicLongArray(2)
+            val label = pair.joinToString(" + ") { it.name }
+            val group = TransferProgress(TransferStage.Downloading, label, exported, total, byteTotal = pair.sumOf { it.bytes })
+            report(group)
+            control.attach({ workers.forEach { it.stop() } }, {
+                workers.forEachIndexed { i, worker -> worker.sample()?.let { sizes.set(i, it.bytes) } }
+                group.copy(bytes = sizes.get(0) + sizes.get(1))
+            })
+            try {
+                val failures = runBlocking {
+                    pair.mapIndexed { i, file ->
+                        async(Dispatchers.IO) {
+                            try {
+                                val worker = workers[i]
+                                worker.inSession {
+                                    gateway.transfer("download", worker, group.copy(currentFile = file.name, byteTotal = file.bytes),
+                                        "id" to file.id, "path" to File(paths[i], "data").path)
+                                }
+                                sizes.set(i, file.bytes)
+                                null
+                            } catch (error: Exception) { error }
+                        }
+                    }.awaitAll()
+                }
+                failures.forEachIndexed { i, error -> if (error != null) stageFailures[pair[i].id] = error }
+            } finally { control.detach() }
+        }
 
         fun run(control: TransferControl, report: (TransferProgress) -> Unit): Int {
             control.checkpoint()
             if (durable != null) staging = durableDownloads.staging(durable)
             val pending = queue ?: initialize().also { queue = it }
+            stageFailures.clear()
             while (pending.isNotEmpty()) {
                 control.checkpoint()
+                stagePair(pending, control, report)
+                control.checkpoint()
                 val (file, parent) = pending.first()
+                stageFailures.remove(file.id)?.let { throw it }
                 if (file.folder) {
                     report(TransferProgress(TransferStage.Preparing, file.name, exported, total))
                     check(file.id !in seenFolders) { appString(R.string.model_remote_folder_loop) }
@@ -411,7 +468,7 @@ internal class LocalTransfers(private val context: Context, private val gateway:
                     val progress = TransferProgress(TransferStage.Downloading, file.name, exported, total,
                         byteTotal = file.bytes.takeIf { it > 0 })
                     report(progress)
-                    val directory = staging ?: temporaryDirectory().also { staging = it }
+                    val directory = stagedFiles[file.id] ?: staging ?: temporaryDirectory().also { staging = it }
                     directory.mkdirs()
                     val downloaded = File(directory, "data")
                     if (!downloaded.isFile) control.inSession {
@@ -430,6 +487,7 @@ internal class LocalTransfers(private val context: Context, private val gateway:
                     }
                     currentTarget = null
                     pending.removeFirst()
+                    stagedFiles.remove(file.id)?.deleteRecursively()
                     if (durable == null) clearStaging()
                     exported++
                     report(saving.copy(completed = exported, bytes = saving.byteTotal ?: 0))
@@ -451,6 +509,8 @@ internal class LocalTransfers(private val context: Context, private val gateway:
             }
             currentTarget?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
             currentTarget = null
+            stagedFiles.values.forEach { it.deleteRecursively() }
+            stagedFiles.clear()
             clearStaging()
         }
 

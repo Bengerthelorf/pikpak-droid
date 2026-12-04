@@ -20,6 +20,12 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 class DroidApplication : Application() {
+    internal val cloudModel by lazy {
+        CloudModel(this, transferHistory = TransferHistory(this), notifyTransfer = { tab, id, owner ->
+            TransferService.watch(this, tab, id, owner)
+        })
+    }
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         AppLanguages.initialize(this)

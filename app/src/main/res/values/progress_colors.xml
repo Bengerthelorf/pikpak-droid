@@ -1,0 +1,6 @@
+<resources>
+    <color name="progress_download">@color/launcher_background</color>
+    <color name="progress_upload">#7655B6</color>
+    <color name="progress_cloud">#087F7C</color>
+    <color name="progress_cache">#52758A</color>
+</resources>

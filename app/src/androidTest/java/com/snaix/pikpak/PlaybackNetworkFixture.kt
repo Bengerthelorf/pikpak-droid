@@ -30,9 +30,9 @@ internal fun loopbackTls(test: Context): SSLContext {
 }
 
 // Count real media requests independently of the player, including requests from a replacement player.
-internal fun withNetworkVideo(test: Context, run: (Uri, AtomicInteger) -> Unit) {
+internal fun withNetworkVideo(test: Context, rawResource: String = "gesture_playback", run: (Uri, AtomicInteger) -> Unit) {
     val tls = loopbackTls(test)
-    val id = test.resources.getIdentifier("gesture_playback", "raw", test.packageName)
+    val id = test.resources.getIdentifier(rawResource, "raw", test.packageName)
     val bytes = test.resources.openRawResource(id).use { it.readBytes() }
     val requests = AtomicInteger()
     val loopback = InetAddress.getByName("127.0.0.1")

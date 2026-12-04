@@ -1,0 +1,14 @@
+<resources>
+    <string name="transfer_remaining">%1$s remaining</string>
+    <string name="transfer_speed">%1$s/s</string>
+    <string name="transfer_channel">File transfers</string>
+    <string name="transfer_short_waiting">Waiting</string>
+    <string name="transfer_short_preparing">Prep</string>
+    <string name="transfer_short_hashing">Check</string>
+    <string name="transfer_short_saving">Save</string>
+    <string name="transfer_short_finishing">Finish</string>
+    <string name="transfer_short_pausing">Pause</string>
+    <string name="transfer_short_stopping">Stop</string>
+    <string name="transfer_short_syncing">Sync</string>
+    <string name="transfer_short_file_count">%1$d/%2$d files</string>
+</resources>

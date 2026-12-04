@@ -1,5 +1,6 @@
 package com.snaix.pikpak
 
+import android.os.Build
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -27,6 +28,60 @@ import org.junit.Test
 @OptIn(UnstableApi::class)
 class LiveCloudSmokeTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test(timeout = 90_000)
+    fun cloudTaskDetailAndFirstChildPage() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("liveTasks") == "true")
+        val api = CloudApi(context)
+        check(api.call("init") == true)
+        check(api.supportsTaskDetails)
+        val row = api.call("tasks").objects().firstOrNull { it.stringOrNull("id") != null }
+        assumeTrue("No cloud task in this account", row != null)
+        val id = requireNotNull(row).getString("id")
+        val detail = api.call("task_detail", "id" to id) as JSONObject
+        check(id == detail.getString("id"))
+        val page = api.call("task_statuses", "id" to id) as JSONObject
+        check(page.has("statuses") && page.optJSONArray("statuses") != null)
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { screen ->
+            val deadline = android.os.SystemClock.elapsedRealtime() + 15_000
+            while (!screen.onActivity { it.model.signedIn && !it.model.starting } && android.os.SystemClock.elapsedRealtime() < deadline)
+                android.os.SystemClock.sleep(100)
+            val owner = checkNotNull(screen.onActivity { it.model.transferAccountScope() })
+            val ref = TransferRef(TaskTab.Cloud, id, owner)
+            val sample = TransferNotice("PikPak · QA", detail.taskStatusText(), detail.optInt("progress").coerceIn(0, 100))
+            val notification = ref.notification(context, sample)
+            val testTag = "qa-notification-routing"
+            try {
+                manager.notify(testTag, 1, notification)
+                val until = android.os.SystemClock.elapsedRealtime() + 4000
+                var posted: android.app.Notification? = null
+                while (posted == null && android.os.SystemClock.elapsedRealtime() < until) {
+                    posted = manager.activeNotifications.firstOrNull { it.tag == testTag }?.notification
+                    if (posted == null) android.os.SystemClock.sleep(80)
+                }
+                checkNotNull(posted)
+                if (Build.VERSION.SDK_INT >= 36)
+                    Log.i("PikPakLive", "System promoted the posted transfer notice: " +
+                        ((posted.flags and android.app.Notification.FLAG_PROMOTED_ONGOING) != 0))
+                screen.onActivity { posted.contentIntent.send() }
+                val end = android.os.SystemClock.elapsedRealtime() + 12_000
+                var opened = false
+                while (!opened && android.os.SystemClock.elapsedRealtime() < end) {
+                    opened = screen.onActivity { activity ->
+                        activity.model.page == Page.Tasks && activity.model.taskTab == TaskTab.Cloud &&
+                            android.view.inspector.WindowInspector.getGlobalWindowViews().any { root ->
+                                root.findViewById<android.view.View>(android.R.id.button1)?.isShown == true &&
+                                    root.findViewById<android.view.View>(android.R.id.button3) != null
+                            }
+                    }
+                    if (!opened) android.os.SystemClock.sleep(100)
+                }
+                check(opened) { "Task notification did not open the cloud detail dialog" }
+            } finally { manager.cancel(testTag, 1) }
+        }
+    }
 
     @Test(timeout = 90_000)
     fun cloudFolderSuppliesReadableSubtitle() {
@@ -77,6 +132,29 @@ class LiveCloudSmokeTest {
         } catch (error: CloudError) {
             throw AssertionError("Cloud root returned ${error.code}")
         }
+    }
+
+    /** A matching desktop checkpoint can be verified without passing a file name or account ID. */
+    @Test(timeout = 90_000)
+    fun livePlaybackHistoryAndFileProgressAgree() {
+        val arguments = InstrumentationRegistry.getArguments()
+        val expected = arguments.getString("desktopCheckpoint")
+        assumeTrue(arguments.getString("liveWatch") == "true" || expected != null)
+        require(expected == null || expected.matches(Regex("[0-9a-f]{64}")))
+        val api = CloudApi(context)
+        check(api.call("init") == true) { "The app has no saved sign-in" }
+        val owner = api.watchOwner()
+        fun fingerprint(record: WatchRecord): String {
+            val data = "${record.fileId}\n${record.positionMs}\n${record.durationMs}"
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(data.toByteArray(Charsets.UTF_8))
+            return hash.joinToString("") { "%02x".format(it) }
+        }
+        val record = api.watchPage(owner).events.distinctBy { it.fileId }.firstOrNull {
+            it.positionMs != null && (expected == null || fingerprint(it) == expected)
+        }
+        check(record != null) { "No matching playback checkpoint in the account's recent history" }
+        val latest = api.watchProgress(owner, record.fileId)
+        check(latest != null && fingerprint(latest) == fingerprint(record)) { "The current file checkpoint differs" }
     }
 
     /** Opt in separately because the wildcard reads every normal listing page in this account. */

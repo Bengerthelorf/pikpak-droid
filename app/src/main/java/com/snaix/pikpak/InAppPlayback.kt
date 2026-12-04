@@ -12,6 +12,7 @@ import android.view.View
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +45,7 @@ internal object InAppPlayback {
 
     fun unpark(owner: PlaybackActivity) {
         if (parked.value !== owner) return
+        owner.videoLayer?.attachTo(null)
         target.get()?.player = null
         target.clear()
         host.clear()
@@ -57,6 +59,8 @@ internal object InAppPlayback {
         owner.frameHandoff.expectFirstFrame(target.get(), full)
         PlayerView.switchTargetView(owner.miniPlayer, target.get(), full)
         unpark(owner)
+        owner.videoOutput(full)
+        owner.videoLayer?.attachTo(full)
         return true
     }
 
@@ -118,12 +122,15 @@ internal object InAppPlayback {
             if (!from.isInPictureInPictureMode) owner.frameHandoff.expectFirstFrame(original, surface)
             PlayerView.switchTargetView(owner.miniPlayer, original, surface)
         }
+        owner.videoOutput(surface)
+        owner.videoLayer?.attachTo(surface)
         target = WeakReference(surface)
         owner.rememberMiniHost(from)
     }
 
     fun detachMiniSurface(surface: PlayerView) {
         if (target.get() !== surface) return
+        parked.value?.videoLayer?.attachTo(null)
         surface.player = null
         target.clear()
     }
@@ -159,12 +166,24 @@ internal object InAppPlayback {
     const val EXTRA_HOST = "returnToMiniHost"
 }
 
+@OptIn(UnstableApi::class)
+internal fun Player.displayVideoAspect(): Float? {
+    fun aspect(width: Int, height: Int, pixelRatio: Float): Float? {
+        if (width <= 0 || height <= 0) return null
+        val ratio = width.toFloat() / height * (pixelRatio.takeIf { it.isFinite() && it > 0f } ?: 1f)
+        return ratio.takeIf { it.isFinite() && it > 0f }
+    }
+    val output = videoSize
+    aspect(output.width, output.height, output.pixelWidthHeightRatio)?.let { return it }
+    // Media3's effects renderer can omit output-size callbacks. The input format still
+    // carries the coded dimensions, pixel shape, and rotation applied by the decoder.
+    val input = (this as? ExoPlayer)?.videoFormat ?: return null
+    val coded = aspect(input.width, input.height, input.pixelWidthHeightRatio) ?: return null
+    return if (input.rotationDegrees == 90 || input.rotationDegrees == 270) 1f / coded else coded
+}
+
 internal fun playbackPipParams(player: Player, sourceView: View, autoEnter: Boolean): PictureInPictureParams {
-    val size = player.videoSize
-    val pixelRatio = size.pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0 } ?: 1f
-    val ratio = if (size.width > 0 && size.height > 0) {
-        (size.width.toDouble() * pixelRatio / size.height).coerceIn(1.0 / 2.39, 2.39)
-    } else 16.0 / 9
+    val ratio = (player.displayVideoAspect()?.toDouble() ?: (16.0 / 9)).coerceIn(1.0 / 2.39, 2.39)
     // Rounding inwards keeps the rational strictly inside platform PiP limits at either extreme.
     val aspect = Rational((ratio * 10000).roundToInt().coerceIn(4185, 23900), 10000)
     val rect = Rect()

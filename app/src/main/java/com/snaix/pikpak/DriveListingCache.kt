@@ -44,6 +44,38 @@ internal class DriveListingCache(context: Context) {
         return if (valid) CachedSearchDirectory(folders, matches) else null
     }
 
+    /** An offline route must connect all the way to this account's drive root. */
+    fun cachedParentPath(owner: String, file: CloudFile, checkpoint: () -> Unit): List<Folder>? {
+        val pending = ArrayDeque<String>()
+        val folders = mutableMapOf<String, Pair<String, Folder>>()
+        fun path(id: String): List<Folder> = generateSequence(id) { folders[it]?.first }
+            .mapNotNull { folders[it]?.second }.toList().asReversed()
+        pending.add("")
+        while (pending.isNotEmpty()) {
+            checkpoint()
+            val parent = pending.removeFirst()
+            var found = false
+            val children = mutableListOf<Folder>()
+            val valid = readRows(snapshot(owner, parent, favorites = false), touch = false) { row, _ ->
+                checkpoint()
+                val id = row.getString("id")
+                if (id == file.id) found = true
+                else if (id.isNotEmpty() && row.optString("kind").endsWith("folder", ignoreCase = true)) {
+                    children += Folder(id, row.getString("name"))
+                }
+            }
+            if (!valid) continue
+            if (found) return path(parent)
+            for (folder in children) {
+                if (folder.id !in folders) {
+                    folders[folder.id] = parent to folder
+                    pending.add(folder.id)
+                }
+            }
+        }
+        return file.parentId?.takeIf { it.isEmpty() || it in folders }?.let(::path)
+    }
+
     private inline fun readRows(file: File, touch: Boolean, visit: (JSONObject, Long) -> Unit): Boolean =
         synchronized(lockFor(file)) {
             try {
@@ -120,3 +152,4 @@ internal fun CloudFile.listingJson(): JSONObject = JSONObject().put("id", id).pu
     .put("kind", if (folder) "folder" else "file").put("bytes", bytes).put("size", fileSize?.toString())
     .put("created_time", created).put("modified_time", modified).put("starred", starred)
     .put("thumbnail_link", thumbnail?.toString())
+    .put("parent_id", parentId)

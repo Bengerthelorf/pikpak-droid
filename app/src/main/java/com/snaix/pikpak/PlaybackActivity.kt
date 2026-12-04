@@ -32,6 +32,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
@@ -45,7 +46,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -66,6 +70,7 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -74,7 +79,12 @@ import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
 
-internal data class PlaybackSource(val label: String, val uri: Uri, val sourceLabel: String = label) {
+internal data class PlaybackSource(
+    val label: String, val uri: Uri, val sourceLabel: String = label, val mediaId: String? = null,
+    val isOriginal: Boolean? = null, val width: Int? = null, val height: Int? = null,
+) {
+    fun uniqueLabelIn(options: List<PlaybackSource>) = sourceLabel.takeIf { name -> options.count { it.sourceLabel == name } == 1 }
+
     companion object {
         fun from(data: JSONObject): List<PlaybackSource> = data.optJSONArray("play").objects().mapNotNull { source ->
             val uri = httpsUri(source.stringOrNull("url"))
@@ -83,10 +93,23 @@ internal data class PlaybackSource(val label: String, val uri: Uri, val sourceLa
                 val sourceLabel = source.optString("label")
                 val label = sourceLabel.replace("Original", appString(R.string.ui_original_quality))
                     .replace("Unknown", appString(R.string.ui_other_quality))
-                PlaybackSource(label, uri, sourceLabel)
+                PlaybackSource(label, uri, sourceLabel, source.stringOrNull("media_id")?.takeIf(String::isNotBlank),
+                    source.opt("is_original") as? Boolean, source.optInt("width").takeIf { it > 0 },
+                    source.optInt("height").takeIf { it > 0 })
             }
         }.distinctBy(PlaybackSource::uri)
     }
+}
+
+internal fun List<PlaybackSource>.matchingQuality(
+    mediaId: String?, isOriginal: Boolean?, uniqueLabel: String?, uri: Uri? = null,
+): PlaybackSource? {
+    if (mediaId != null) singleOrNull { it.mediaId == mediaId }?.let { return it }
+    val compatible = filter { (mediaId == null || it.mediaId == null) &&
+        (isOriginal == null || it.isOriginal == null || it.isOriginal == isOriginal) }
+    if (uri != null) compatible.singleOrNull { it.uri == uri }?.let { return it }
+    if (isOriginal == true) compatible.singleOrNull { it.isOriginal == true }?.let { return it }
+    return uniqueLabel?.let { name -> compatible.singleOrNull { it.sourceLabel == name || it.label == name } }
 }
 
 internal fun mediaMime(audio: Boolean, data: JSONObject) = data.stringOrNull("mime")
@@ -103,6 +126,18 @@ internal fun subtitleMime(name: String): String? = when (name.substringAfterLast
 
 private data class CloudSubtitle(val id: String, val name: String)
 
+/** Kept only across the explicit decoder recreation. Signed links and comment bodies stay in memory. */
+private data class DecoderPlayback(
+    val fileId: String, val localUri: Uri?, val deviceAccount: String?,
+    val sources: List<PlaybackSource>, val selected: PlaybackSource,
+    val subtitle: MediaItem.SubtitleConfiguration?, val cloudSubtitle: CloudSubtitle?,
+    val trackParameters: TrackSelectionParameters, val overlayState: VideoLayerState?,
+)
+
+private class DecoderRecreation : ViewModel() {
+    var playback: DecoderPlayback? = null
+}
+
 @OptIn(UnstableApi::class)
 class PlaybackActivity : AppCompatActivity() {
     private val state = ViewState()
@@ -110,6 +145,8 @@ class PlaybackActivity : AppCompatActivity() {
     private var session: MediaSession? = null
     private var view: PlayerView? = null
     private var gestures: PlaybackGestures? = null
+    internal var videoLayer: VideoLayer? = null
+        private set
     private var pullMotion: FullVideoPull? = null
     internal val frameHandoff = VideoFrameHandoff(this)
     internal var miniCorner = MiniCorner.BOTTOM_LEFT
@@ -133,6 +170,30 @@ class PlaybackActivity : AppCompatActivity() {
     private var controllerVisible = true
     private var transportPopupOpen = false
     private lateinit var qualityAction: MenuItem
+    private lateinit var upscaleAction: MenuItem
+    private val qualitySettings by lazy { VideoQualitySettings(appearancePreferences()) }
+    private var pendingRoute: Pair<PlaybackSource, VideoTarget>? = null
+    private var routeOnNewSource = false
+    private var skipSavedRoute = false
+    private var videoPreset = VideoPreset.Native
+    private var videoTarget = VideoTarget.Window
+    private var appliedEffect: Anime4kUpscale? = null
+    private var outputView: PlayerView? = null
+    private val localUpscale get() = videoPreset != VideoPreset.Native
+    private var autoLight = false
+    private var droppedSinceCheck = 0
+    private var lastDropCheck = 0L
+    private val refreshVideoEffect = Runnable {
+        if (localUpscale && !isDestroyed && rebuildingPlayback == null) updateVideoEffect()
+    }
+    private val outputLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        scheduleVideoEffect()
+    }
+    private var rebuildingPlayback: Bundle? = null
+    private var playbackAccount: String? = null
+    private val decoderRecreation: DecoderRecreation by viewModels {
+        viewModelFactory { initializer { DecoderRecreation() } }
+    }
     private lateinit var cloudSubtitleAction: MenuItem
     private lateinit var removeSubtitleAction: MenuItem
     private lateinit var pipAction: MenuItem
@@ -165,7 +226,11 @@ class PlaybackActivity : AppCompatActivity() {
     private var sourceReady = false
     private var refreshJob: Job? = null
 
-    private val positions by lazy { getSharedPreferences("playback_positions", MODE_PRIVATE) }
+    private var watchSession: WatchReporter? = null
+    private var olderCoreScope: String? = null
+    private val watchHistory by lazy { WatchHistory(this) }
+    private var watchTimer: Job? = null
+    private var hasPlayed = false
     private val pipSupported get() = !audio && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     private val chooseSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -186,7 +251,16 @@ class PlaybackActivity : AppCompatActivity() {
             .getOrNull().objects().map { Folder(it.getString("id"), it.getString("name")) }
         val data = runCatching { JSONObject(intent.getStringExtra("sources").orEmpty()) }.getOrNull()
         val local = intent.data?.takeIf { it.scheme in setOf("content", "android.resource") }
-        val playable = local?.let { listOf(PlaybackSource(getString(R.string.ui_local_file), it, "local-file")) }
+        val currentAccount = TransferHistory(this).verifiedAccountScope()
+        playbackAccount = intent.getStringExtra("playbackAccountScope") ?: currentAccount
+        val retained = decoderRecreation.playback.also { decoderRecreation.playback = null }?.takeIf {
+            it.fileId == mediaId && it.localUri == local
+        }
+        if (retained != null && retained.deviceAccount != currentAccount) {
+            finish()
+            return
+        }
+        val playable = retained?.sources ?: local?.let { listOf(PlaybackSource(getString(R.string.ui_local_file), it, "local-file")) }
             ?: data?.let(PlaybackSource::from).orEmpty()
         if (playable.isEmpty()) {
             finish()
@@ -194,6 +268,17 @@ class PlaybackActivity : AppCompatActivity() {
         }
         InAppPlayback.register(this)
         val restored = intent.getBundleExtra(InAppPlayback.EXTRA_RECOVER) ?: savedInstanceState
+        val owner = intent.getStringExtra("watchOwner")
+        if (local == null && mediaId.isNotBlank() && owner != null) {
+            val verified = intent.getBooleanExtra("reportWatchProgress", false) &&
+                intent.getStringExtra("watchProcess") == WATCH_PROCESS
+            val start = WatchStart(restored?.getLong("position") ?: intent.getLongExtra("watchPosition", 0L),
+                verified, owner = owner, baselineMs = intent.getLongExtra("watchBaseline", -1L).takeIf { it >= 0 },
+                lookupTicket = intent.getStringExtra("watchLookup"))
+            watchSession = WatchReporter(applicationContext, subtitleApi, owner, mediaId, start)
+        } else if (local == null && mediaId.isNotBlank()) {
+            olderCoreScope = intent.getStringExtra("watchLegacyScope")?.takeIf { it == TransferHistory(this).verifiedAccountScope() }
+        }
         miniCorner = MiniCorner.entries.firstOrNull { it.name == restored?.getString("miniCorner") }
             ?: MiniCorner.BOTTOM_LEFT
         @Suppress("DEPRECATION")
@@ -213,10 +298,43 @@ class PlaybackActivity : AppCompatActivity() {
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers)
             .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000).build()
+        videoPreset = if (audio) VideoPreset.Native else VideoPreset.entries.firstOrNull {
+            it.name == restored?.getString("videoPreset")
+        } ?: if (restored?.getBoolean("upscale") == true) VideoPreset.Balanced else VideoPreset.Native
+        videoTarget = VideoTarget.read(restored?.getString("videoTarget")) ?: VideoTarget.Window
+        skipSavedRoute = restored?.getBoolean("skipSavedRoute") == true
+        if (localUpscale) updateVideoEffect()
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoInputFormatChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                if (localUpscale && (format.drmInitData != null || androidx.media3.common.ColorInfo.isTransferHdr(format.colorInfo))) {
+                    skipSavedRoute = true
+                    selectVideoProcessing(VideoPreset.Native, videoTarget)
+                }
+            }
+
+            override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                droppedFrames: Int, elapsedMs: Long) {
+                if (videoPreset != VideoPreset.Auto || autoLight || !player.isPlaying) return
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastDropCheck > 10_000) droppedSinceCheck = 0
+                droppedSinceCheck += droppedFrames
+                lastDropCheck = now
+                if (droppedSinceCheck >= 12) {
+                    autoLight = true
+                    scheduleVideoEffect()
+                }
+            }
+        })
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
         player.setHandleAudioBecomingNoisy(true)
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                videoLayer?.view?.invalidate()
+                if (events.containsAny(Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_TRACKS_CHANGED)) {
+                    updateMenu()
+                    scheduleVideoEffect()
+                }
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     updateDurationVisibility()
                 }
@@ -228,6 +346,7 @@ class PlaybackActivity : AppCompatActivity() {
                 updateMenu()
                 if (playbackState == Player.STATE_READY && !sourceReady) {
                     sourceReady = true
+                    window.decorView.post { applySavedRouting() }
                     val tracks = player.currentTracks
                     if (!audio && tracks.containsType(C.TRACK_TYPE_VIDEO) &&
                         !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)
@@ -239,6 +358,16 @@ class PlaybackActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (localUpscale && (error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED)) {
+                    android.util.Log.w("Playback", "Retrying with direct video output", error)
+                    Toast.makeText(this@PlaybackActivity, R.string.playback_upscale_fallback, Toast.LENGTH_LONG).show()
+                    skipSavedRoute = true
+                    selectVideoProcessing(VideoPreset.Native, videoTarget)
+                    return
+                }
                 val httpError = error.cause as? HttpDataSource.HttpDataSourceException
                 val sidecar = subtitle
                 if (sidecar != null && httpError?.dataSpec?.uri == sidecar.uri) {
@@ -266,6 +395,16 @@ class PlaybackActivity : AppCompatActivity() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                watchTimer?.cancel()
+                if (isPlaying && (watchSession != null || olderCoreScope != null)) {
+                    hasPlayed = true
+                    watchTimer = lifecycleScope.launch {
+                        while (true) {
+                            delay(15_000)
+                            savePosition()
+                        }
+                    }
+                } else savePosition()
                 if (isPlaying && !audio) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
@@ -280,30 +419,42 @@ class PlaybackActivity : AppCompatActivity() {
         })
         session = MediaSession.Builder(this, player).setId("pikpak-${UUID.randomUUID()}").build()
 
-        val selected = restored?.getString("quality")?.let { label ->
-            playable.firstOrNull { it.sourceLabel == label || it.label == label }
+        val previousLabel = restored?.getString("quality")
+        val matching = retained?.selected ?: restored?.let { snapshot ->
+            val original = if (snapshot.containsKey("qualityOriginal")) snapshot.getBoolean("qualityOriginal") else null
+            playable.matchingQuality(snapshot.getString("qualityId"), original,
+                previousLabel.takeIf { snapshot.getBoolean("qualityLabelUnique", true) })
         }
-            ?: playable.first()
-        val position = restored?.getLong("position") ?: positions.getLong(mediaId, 0L)
+        val selected = matching ?: playable.first()
+        if (matching == null && previousLabel != null) announceQualityFallback(selected)
+        val position = restored?.getLong("position") ?: intent.getLongExtra("watchPosition", 0L)
+        val warning = intent.getIntExtra("watchWarning", 0)
+        if (warning != 0 && restored == null) Toast.makeText(this, warning, Toast.LENGTH_LONG).show()
         val savedCaptionName = restored?.getString("subtitleName")
         val savedCaptionId = restored?.getString("subtitleFileId")
         if (restored != null) {
-            restored.getBundle("trackParameters")?.let {
-                player.trackSelectionParameters = TrackSelectionParameters.fromBundle(it)
-            }
+            // Format.toBundle() omits container metadata. Keep the exact track groups for
+            // a live decoder switch so embedded caption and audio overrides still match.
+            (retained?.trackParameters ?: restored.getBundle("trackParameters")?.let(TrackSelectionParameters::fromBundle))
+                ?.let { player.trackSelectionParameters = it }
             preferSidecar = restored.getBoolean("preferSidecar")
             player.setPlaybackSpeed(restored.getFloat("speed", 1f))
             val localCaption = restored.getString("subtitleUri")?.let(Uri::parse)
-            if (localCaption?.scheme == "content" && savedCaptionName != null) {
+            if (retained?.subtitle != null) {
+                subtitle = retained.subtitle
+                cloudSubtitle = retained.cloudSubtitle
+            } else if (localCaption?.scheme == "content" && savedCaptionName != null) {
                 subtitleMime(savedCaptionName)?.let { subtitle = sidecarConfig(localCaption, savedCaptionName, it) }
             }
         }
         showPlayer()
+        videoLayer?.restore(restored, retained?.overlayState)
         if (restored?.getBoolean("fullscreen") == true) {
             toggleFullscreen(true, restored.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE))
         }
         load(selected, position, restored?.getBoolean("playing", true) ?: true)
-        if (savedCaptionId != null && savedCaptionName != null) {
+        if (restored?.getBoolean("upscaleRepark") == true) InAppPlayback.park(this)
+        if (cloudSubtitle == null && savedCaptionId != null && savedCaptionName != null) {
             attachCloudSubtitle(CloudSubtitle(savedCaptionId, savedCaptionName), preferSidecar)
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -315,9 +466,18 @@ class PlaybackActivity : AppCompatActivity() {
 
     internal fun playbackSnapshot() = Bundle().apply {
         if (::player.isInitialized) {
+            videoLayer?.save(this)
             putLong("position", playbackPosition())
             putBoolean("playing", wantsPlayback)
+            putBoolean("skipSavedRoute", skipSavedRoute)
+            putString("videoPreset", videoPreset.name)
+            putString("videoTarget", videoTarget.name)
             putString("quality", source?.sourceLabel)
+            putString("qualityId", source?.mediaId)
+            source?.let { current ->
+                putBoolean("qualityLabelUnique", current.uniqueLabelIn(sources) != null)
+                current.isOriginal?.let { putBoolean("qualityOriginal", it) }
+            }
             putFloat("speed", player.playbackParameters.speed)
             putBoolean("fullscreen", fullScreenMode)
             putInt("orientation", fullscreenOrientation)
@@ -332,8 +492,83 @@ class PlaybackActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putAll(playbackSnapshot())
+        outState.putAll(rebuildingPlayback ?: playbackSnapshot())
         super.onSaveInstanceState(outState)
+    }
+
+    internal fun videoOutput(surface: PlayerView?) {
+        if (outputView !== surface) {
+            outputView?.removeOnLayoutChangeListener(outputLayout)
+            outputView = surface
+            surface?.addOnLayoutChangeListener(outputLayout)
+        }
+        scheduleVideoEffect()
+    }
+
+    private fun scheduleVideoEffect() {
+        val root = outputView ?: return
+        root.removeCallbacks(refreshVideoEffect)
+        if (localUpscale) root.postDelayed(refreshVideoEffect, 250)
+    }
+
+    private fun effectForWindow(): Anime4kUpscale {
+        val format = player.videoFormat
+        val rotated = format?.rotationDegrees in listOf(90, 270)
+        val display = resources.displayMetrics
+        val width = outputView?.width?.takeIf { it > 1 } ?: display.widthPixels
+        val height = outputView?.height?.takeIf { it > 1 } ?: display.heightPixels
+        val compact = isInPictureInPictureMode || (outputView != null && outputView !== view)
+        val automatic = videoTarget == VideoTarget.Window || compact
+        val portrait = (format?.width ?: width) < (format?.height ?: height)
+        val short = videoTarget.shortEdge
+        val long = short * 16 / 9
+        val w = if (automatic) (if (rotated) height else width) else if (portrait) short else long
+        val h = if (automatic) (if (rotated) width else height) else if (portrait) long else short
+        val par = format?.pixelWidthHeightRatio?.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val preset = if (videoPreset == VideoPreset.Auto) {
+            val power = getSystemService(PowerManager::class.java)
+            val hot = Build.VERSION.SDK_INT >= 29 && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+            if (autoLight || compact || hot || power.isPowerSaveMode) VideoPreset.Efficient else VideoPreset.Balanced
+        } else videoPreset
+        return Anime4kUpscale(preset, (w / par).toInt().coerceIn(1, 4096), h.coerceIn(1, 4096),
+            !compact && videoTarget == VideoTarget.Source, compact)
+    }
+
+    private fun updateVideoEffect() {
+        val effect = effectForWindow()
+        if (effect == appliedEffect) return
+        try {
+            player.setVideoEffects(listOf(effect))
+            appliedEffect = effect
+        } catch (e: RuntimeException) {
+            android.util.Log.w("Playback", "Could not configure video processing", e)
+            Toast.makeText(this, R.string.playback_upscale_fallback, Toast.LENGTH_LONG).show()
+            if (source != null && appliedEffect != null) selectVideoProcessing(VideoPreset.Native, videoTarget)
+            else videoPreset = VideoPreset.Native
+        }
+    }
+
+    internal fun selectVideoProcessing(preset: VideoPreset, target: VideoTarget) {
+        if ((preset == videoPreset && target == videoTarget) || rebuildingPlayback != null || isFinishing || isDestroyed) return
+        val selected = source ?: return
+        val wasActive = localUpscale
+        videoPreset = preset
+        videoTarget = target
+        autoLight = false
+        droppedSinceCheck = 0
+        if (localUpscale == wasActive) {
+            if (localUpscale) updateVideoEffect()
+            updateMenu()
+            return
+        }
+        // Media3 needs effects before the first prepare. A fresh decoder also lets turning
+        // this off restore the direct video surface without a GL processing pipeline.
+        rebuildingPlayback = playbackSnapshot().apply {
+            putBoolean("upscaleRepark", InAppPlayback.mini.value === this@PlaybackActivity)
+        }
+        decoderRecreation.playback = DecoderPlayback(mediaId, intent.data, playbackAccount, sources, selected,
+            subtitle, cloudSubtitle, player.trackSelectionParameters, videoLayer?.snapshot())
+        recreate()
     }
 
     override fun onStart() {
@@ -356,6 +591,7 @@ class PlaybackActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        window.decorView.post { applySavedRouting() }
         exitingPip = false
         enteringPip = false
         inPip = isInPictureInPictureMode
@@ -452,6 +688,9 @@ class PlaybackActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         InAppPlayback.unpark(this)
+        outputView?.removeCallbacks(refreshVideoEffect)
+        videoOutput(null)
+        videoLayer?.attachTo(null)
         frameHandoff.clear()
         pullMotion?.reset()
         gestures?.dispose()
@@ -484,6 +723,7 @@ class PlaybackActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        scheduleVideoEffect()
         enteringPip = false
         exitingPip = !isInPictureInPictureMode && inPip && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         inPip = isInPictureInPictureMode
@@ -522,6 +762,7 @@ class PlaybackActivity : AppCompatActivity() {
         sourceReady = false
         preparedPosition = position.coerceAtLeast(0L)
         attemptedSources.add(next.uri)
+        if (source != null && source != next) { routeOnNewSource = true; skipSavedRoute = false }
         source = next
         playerError = null
         val item = MediaItem.Builder()
@@ -565,18 +806,22 @@ class PlaybackActivity : AppCompatActivity() {
             playerError = message
             return
         }
+        announceQualityFallback(next)
         prepare(next, playbackPosition(), wantsPlayback)
+    }
+
+    private fun announceQualityFallback(next: PlaybackSource) {
+        Toast.makeText(this, getString(R.string.playback_quality_fallback, next.label), Toast.LENGTH_LONG).show()
     }
 
     private fun playbackPosition() = if (sourceReady) player.currentPosition else preparedPosition
 
     private fun savePosition() {
-        if (mediaId.isBlank()) return
-        val duration = player.duration
-        val position = player.currentPosition
-        if (duration <= 0 || duration == C.TIME_UNSET) return
-        val saved = if (position < 3_000 || duration - position < 5_000) 0L else position
-        positions.edit().putLong(mediaId, saved).apply()
+        if (hasPlayed && sourceReady && player.playbackState != Player.STATE_IDLE) {
+            val ended = player.playbackState == Player.STATE_ENDED
+            watchSession?.checkpoint(player.currentPosition, player.duration, ended)
+            olderCoreScope?.let { watchHistory.saveLegacyPosition(it, mediaId, player.currentPosition, player.duration, ended) }
+        }
     }
 
     private fun importSubtitle(uri: Uri) {
@@ -656,17 +901,16 @@ class PlaybackActivity : AppCompatActivity() {
         refreshJob = lifecycleScope.launch {
             try {
                 val updated = withContext(Dispatchers.IO) {
-                    val response = CloudApi(application).call("links", "id" to mediaId) as JSONObject
+                    val response = subtitleRequest("links", "id" to mediaId) as JSONObject
                     PlaybackSource.from(response)
                 }
                 if (revision != sourceRevision) return@launch
+                val same = updated.matchingQuality(previous.mediaId, previous.isOriginal, previous.uniqueLabelIn(sources), previous.uri)
+                sources = updated
                 if (updated.isNotEmpty()) {
-                    sources = updated
                     attemptedSources.clear()
-                    val next = updated.firstOrNull { it.sourceLabel == previous.sourceLabel } ?: updated.first()
+                    val next = same ?: updated.first().also(::announceQualityFallback)
                     prepare(next, position, autoPlay)
-                } else if (recoveryMessage != null) {
-                    tryAnotherSource(recoveryMessage)
                 } else {
                     playerError = getString(R.string.ui_play_link_missing)
                 }
@@ -797,7 +1041,12 @@ class PlaybackActivity : AppCompatActivity() {
             })
         }
         view = playerSurface
+        videoOutput(playerSurface)
         if (!audio) {
+            videoLayer = createVideoLayer(this, playerSurface, mediaName, mediaId, playbackAccount) { launching ->
+                launchingAnotherScreen = launching
+                updatePipParams()
+            }
             val motion = FullVideoPull(playerRoot, playerSurface, player, { miniCorner }) { frameHandoff.capture(playerSurface) }
             pullMotion = motion
             gestures = PlaybackGestures(playerSurface, motion::pull, {
@@ -872,6 +1121,7 @@ class PlaybackActivity : AppCompatActivity() {
     private fun updateChrome() {
         if (!::playerToolbar.isInitialized || !::playerErrorPanel.isInitialized) return
         val videoOnly = systemVideoOnly
+        videoLayer?.view?.showWhen(playerError == null)
         gestures?.update(enabled = !videoOnly && playerError == null && InAppPlayback.mini.value !== this,
             controlsVisible = controllerVisible)
         playerToolbar.showWhen(!videoOnly && (audio || controllerVisible || playerError != null || playerToolbar.isOverflowMenuShowing))
@@ -897,11 +1147,17 @@ class PlaybackActivity : AppCompatActivity() {
             setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             setOnMenuItemClickListener { chooseQuality(); true }
         }
+        upscaleAction = menu.add(0, R.id.playback_local_upscale, 0, R.string.playback_upscale).apply {
+            isCheckable = true
+            isVisible = !audio
+            setOnMenuItemClickListener { chooseVideoProcessing(); true }
+        }
         cloudSubtitleAction = menu.add(getString(R.string.ui_choose_cloud_subtitles)).apply {
             isVisible = !audio
             setOnMenuItemClickListener { chooseCloudSubtitle(); true }
         }
         if (!audio) {
+            videoLayer?.addMenu(menu)
             menu.add(getString(R.string.ui_import_local_subtitles)).setOnMenuItemClickListener {
                 openLocalSubtitles(); true
             }
@@ -925,7 +1181,9 @@ class PlaybackActivity : AppCompatActivity() {
 
     private fun updateMenu() {
         if (!::pipAction.isInitialized) return
-        qualityAction.isVisible = !audio && sources.size > 1
+        upscaleAction.isChecked = localUpscale
+        upscaleAction.isEnabled = rebuildingPlayback == null && (localUpscale || Anime4kUpscale.supports(player.videoFormat))
+        qualityAction.isVisible = !audio && sources.isNotEmpty()
         val description = source?.label?.let { getString(R.string.ui_current_quality, it) } ?: getString(R.string.ui_quality)
         if (qualityAction.contentDescription != description) {
             qualityAction.contentDescription = description
@@ -937,17 +1195,44 @@ class PlaybackActivity : AppCompatActivity() {
         if (pipAction.isEnabled != canEnterPip) pipAction.isEnabled = canEnterPip
     }
 
+    private fun qualityInput(option: PlaybackSource): QualityInput {
+        val format = if (option == source && sourceReady) player.videoFormat else null
+        val width = format?.width?.takeIf { it > 0 } ?: option.width
+        val height = format?.height?.takeIf { it > 0 } ?: option.height
+        val edge = if (width != null && height != null) minOf(width, height) else null
+        val label = if (edge == null) option.label else getString(
+            if (format == null) R.string.playback_stream_dimensions else R.string.playback_quality_dimensions,
+            option.label, width, height)
+        // Store format preferences without keeping signed URLs or file names.
+        val key = edge?.toString() ?: "rendition.${option.mediaId ?: option.sourceLabel}"
+        return QualityInput(option, label, edge, key, format == null || Anime4kUpscale.supports(format))
+    }
+
+    private fun applySavedRouting() {
+        val current = source ?: return
+        if (audio || !sourceReady || skipSavedRoute || rebuildingPlayback != null || isFinishing || isDestroyed) return
+        val input = qualityInput(current)
+        val pending = pendingRoute?.takeIf { it.first == current }
+        if (pending != null) { qualitySettings.save(input.key, pending.second); pendingRoute = null }
+        val saved = qualitySettings.target(input.key) ?: if (routeOnNewSource) VideoTarget.None else return
+        routeOnNewSource = false
+        val target = saved.takeIf { it in qualitySettings.targets(input.edge, saved, input.supported) } ?: VideoTarget.None
+        selectVideoProcessing(if (target == VideoTarget.None) VideoPreset.Native else qualitySettings.mode, target)
+    }
+
+    private fun chooseVideoProcessing() = chooseQuality()
+
     private fun chooseQuality() {
-        val options = sources
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.ui_quality))
-            .setSingleChoiceItems(options.map(PlaybackSource::label).toTypedArray(), options.indexOf(source)) { dialog, index ->
-                dialog.dismiss()
-                val option = options[index]
-                if (option != source) load(option)
-            }
-            .setNegativeButton(getString(R.string.ui_cancel), null)
-            .show()
+        val active = source ?: return
+        val options = sources.toList()
+        showQualityRouting(this, options.map(::qualityInput), active, qualitySettings) { input, target ->
+            val option = input.source
+            val live = sources.matchingQuality(option.mediaId, option.isOriginal, option.uniqueLabelIn(options), option.uri)
+            if (live == null) { if (sources.isNotEmpty()) chooseQuality(); return@showQualityRouting }
+            skipSavedRoute = false
+            pendingRoute = target?.let { live to it }
+            if (live != source) load(live) else applySavedRouting()
+        }
     }
 
     private fun chooseCloudSubtitle() {
@@ -988,12 +1273,20 @@ class PlaybackActivity : AppCompatActivity() {
     }
 
     private fun subtitleRequest(operation: String, argument: Pair<String, String>): Any? {
+        val owner = intent.getStringExtra("watchOwner")
+        val deviceScope = intent.getStringExtra("watchDeviceScope")
+        fun request(): Any? = when {
+            operation == "links" && owner != null -> subtitleApi.call(operation, argument, "owner" to owner)
+            operation == "links" && deviceScope != null ->
+                subtitleApi.deviceScopedPlaybackLinks(TransferHistory(this), deviceScope, argument.second)
+            else -> subtitleApi.call(operation, argument)
+        }
         return try {
-            subtitleApi.call(operation, argument)
+            request()
         } catch (error: CloudError) {
             // The OS can restore PlaybackActivity before MainActivity initializes the signed-in session.
             if (error.code != "auth" || subtitleApi.call("init") != true) throw error
-            subtitleApi.call(operation, argument)
+            request()
         }
     }
 
@@ -1078,6 +1371,7 @@ class PlaybackActivity : AppCompatActivity() {
     }
 
     companion object {
+        private val WATCH_PROCESS = UUID.randomUUID().toString()
         private const val VIDEO_CONTROLS_TIMEOUT_MS = 3_500
         private const val SIDECAR_ID = "pikpak-sidecar"
 
@@ -1088,9 +1382,20 @@ class PlaybackActivity : AppCompatActivity() {
         internal fun intent(
             context: Context, file: CloudFile, response: JSONObject,
             subtitles: List<CloudFile>, folderPath: List<Folder> = emptyList(),
+            watchStart: WatchStart = WatchStart(0, false),
         ) =
             Intent(context, PlaybackActivity::class.java)
                 .putExtra("id", file.id)
+                .putExtra("watchOwner", watchStart.owner)
+                .putExtra("watchBaseline", watchStart.baselineMs ?: -1L)
+                .putExtra("watchLookup", watchStart.lookupTicket)
+                .putExtra("watchLegacyScope", watchStart.legacyScope)
+                .putExtra("watchDeviceScope", watchStart.deviceScope)
+                .putExtra("watchProcess", WATCH_PROCESS)
+                .putExtra("playbackAccountScope", TransferHistory(context).verifiedAccountScope())
+                .putExtra("reportWatchProgress", watchStart.verified)
+                .putExtra("watchPosition", watchStart.position)
+                .putExtra("watchWarning", watchStart.warning)
                 .putExtra("name", file.name)
                 .putExtra("audio", file.category == FileCategory.Audio)
                 .putExtra("sources", response.toString())

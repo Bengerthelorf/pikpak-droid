@@ -38,8 +38,111 @@ import java.net.ServerSocket
 
 @OptIn(UnstableApi::class)
 class PlaybackAppearanceTest {
+    @get:org.junit.Rule val qualityPreferences = IsolatedQualitySettings()
     private val instrument get() = InstrumentationRegistry.getInstrumentation()
     private val sampleName = "示例影片 · 山间的云与风"
+
+    @Test
+    fun refreshedQualityTracksMediaIdAcrossRotatedLinksAndDuplicateLabels() {
+        fun variants(signature: String, ids: List<String?>): List<PlaybackSource> {
+            val play = ids.mapIndexed { index, id ->
+                JSONObject().put("label", "HD").put("available", true)
+                    .put("url", "https://media.example/$index?signature=$signature")
+                    .put("media_id", id).put("is_original", false).put("width", 1280).put("height", 720)
+            }
+            return PlaybackSource.from(JSONObject().put("play", JSONArray(play)))
+        }
+        val original = variants("old", listOf("a", "b"))
+        val picked = original.last()
+        val renewed = variants("new", listOf("b", "a"))
+        assertEquals(renewed.first(), renewed.matchingQuality(picked.mediaId, picked.isOriginal, picked.uniqueLabelIn(original), picked.uri))
+        assertEquals(1280, picked.width)
+        assertEquals(720, picked.height)
+        assertEquals(false, picked.isOriginal)
+        assertEquals(null, renewed.matchingQuality("removed", false, "HD"))
+        val legacy = variants("old", listOf(null, null))
+        val ambiguous = legacy.first()
+        assertEquals(null, variants("new", listOf(null)).matchingQuality(null, null, ambiguous.uniqueLabelIn(legacy), ambiguous.uri))
+        val unique = variants("new", listOf(null))
+        assertEquals(unique.single(), unique.matchingQuality(null, null, "HD"))
+    }
+
+    @Test
+    fun qualityChoiceRequestsSelectedStreamAndKeepsPausedPosition() {
+        assumeTrue(Build.VERSION.SDK_INT >= 30)
+        withNetworkVideo(instrument.context, "gesture_playback") { first, firstRequests ->
+            withNetworkVideo(instrument.context, "subtitle_video") { second, secondRequests ->
+                fun variant(label: String, url: Uri, available: Boolean = true) =
+                    JSONObject().put("label", label).put("url", url.toString()).put("available", available)
+                val options = JSONArray().put(variant("First", first)).put(variant("Second", second))
+                    .put(variant("Restricted", first.buildUpon().appendQueryParameter("locked", "1").build(), false))
+                val intent = Intent(instrument.targetContext, PlaybackActivity::class.java)
+                    .putExtra("name", sampleName).putExtra("sources", JSONObject().put("play", options).toString())
+                launchFixtureActivity(PlaybackActivity::class.java, intent).use { screen ->
+                    val surface = awaitView(screen) { activity ->
+                        activity.fullVideoSurface?.takeIf {
+                            activity.miniPlayer.playbackState == Player.STATE_READY && activity.miniPlayer.videoFormat?.width == 64
+                        }
+                    }
+                    screen.onActivity { activity ->
+                        activity.miniPlayer.pause()
+                        activity.miniPlayer.seekTo(4_000L)
+                        surface.showController()
+                    }
+                    assertTrue(firstRequests.get() > 0)
+                    assertEquals(0, secondRequests.get())
+                    fun openQuality() {
+                        val button = awaitView(screen) { activity ->
+                            activity.window.decorView.allViews.firstOrNull {
+                                it.isShown && it.isClickable && it.contentDescription?.startsWith(activity.getString(R.string.ui_quality)) == true
+                            }
+                        }
+                        screen.onActivity { assertTrue(button.performClick()) }
+                    }
+                    openQuality()
+                    val row = awaitView(screen) { windowLabel(it, "Second") }
+                    screen.onActivity {
+                        val column = row.parent as android.view.ViewGroup
+                        assertEquals(2, column.allViews.filterIsInstance<android.widget.RadioButton>().count())
+                        assertTrue(row.performClick())
+                        assertTrue(column.rootView.findViewById<View>(android.R.id.button1).performClick())
+                    }
+                    awaitView(screen) { activity ->
+                        surface.takeIf { activity.miniPlayer.playbackState == Player.STATE_READY && activity.miniPlayer.videoFormat?.width == 128 }
+                    }
+                    assertTrue(secondRequests.get() > 0)
+                    val label = screen.onActivity { activity ->
+                        val player = activity.miniPlayer
+                        assertEquals(second, player.currentMediaItem!!.localConfiguration!!.uri)
+                        assertEquals(72, player.videoFormat!!.height)
+                        assertEquals(4_000L, player.currentPosition)
+                        assertTrue(!player.playWhenReady)
+                        surface.showController()
+                        activity.getString(R.string.playback_quality_dimensions, "Second", 128, 72)
+                    }
+                    openQuality()
+                    val selectedRow = awaitView(screen) { windowLabel(it, label) }
+                    screen.onActivity { selectedRow.rootView.findViewById<View>(android.R.id.button2).performClick() }
+                    val restored = awaitFixtureActivity(PlaybackActivity::class.java) {
+                        screen.onActivity { activity ->
+                            // The launch intent can still contain the pre-refresh signatures.
+                            val expired = variant("HD", second.buildUpon().path("/expired").build())
+                            activity.intent.putExtra("sources", JSONObject().put("play", JSONArray().put(expired)).toString())
+                            chooseBalancedProcessing(activity)
+                        }
+                    }
+                    restored.use { current ->
+                        awaitView(current) { activity ->
+                            activity.fullVideoSurface?.takeIf {
+                                activity.miniPlayer.currentMediaItem?.localConfiguration?.uri == second &&
+                                    activity.miniPlayer.playbackState == Player.STATE_READY
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun playingVideoKeepsOpenMenusVisiblePastControllerTimeout() {

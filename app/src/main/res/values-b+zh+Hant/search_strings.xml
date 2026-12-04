@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="search_show_in_folder">顯示所在資料夾</string>
+    <string name="search_locating_folder">正在尋找所在資料夾…</string>
+    <string name="search_path_unavailable">無法確定資料夾路徑</string>
+    <string name="search_item_no_longer_here">此項目已不在這個資料夾中</string>
     <string name="search_drive_title">搜尋檔案</string>
     <string name="search_list_hint">搜尋目前列表</string>
     <string name="search_input_hint">檔案或資料夾名稱</string>

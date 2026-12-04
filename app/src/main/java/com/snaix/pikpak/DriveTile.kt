@@ -1,6 +1,7 @@
 package com.snaix.pikpak
 
 import android.content.Context
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -78,6 +79,7 @@ internal class DriveTileHolder(
         val longClick = row.onLongClick?.let { action -> View.OnLongClickListener { action(); true } }
         itemView.setOnLongClickListener(longClick)
         name.text = row.title
+        name.setTypeface(null, if (row.revealed) Typeface.BOLD else Typeface.NORMAL)
         detail.text = row.detail.orEmpty()
         detail.showWhen(!row.detail.isNullOrBlank())
         check.isChecked = row.selected == true

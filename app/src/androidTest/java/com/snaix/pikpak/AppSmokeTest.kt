@@ -114,6 +114,7 @@ class AppSmokeTest {
         val gateway = FixtureGateway()
         val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
         launchFixtureActivity(MainActivity::class.java, intent).use { scenario ->
+            val strings = scenario.onActivity { it.resources }
             lateinit var model: CloudModel
             scenario.onActivity { activity ->
                 model = ViewModelProvider(activity, viewModelFactory {
@@ -140,7 +141,7 @@ class AppSmokeTest {
             expect(scenario, "native toolbar actions") {
                 val menu = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar.menu
                 (0 until menu.size()).map { index -> menu.getItem(index).title.toString() }
-                    .containsAll(listOf("搜索", "添加", "检视", "刷新"))
+                    .containsAll(listOf(R.string.ui_search, R.string.ui_add, R.string.ui_view_options, R.string.ui_refresh).map { id -> strings.getString(id) })
             }
             scenario.onActivity { activity ->
                 val root = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
@@ -178,7 +179,7 @@ class AppSmokeTest {
             }
 
             expect(scenario, "account does not contain preferences") {
-                findText(it.findViewById(R.id.workspace_list), "云盘容量") != null && findText(it.window.decorView, "外观") == null
+                findText(it.findViewById(R.id.workspace_list), strings.getString(R.string.ui_cloud_capacity)) != null && findText(it.window.decorView, strings.getString(R.string.workspace_settings_appearance)) == null
             }
             scenario.onActivity {
                 it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).setDrawerOpen(true, animate = false)
@@ -186,7 +187,7 @@ class AppSmokeTest {
             expect(scenario, "One UI drawer header gear") {
                 val root = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
                 val gear = root.findViewById<ImageButton>(dev.oneuiproject.oneui.design.R.id.oui_des_drawer_header_button)
-                root.drawerOffset > 0f && gear?.isShown == true && gear.contentDescription == "设置"
+                root.drawerOffset > 0f && gear?.isShown == true && gear.contentDescription == strings.getString(R.string.workspace_settings_title)
             }
             awaitFixtureActivity(SettingsActivity::class.java) {
                 scenario.onActivity { activity ->
@@ -198,8 +199,8 @@ class AppSmokeTest {
             }.use { settings ->
                 expect(settings, "One UI settings screen") {
                     val toolbar = it.findViewById<dev.oneuiproject.oneui.layout.ToolbarLayout>(R.id.workspace_settings_toolbar)
-                    toolbar.showNavigationButtonAsBack && findText(it.window.decorView, "外观") != null &&
-                        findText(it.window.decorView, "文件缩略图") != null &&
+                    toolbar.showNavigationButtonAsBack && findText(it.window.decorView, strings.getString(R.string.workspace_settings_appearance)) != null &&
+                        findText(it.window.decorView, strings.getString(R.string.workspace_settings_thumbnails)) != null &&
                         findText(it.window.decorView, it.getString(R.string.app_language_title)) != null
                 }
                 settings.onActivity { activity ->
@@ -209,7 +210,7 @@ class AppSmokeTest {
             }
             expect(scenario, "settings closes to its originating workspace") {
                 val root = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
-                model.page == Page.Account && root.drawerOffset == 0f && findText(root.findViewById(R.id.workspace_list), "云盘容量") != null
+                model.page == Page.Account && root.drawerOffset == 0f && findText(root.findViewById(R.id.workspace_list), strings.getString(R.string.ui_cloud_capacity)) != null
             }
             scenario.onActivity { model.open(Page.Files) }
             expect(scenario) { findText(it.window.decorView, "旅行归档") != null }
@@ -222,12 +223,13 @@ class AppSmokeTest {
             expect(scenario, "single One UI up button") {
                 val root = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
                 findText(root, "行程笔记.txt") != null && root.showNavigationButtonAsBack &&
-                    root.expandedSubtitle == "云盘" && findText(root, "返回上一级") == null
+                    findText(root.findViewById(R.id.workspace_path), strings.getString(R.string.drawer_files))?.isClickable == true &&
+                    findText(root.findViewById(R.id.workspace_list), strings.getString(R.string.ui_up_one_level)) == null
             }
             scenario.onActivity { activity ->
                 val root = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
                 val search = checkNotNull(findView(root.toolbar) {
-                    it.contentDescription == "搜索" || (it is TextView && it.text.toString() == "搜索")
+                    it.contentDescription == strings.getString(R.string.ui_search) || (it is TextView && it.text.toString() == strings.getString(R.string.ui_search))
                 })
                 check(search.performClick())
             }
@@ -241,7 +243,7 @@ class AppSmokeTest {
                 val sheet = activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet
                 check(sheet.heading == activity.getString(R.string.search_scope))
             }
-            clickSheetChoice(scenario, "搜索范围", "当前文件夹（旅行归档）")
+            clickSheetChoice(scenario, strings.getString(R.string.search_scope), strings.getString(R.string.search_scope_folder, "旅行归档"))
             scenario.onActivity { checkNotNull(searchField(it)).setQuery("行程笔记", false) }
             expect(scenario, "folder-local search") {
                 findText(it.window.decorView, "行程笔记.txt") != null && findText(it.window.decorView, "交通") == null
@@ -265,7 +267,7 @@ class AppSmokeTest {
             }
             scenario.onActivity { activity ->
                 val root = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
-                check(checkNotNull(findView(root.toolbar) { it.contentDescription == "搜索" || (it is TextView && it.text == "搜索") }).performClick())
+                check(checkNotNull(findView(root.toolbar) { it.contentDescription == strings.getString(R.string.ui_search) || (it is TextView && it.text == strings.getString(R.string.ui_search)) }).performClick())
             }
             expect(scenario, "subsequent search again defaults to the drive") {
                 searchField(it) != null && model.location.search?.scope == DriveSearchScope.EntireDrive
@@ -280,7 +282,8 @@ class AppSmokeTest {
             expect(scenario, "editing the drive search") { findText(it.window.decorView, "全盘目录") != null }
             scenario.onActivity { clickRow(it, "全盘目录") }
             expect(scenario, "open folder from results") {
-                model.folder.id == "elsewhere" && findText(it.window.decorView, "全盘匹配.txt") != null
+                model.folder.id == "elsewhere" && findText(it.window.decorView, "全盘匹配.txt") != null &&
+                    findText(it.findViewById(R.id.workspace_path), "影片收藏")?.isClickable == true
             }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             try {
@@ -304,8 +307,8 @@ class AppSmokeTest {
             scenario.onActivity { clickRow(it, "交通") }
             expect(scenario, "nested folder path") {
                 val root = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
-                findText(root, "火车票.txt") != null && root.expandedSubtitle == "云盘 / 旅行归档" &&
-                    findText(root, "返回上一级") == null && findText(root, "全部") == null &&
+                findText(root, "火车票.txt") != null && findText(root.findViewById(R.id.workspace_path), "旅行归档")?.isClickable == true &&
+                    findText(root.findViewById(R.id.workspace_list), strings.getString(R.string.ui_up_one_level)) == null && !root.isActionMode &&
                     searchField(it) == null && root.toolbar.isShown && root.toolbar.alpha > 0.99f
             }
             scenario.onActivity { activity ->
@@ -321,7 +324,7 @@ class AppSmokeTest {
             expect(scenario, "nested shared folder") {
                 val root = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
                 findText(root, "分享说明.txt") != null && root.showNavigationButtonAsBack &&
-                    findText(root, "返回上一级") == null
+                    findText(root.findViewById(R.id.workspace_list), strings.getString(R.string.ui_up_one_level)) == null
             }
             scenario.onActivity(::clickUp)
             expect(scenario, "share root after up") { findText(it.window.decorView, "精选文件.txt") != null }
@@ -379,10 +382,10 @@ class AppSmokeTest {
             if (Build.VERSION.SDK_INT >= 29) {
                 scenario.onActivity { clickRow(it, "示例云下载") }
                 expect(scenario, "completed task result action") {
-                    WindowInspector.getGlobalWindowViews().any { findText(it, "打开下载结果") != null }
+                    WindowInspector.getGlobalWindowViews().any { findText(it, strings.getString(R.string.ui_open_cloud_result)) != null }
                 }
                 scenario.onActivity {
-                    val action = WindowInspector.getGlobalWindowViews().firstNotNullOf { findText(it, "打开下载结果") }
+                    val action = WindowInspector.getGlobalWindowViews().firstNotNullOf { findText(it, strings.getString(R.string.ui_open_cloud_result)) }
                     val choices = generateSequence(action as View) { it.parent as? View }.filterIsInstance<ListView>().first()
                     val position = choices.getPositionForView(action)
                     check(choices.performItemClick(action, position, choices.adapter.getItemId(position)))
@@ -409,10 +412,10 @@ class AppSmokeTest {
             clickSelectionAction(scenario, R.id.selection_save_share)
             expect(scenario, "folder selector after long press") { 
                 model.selected == setOf("selected-id") && (Build.VERSION.SDK_INT < 29 ||
-                    dialogText(it, "转存到这里")?.isEnabled == true)
+                    dialogText(it, strings.getString(R.string.ui_use_current_folder, strings.getString(R.string.ui_save_shared)))?.isEnabled == true)
             }
             if (Build.VERSION.SDK_INT >= 29) {
-                scenario.onActivity { check(checkNotNull(dialogText(it, "转存到这里")).performClick()) }
+                scenario.onActivity { check(checkNotNull(dialogText(it, strings.getString(R.string.ui_use_current_folder, strings.getString(R.string.ui_save_shared)))).performClick()) }
                 expect(scenario, "selected shared file sent to fixture gateway") {
                     gateway.restore?.get("ids") == listOf("selected-id") && gateway.restore?.get("parent") == ""
                 }
@@ -771,6 +774,7 @@ internal class FixtureGateway(private val extraFavorites: Int = 0) : Gateway {
                     JSONArray().put(file("elsewhere", "全盘目录", true)).put(file("outside", "全盘匹配.txt", false))
                 }
                 "elsewhere" -> JSONArray().put(file("outside", "全盘匹配.txt", false))
+                "films" -> JSONArray().put(file("elsewhere", "全盘目录", true))
                 "trips" -> JSONArray().put(file("notes", "行程笔记.txt", false, 2864))
                     .put(file("hotels", "住宿清单.txt", false, 128)).put(file("transport", "交通", true))
                 "transport" -> JSONArray().put(file("ticket", "火车票.txt", false, 180))
@@ -784,9 +788,11 @@ internal class FixtureGateway(private val extraFavorites: Int = 0) : Gateway {
             }
             "tasks" -> JSONArray().put(JSONObject().put("id", "task").put("name", "示例云下载")
                 .put("phase", "PHASE_TYPE_COMPLETE").put("file_id", "trips"))
-            "info" -> {
-                check(input["id"] == "trips")
-                file("trips", "示例下载结果", true)
+            "info" -> when (input["id"]) {
+                "trips" -> file("trips", "示例下载结果", true).put("parent_id", "")
+                "elsewhere" -> file("elsewhere", "全盘目录", true).put("parent_id", "films")
+                "films" -> file("films", "影片收藏", true).put("parent_id", "")
+                else -> error("Unexpected info request for ${input["id"]}")
             }
             "account" -> JSONObject().put("user", JSONObject().put("name", "Avery Chen"))
                 .put("quota", JSONObject().put("usage", "10737418240").put("limit", "107374182400"))

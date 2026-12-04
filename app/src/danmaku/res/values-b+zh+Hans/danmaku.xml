@@ -1,0 +1,23 @@
+<resources>
+    <string name="danmaku_service">弹幕服务</string>
+    <string name="danmaku_service_help">填写兼容服务器的 HTTPS 地址，包括部署路径或服务令牌。清空可恢复默认。</string>
+    <string name="danmaku_invalid_service">请输入有效的 HTTPS 地址，如需令牌请将其放在路径中。</string>
+    <string name="danmaku_search_custom">在已配置的服务中搜索</string>
+    <string name="danmaku_search_on">在 %1$s 搜索</string>
+    <string name="danmaku_work_title">电影或剧集名称</string>
+    <string name="danmaku_episode_number">集号（可选）</string>
+    <string name="danmaku_title">弹幕</string>
+    <string name="danmaku_import">导入弹幕 XML</string>
+    <string name="danmaku_search">在弹弹play 搜索</string>
+    <string name="danmaku_matched">加载已匹配剧集</string>
+    <string name="danmaku_off">关闭弹幕</string>
+    <string name="danmaku_find">搜索</string>
+    <string name="danmaku_choose">选择剧集或电影</string>
+    <string name="danmaku_refine">请输入更具体的片名，至少两个字。</string>
+    <string name="danmaku_no_match">没有找到匹配的剧集或电影。</string>
+    <string name="danmaku_empty">此来源没有可显示的弹幕。</string>
+    <string name="danmaku_failed">加载弹幕失败。</string>
+    <string name="danmaku_official">弹弹play</string>
+    <string name="danmaku_denied">弹幕服务拒绝访问，请检查设备时间和服务凭据。</string>
+    <string name="danmaku_limit">弹幕请求已达上限，请稍后再试。</string>
+</resources>

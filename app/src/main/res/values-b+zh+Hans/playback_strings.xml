@@ -1,8 +1,37 @@
 <resources>
     <string name="playback_seek">播放进度</string>
+    <string name="playback_quality_dimensions">%1$s · 正在播放 %2$d × %3$d</string>
+    <string name="playback_quality_fallback">上一档画质不可用，正在切换到%1$s。</string>
     <string name="playback_subtitles">字幕</string>
     <string name="playback_fullscreen">全屏</string>
     <string name="playback_unknown_duration_description">总时长未知</string>
     <string name="subtitle_picker_empty">此目录中没有文件夹或支持的字幕文件。</string>
     <string name="subtitle_browse_drive">浏览云盘</string>
+    <string name="playback_upscale">本机画质增强</string>
+    <string name="video_processing_mode">超分模式</string>
+    <string name="video_target">目标分辨率</string>
+    <string name="video_native">原生 · 省电</string>
+    <string name="video_auto">自动 · 流畅优先</string>
+    <string name="video_efficient">高效 · 快速缩放</string>
+    <string name="video_balanced">均衡 · 细节增强</string>
+    <string name="video_cinema">画质 · 真人电影</string>
+    <string name="video_animation">画质 · 动画 CNN</string>
+    <string name="video_window">跟随视频窗口</string>
+    <string name="video_1080">1080p</string>
+    <string name="video_1440">1440p</string>
+    <string name="video_2160">4K（2160p）</string>
+    <string name="video_source">片源分辨率</string>
+    <string name="video_dimensions">片源 %1$d × %2$d → 处理 %3$d × %4$d</string>
+    <string name="playback_upscale_fallback">本机超分不可用，已恢复普通播放。</string>
+    <string name="video_none">无</string>
+    <string name="video_source_column">原始分辨率</string>
+    <string name="video_custom_size">自定义…</string>
+    <string name="video_custom_hint">短边像素（1–2160）</string>
+    <string name="video_mode_auto_detail">优先保持流畅。小窗、省电模式或持续掉帧时改用轻量处理。</string>
+    <string name="video_mode_efficient_detail">放大时使用单遍三次缩放，适合长时间观看。</string>
+    <string name="video_mode_balanced_detail">适度增强细节，并限制亮边和暗边。</string>
+    <string name="video_mode_cinema_detail">轻度锐化，尽量保留皮肤和自然纹理。</string>
+    <string name="video_mode_animation_detail">放大动画时使用 Anime4K CNN 重建线条，GPU 负载较高。</string>
+    <string name="video_power">省电</string>
+    <string name="video_mode_power_detail">使用单遍硬件双线性缩放，也可选较低的目标分辨率来减少处理量。</string>
 </resources>

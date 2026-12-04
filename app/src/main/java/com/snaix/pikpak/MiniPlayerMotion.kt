@@ -30,12 +30,7 @@ internal enum class MiniCorner(val right: Boolean, val bottom: Boolean) {
 /** The same video image rectangle expressed in two activity windows, possibly in different orientations. */
 internal data class MiniOrigin(val cx: Float, val cy: Float, val widthFraction: Float, val dim: Float)
 
-private fun videoAspect(player: Player): Float {
-    val video = player.videoSize
-    if (video.width == 0 || video.height == 0) return 16f / 9f
-    return (video.width.toFloat() / video.height * video.pixelWidthHeightRatio)
-        .takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
-}
+private fun videoAspect(player: Player) = player.displayVideoAspect() ?: (16f / 9f)
 
 private fun fit(width: Float, height: Float, aspect: Float): RectF {
     val w = minOf(width, height * aspect).coerceAtLeast(1f)
@@ -248,7 +243,6 @@ internal class MiniDockMotion(
         card.translationY = if (pinned) 0f else updated.top(owner.miniCorner)
         shape.cornerRadius = if (pinned) 0f else radius
         close.alpha = 1f
-        close.showWhen(!pinned)
         val from = pending
         pending = null
         if (!pinned && from != null) {

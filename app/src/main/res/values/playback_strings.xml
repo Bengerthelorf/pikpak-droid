@@ -1,8 +1,39 @@
 <resources>
     <string name="playback_seek">Playback position</string>
+    <string name="playback_quality_dimensions">%1$s · playing at %2$d × %3$d</string>
+    <string name="playback_stream_dimensions" translatable="false">%1$s · %2$d × %3$d</string>
+    <string name="playback_quality_fallback">Previous stream unavailable. Switching to %1$s.</string>
     <string name="playback_subtitles">Subtitles</string>
     <string name="playback_fullscreen">Full screen</string>
     <string name="playback_unknown_duration_description">Duration unknown</string>
     <string name="subtitle_picker_empty">No folders or supported subtitles here.</string>
     <string name="subtitle_browse_drive">Browse PikPak Drive</string>
+    <string name="playback_upscale">Video enhancement</string>
+    <string name="video_processing_mode">Processing</string>
+    <string name="video_target">Target resolution</string>
+    <string name="video_native">Native · power saving</string>
+    <string name="video_auto">Automatic · smooth playback</string>
+    <string name="video_efficient">Efficient · fast cubic</string>
+    <string name="video_balanced">Balanced · detail enhancement</string>
+    <string name="video_cinema">Quality · live action</string>
+    <string name="video_animation">Quality · animation CNN</string>
+    <string name="video_window">Fit video window</string>
+    <string name="video_1080">1080p</string>
+    <string name="video_1440">1440p</string>
+    <string name="video_2160">4K (2160p)</string>
+    <string name="video_source">Source resolution</string>
+    <string name="video_dimensions">Source %1$d × %2$d → Processing %3$d × %4$d</string>
+    <string name="playback_upscale_fallback">Local upscaling is unavailable. Resuming with standard playback.</string>
+    <item type="id" name="playback_local_upscale" />
+    <string name="video_none">None</string>
+    <string name="video_source_column">Source resolution</string>
+    <string name="video_custom_size">Custom…</string>
+    <string name="video_custom_hint">Short edge in pixels (1–2160)</string>
+    <string name="video_mode_auto_detail">Prefers smooth playback. Uses a lighter filter in small windows, power saver mode, or after dropped frames.</string>
+    <string name="video_mode_efficient_detail">Uses a single cubic scaling pass when enlarging the video.</string>
+    <string name="video_mode_balanced_detail">Sharpens local contrast while limiting bright and dark edges.</string>
+    <string name="video_mode_cinema_detail">Applies a gentler sharpening filter to preserve skin and fine textures.</string>
+    <string name="video_mode_animation_detail">Uses the Anime4K CNN when enlarging animation. This requires more GPU time.</string>
+    <string name="video_power">Power saver</string>
+    <string name="video_mode_power_detail">Uses hardware bilinear scaling in a single pass. Smaller targets are available to reduce processing.</string>
 </resources>

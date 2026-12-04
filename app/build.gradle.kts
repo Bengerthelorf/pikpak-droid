@@ -41,6 +41,22 @@ require(Regex("[0-9a-f]{40}").matches(packagedCoreRevision)) { "Expected the ful
 require(Regex("[0-9a-f]{64}").matches(expectedCoreSha)) { "Expected the full SHA-256 of the core binary" }
 require(coreFile.isFile) { "Missing Android core binary: $coreFile" }
 
+val danmakuEnabled = providers.gradleProperty("DANMAKU_ENABLED").orElse("true").get().toBooleanStrict()
+val overlaySources = if (danmakuEnabled) "danmaku" else "noDanmaku"
+
+// CI can supply a pair for a single build. Local builds can reuse a private file outside the checkout.
+fun danDanPlayCredentials(): Pair<String, String> {
+    val appId = providers.environmentVariable("DANDANPLAY_APP_ID").orNull
+    val secret = providers.environmentVariable("DANDANPLAY_APP_SECRET").orNull
+    if (appId != null || secret != null) return appId.orEmpty().trim() to secret.orEmpty().trim()
+
+    val file = gradle.gradleUserHomeDir.resolve("pikpak-droid/dandanplay.json")
+    if (!file.isFile) return "" to ""
+    val config = runCatching { JsonSlurper().parse(file) as Map<*, *> }
+        .getOrElse { error("Invalid DanDanPlay configuration in $file") }
+    return (config["appId"] as? String).orEmpty().trim() to (config["appSecret"] as? String).orEmpty().trim()
+}
+
 android {
     namespace = "com.snaix.pikpak"
     compileSdk = 37
@@ -55,9 +71,21 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += "arm64-v8a"
+        if (danmakuEnabled) {
+            val (appId, secret) = danDanPlayCredentials()
+            require(appId.isEmpty() == secret.isEmpty()) { "Provide both DanDanPlay application credentials together" }
+            resValue("string", "danmaku_app_id", appId)
+            resValue("string", "danmaku_app_secret", secret)
+        }
         resValue("string", "builtin_core_version", packagedCoreVersion)
         resValue("string", "builtin_core_revision", packagedCoreRevision)
     }
+
+    sourceSets.getByName("main") {
+        kotlin.srcDir("src/$overlaySources/java")
+        if (danmakuEnabled) res.srcDir("src/danmaku/res")
+    }
+    sourceSets.getByName("androidTest").kotlin.srcDir("src/${overlaySources}Test/java")
 
     buildFeatures.resValues = true
     // Preserve the upstream release bytes in the APK, including its published digest.
@@ -135,6 +163,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.1.0")
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-session:$media3")

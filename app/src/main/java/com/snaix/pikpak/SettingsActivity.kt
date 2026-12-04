@@ -168,6 +168,16 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 setDefaultValue(true)
                 isIconSpaceReserved = false
             })
+            val videoSettings = VideoQualitySettings(context.appearancePreferences())
+            addPreference(Preference(context).apply {
+                key = "player_upscale"
+                setTitle(R.string.video_processing_mode)
+                isPersistent = false
+                isIconSpaceReserved = false
+                fun updateSummary() { summary = getString(videoSettings.mode.label) + "\n" + getString(videoSettings.mode.description()) }
+                updateSummary()
+                setOnPreferenceClickListener { chooseProcessingMode(context, videoSettings) { updateSummary() }; true }
+            })
             val drawer = PreferenceCategory(context).apply { setTitle(R.string.drawer_quota_category) }
             addPreference(drawer)
             drawer.addPreference(MultiSelectListPreference(context).apply {

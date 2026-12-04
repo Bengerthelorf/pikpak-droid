@@ -1,0 +1,14 @@
+<resources>
+    <string name="transfer_remaining">剩餘 %1$s</string>
+    <string name="transfer_speed">%1$s/秒</string>
+    <string name="transfer_channel">檔案傳輸</string>
+    <string name="transfer_short_waiting">等待</string>
+    <string name="transfer_short_preparing">準備</string>
+    <string name="transfer_short_hashing">校驗</string>
+    <string name="transfer_short_saving">儲存</string>
+    <string name="transfer_short_finishing">確認</string>
+    <string name="transfer_short_pausing">暫停中</string>
+    <string name="transfer_short_stopping">取消中</string>
+    <string name="transfer_short_syncing">同步</string>
+    <string name="transfer_short_file_count">%1$d/%2$d 個檔案</string>
+</resources>

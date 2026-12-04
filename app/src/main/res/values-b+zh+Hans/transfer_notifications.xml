@@ -1,0 +1,14 @@
+<resources>
+    <string name="transfer_remaining">剩余 %1$s</string>
+    <string name="transfer_speed">%1$s/秒</string>
+    <string name="transfer_channel">文件传输</string>
+    <string name="transfer_short_waiting">等待</string>
+    <string name="transfer_short_preparing">准备</string>
+    <string name="transfer_short_hashing">校验</string>
+    <string name="transfer_short_saving">保存</string>
+    <string name="transfer_short_finishing">确认</string>
+    <string name="transfer_short_pausing">暂停中</string>
+    <string name="transfer_short_stopping">取消中</string>
+    <string name="transfer_short_syncing">同步</string>
+    <string name="transfer_short_file_count">%1$d/%2$d 个文件</string>
+</resources>

@@ -1,0 +1,17 @@
+<resources>
+    <string name="watch_history">Watch history</string>
+    <string name="watch_cloud">PikPak cloud history</string>
+    <string name="watch_cached">Last synced history</string>
+    <string name="watch_finished">Watched</string>
+    <string name="watch_progress">%1$s / %2$s</string>
+    <string name="watch_detail">%1$s · %2$s</string>
+    <string name="watch_empty">No playback history in this PikPak account.</string>
+    <string name="watch_more">Load older history</string>
+    <string name="watch_update_core">Select the bundled Core or update your selected Core to sync watch history.</string>
+    <string name="watch_resume_unavailable">Checking cloud progress in the background.</string>
+    <string name="watch_sync_failed">Waiting to sync playback progress. A retry is scheduled.</string>
+    <string name="watch_owner_changed">The PikPak account changed or could not be verified. Reopen the file or refresh history.</string>
+    <string name="watch_unknown_position">Progress unavailable</string>
+    <string name="watch_newer_position">Cloud progress changed on another device. Reopen the file to resume there.</string>
+    <string name="watch_requires_signin">Sign in to PikPak again to enable cloud watch history.</string>
+</resources>

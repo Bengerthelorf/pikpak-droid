@@ -1,6 +1,7 @@
 package com.snaix.pikpak
 
 import android.app.PictureInPictureParams
+import android.app.PictureInPictureUiState
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -15,6 +16,7 @@ import android.os.PowerManager
 import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
@@ -36,6 +38,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     private var savedMini: Bundle? = null
     private var launching = false
     private var pinned = false
+    private var enteringPip = false
     private var leavingPip = false
     private var hiddenWorkspace: View? = null
     private val container get() = findViewById<FrameLayout>(android.R.id.content)
@@ -77,11 +80,13 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     override fun onPostResume() {
         super.onPostResume()
         leavingPip = false
+        enteringPip = false
         launching = false
         val saved = savedMini
         savedMini = null
         if (saved != null && InAppPlayback.mini.value == null) InAppPlayback.restoreParkedState(this, saved)
         showMini(InAppPlayback.ownerForHost(this))
+        sizeMini()
         updateMiniPip()
     }
 
@@ -109,7 +114,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         if (next === owner) return
         owner?.miniPlayer?.removeListener(playerListener)
         video?.let {
-            it.removeOnLayoutChangeListener(onVideoLayout)
+            (it.videoSurfaceView ?: it).removeOnLayoutChangeListener(onVideoLayout)
             InAppPlayback.detachMiniSurface(it)
         }
         container.removeOnLayoutChangeListener(onHostLayout)
@@ -119,6 +124,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         card = null
         owner = next
         if (next == null) {
+            sizeMini()
             disableMiniAutoPip()
             return
         }
@@ -135,7 +141,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         container.addView(mini)
         dockMotion = MiniDockMotion(container, mini, next, { InAppPlayback.expand(this) }, ::updateMiniPip)
         container.addOnLayoutChangeListener(onHostLayout)
-        surface.addOnLayoutChangeListener(onVideoLayout)
+        (surface.videoSurfaceView ?: surface).addOnLayoutChangeListener(onVideoLayout)
         ViewCompat.setOnApplyWindowInsetsListener(mini) { _, insets -> sizeMini(); insets }
         InAppPlayback.attachMiniSurface(this, surface)
         next.miniPlayer.addListener(playerListener)
@@ -146,9 +152,11 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     private fun sizeMini() {
         val inPip = isInPictureInPictureMode
         dockMotion?.layout(inPip)
+        val videoOnly = inPip || enteringPip
+        card?.findViewById<View>(R.id.playback_mini_close)?.showWhen(!videoOnly)
         // All three hosts keep their workspace as the first child, beneath the video.
         // Hide it even from accessibility while the system owns playback controls.
-        if (inPip && card != null) {
+        if (videoOnly && card != null) {
             val workspace = container.getChildAt(0)
             if (workspace != null && workspace !== card && workspace.visibility == View.VISIBLE) {
                 hiddenWorkspace = workspace
@@ -186,7 +194,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         val player = owner?.miniPlayer ?: return
         card?.keepScreenOn = player.isPlaying && !isInPictureInPictureMode
         if (supportsPip && !isInPictureInPictureMode && !isFinishing) {
-            applyMiniPipParams(playbackPipParams(player, surface, canAutoPip()))
+            applyMiniPipParams(playbackPipParams(player, surface.videoSurfaceView ?: surface, canAutoPip()))
         }
     }
 
@@ -211,14 +219,24 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         val surface = video ?: return
         val player = owner?.miniPlayer ?: return
         try {
-            enterPictureInPictureMode(playbackPipParams(player, surface, false))
+            enterPictureInPictureMode(playbackPipParams(player, surface.videoSurfaceView ?: surface, false))
         } catch (_: IllegalStateException) {
             // Leave the app normally if this window cannot enter PiP.
         }
     }
 
+    @RequiresApi(31)
+    override fun onPictureInPictureUiStateChanged(pipState: PictureInPictureUiState) {
+        super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip) {
+            enteringPip = true
+            sizeMini()
+        }
+    }
+
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
+        enteringPip = false
         leavingPip = !inPip && pinned && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         pinned = inPip
         if (inPip) {

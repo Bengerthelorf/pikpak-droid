@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="search_show_in_folder">Show in enclosing folder</string>
+    <string name="search_locating_folder">Finding folder…</string>
+    <string name="search_path_unavailable">Could not determine the folder path</string>
+    <string name="search_item_no_longer_here">This item is no longer in this folder</string>
     <string name="search_drive_title">Search files</string>
     <string name="search_list_hint">Search this list</string>
     <string name="search_input_hint">File or folder name</string>

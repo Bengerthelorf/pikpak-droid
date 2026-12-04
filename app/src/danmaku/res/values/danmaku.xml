@@ -1,0 +1,23 @@
+<resources>
+    <string name="danmaku_service">Danmaku service</string>
+    <string name="danmaku_service_help">Enter the HTTPS address of your compatible server, including its path or token. Clear the address to restore the default.</string>
+    <string name="danmaku_invalid_service">Enter a valid HTTPS address with the token in the path, if required.</string>
+    <string name="danmaku_search_custom">Search configured service</string>
+    <string name="danmaku_search_on">Search %1$s</string>
+    <string name="danmaku_work_title">Movie or series title</string>
+    <string name="danmaku_episode_number">Episode number (optional)</string>
+    <string name="danmaku_title">Danmaku</string>
+    <string name="danmaku_import">Import danmaku XML</string>
+    <string name="danmaku_search">Search DanDanPlay</string>
+    <string name="danmaku_matched">Load matched episode</string>
+    <string name="danmaku_off">Turn off danmaku</string>
+    <string name="danmaku_find">Search</string>
+    <string name="danmaku_choose">Choose an episode or movie</string>
+    <string name="danmaku_refine">Enter a more specific title (at least two characters).</string>
+    <string name="danmaku_no_match">No matching episode or movie.</string>
+    <string name="danmaku_empty">No supported comments in this source.</string>
+    <string name="danmaku_failed">Could not load danmaku.</string>
+    <string name="danmaku_official">DanDanPlay</string>
+    <string name="danmaku_denied">Access denied. Check the device clock and service credentials.</string>
+    <string name="danmaku_limit">Danmaku request limit reached. Try again later.</string>
+</resources>

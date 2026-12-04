@@ -11,8 +11,6 @@ import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 import kotlinx.coroutines.CoroutineScope
 import org.json.JSONObject
-import java.text.DateFormat
-import java.util.Date
 
 internal class WorkspaceTasks(
     val root: View,
@@ -108,7 +106,7 @@ internal class WorkspaceTasks(
                 progress.bytes > 0 -> readableBytes(progress.bytes)
                 else -> null
             }
-            val secondary = listOfNotNull(currentFile, bytes, record.failure).joinToString(" · ").takeIf(String::isNotEmpty)
+            val secondary = listOfNotNull(currentFile, bytes, record.rateText(), record.failure).joinToString(" · ").takeIf(String::isNotEmpty)
             val icon = when (record.status) {
                 TransferStatus.Queued -> Symbol.Clock
                 TransferStatus.Running -> direction
@@ -119,9 +117,7 @@ internal class WorkspaceTasks(
             WorkspaceRow(record.title, listOfNotNull(detail, secondary).joinToString("\n"), icon,
                 thumbnail = record.thumbnail.takeIf { showThumbnails },
                 thumbnailBitmap = record.thumbnailBitmap.takeIf { showThumbnails }) {
-                val startedAt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT,
-                    root.resources.configuration.locales[0]).format(Date(record.startedAt))
-                val details = { actions.result(record.title, listOfNotNull(detail, secondary, startedAt).joinToString("\n\n")) }
+                val details = { actions.transferDetails(record.tab, record.id) }
                 if (!record.canControl) details() else actions.choices(record.title, buildList {
                     if (tab == TaskTab.Download) {
                         when (record.status) {

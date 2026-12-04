@@ -15,6 +15,7 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
         <meta-data android:name="theming-meta" android:value="oneui_theme_meta" />
+        <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".PreviewWarmupService" android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity android:name=".CoreProbeActivity" android:process=":core_probe"

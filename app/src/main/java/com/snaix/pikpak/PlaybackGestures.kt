@@ -54,6 +54,30 @@ internal class PlaybackGestures(
     private var lastY = 0f
     private var seekCount = 0
     private var listening: Player? = null
+    private var heldPlayer: Player? = null
+    private var beforeHold = 1f
+    private val accelerate = Runnable {
+        val player = surface.player
+        if (player != null && player.isPlaying && !moved && !multiTouch && !pulling) {
+            beforeHold = player.playbackParameters.speed
+            heldPlayer = player
+            val speed = maxOf(2f, beforeHold)
+            player.setPlaybackSpeed(speed)
+            removeCallbacks(hideFeedback)
+            feedback.text = "${speed}×"
+            feedback.visibility = View.VISIBLE
+        }
+    }
+
+    private fun releaseHold() {
+        removeCallbacks(accelerate)
+        heldPlayer?.let {
+            it.setPlaybackSpeed(beforeHold)
+            feedback.visibility = View.GONE
+        }
+        heldPlayer = null
+    }
+
     private val confirmTap = Runnable {
         lastUp = -1L
         performClick()
@@ -193,12 +217,14 @@ internal class PlaybackGestures(
         val dx = abs(event.rawX - downRawX)
         val dy = event.rawY - downRawY
         when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> if (!continuesTap) postDelayed(accelerate, ViewConfiguration.getLongPressTimeout().toLong())
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multiTouch = true
                 cancelGestures()
             }
             MotionEvent.ACTION_MOVE -> {
                 if (maxOf(dx, abs(dy)) > config.scaledTouchSlop) {
+                    releaseHold()
                     moved = true
                     removeCallbacks(confirmTap)
                 }
@@ -206,6 +232,7 @@ internal class PlaybackGestures(
             }
             MotionEvent.ACTION_CANCEL -> cancelGestures()
             MotionEvent.ACTION_UP -> {
+                releaseHold()
                 if (!multiTouch && dy >= swipeDistance && dy > 1.5f * dx) {
                     pulling = false
                     cancelGestures()
@@ -284,6 +311,7 @@ internal class PlaybackGestures(
     }
 
     private fun cancelGestures() {
+        releaseHold()
         if (pulling) {
             pulling = false
             onCancelPull()

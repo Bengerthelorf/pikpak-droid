@@ -44,10 +44,8 @@ internal class VideoFrameHandoff(private val owner: PlaybackActivity) {
         }
         if (copying) return
         val video = from.videoSurfaceView ?: return
-        val size = player.videoSize
-        if (size.width <= 0 || size.height <= 0 || !video.isAttachedToWindow) return
-        val aspect = size.width * size.pixelWidthHeightRatio / size.height
-        if (!aspect.isFinite() || aspect <= 0) return
+        if (!video.isAttachedToWindow) return
+        val aspect = player.displayVideoAspect() ?: return
         // A bounded copy on RenderThread avoids a synchronous TextureView.getBitmap readback on touch.
         val texture = if (video is TextureView && video.isAvailable) video.surfaceTexture?.let(::Surface) else null
         val surface = (video as? SurfaceView)?.holder?.surface ?: texture ?: return

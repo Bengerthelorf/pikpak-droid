@@ -27,6 +27,7 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +40,47 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class TransferTasksTest {
+    @Test
+    fun notificationCarriesTaskProgressAndNetworkSpeedResetsBetweenStages() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val rate = TransferRate()
+        val start = TransferProgress(TransferStage.Downloading, "clip", byteTotal = 80_000)
+        assertEquals(null, rate.sample(start, 1000))
+        assertEquals(2000L, rate.sample(start.copy(bytes = 4000), 3000))
+        assertEquals(0L, rate.sample(start.copy(bytes = 4000), 4500))
+        assertEquals(null, rate.sample(start.copy(stage = TransferStage.Saving), 5000))
+        val batch = LocalTransfer("1", TaskTab.Download, "Archive", 0,
+            start.copy(currentFile = "cut.mp4", completed = 1, total = 3, bytes = 36_000), bytesPerSecond = 4_096)
+        val transfer = batch.notice()
+        assertEquals("cut.mp4", transfer.title)
+        assertEquals(45, transfer.percent)
+        assertTrue(transfer.text.contains(appString(R.string.transfer_speed, readableBytes(4_096))))
+        assertTrue(transfer.text.contains(appString(R.string.transfer_short_file_count, 1, 3)))
+        assertEquals(appString(R.string.transfer_short_saving), batch.copy(progress = start.copy(stage = TransferStage.Saving)).notice().chip)
+        val unknown = JSONObject().put("phase", "PHASE_TYPE_RUNNING").cloudNotice()
+        assertEquals(null, unknown.percent)
+        assertFalse(unknown.text.contains('%'))
+        val icons = mutableSetOf<Int>()
+        val colors = mutableSetOf<Int>()
+        for (tab in TaskTab.entries) {
+            val ref = TransferRef(tab, "fixture-id", "fixture-owner")
+            val n = ref.notification(context, TransferNotice("clip", tab.title, 45))
+            assertEquals(android.app.Notification.CATEGORY_PROGRESS, n.category)
+            assertTrue(n.contentIntent != null)
+            assertTrue(icons.add(n.smallIcon.resId))
+            assertTrue(colors.add(n.color))
+            if (android.os.Build.VERSION.SDK_INT >= 36) {
+                assertTrue(n.extras.getBoolean("android.requestPromotedOngoing"))
+                assertEquals("45%", n.shortCriticalText)
+                assertTrue(n.hasPromotableCharacteristics())
+                val style = android.app.Notification.Builder.recoverBuilder(context, n).style as android.app.Notification.ProgressStyle
+                assertEquals(45, style.progress)
+                assertEquals(n.color, style.progressSegments.single().color)
+                assertTrue(style.progressTrackerIcon != null)
+            } else assertEquals(45, n.extras.getInt(android.app.Notification.EXTRA_PROGRESS))
+        }
+    }
+
     @Test
     fun staleTransferOwnerInterruptsDownloadWithoutSigningOut() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

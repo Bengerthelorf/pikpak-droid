@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
 import java.security.MessageDigest
 
 internal enum class TaskTab(private val titleResource: Int) {
@@ -48,12 +50,15 @@ internal data class LocalTransfer(
     val canControl: Boolean = false,
     val thumbnail: PreviewFile? = null,
     val thumbnailBitmap: Bitmap? = null,
+    val bytesPerSecond: Long? = null,
 )
 
 internal class TransferControl(private val history: TransferHistory? = null) {
     @Volatile private var stopped = false
     private var stopWorker: (() -> Unit)? = null
     private var sampleWorker: (() -> TransferProgress?)? = null
+
+    fun child() = TransferControl(history)
 
     fun checkpoint() {
         if (stopped) throw TransferStopped()
@@ -130,7 +135,7 @@ internal class TransferHistory(private val prefs: SharedPreferences? = null) {
             return
         }
         val owner = accountScope(email)
-        synchronized(loginLock) {
+        loginLock.writeLock().withLock {
             val changingOwner = store.getString(OWNER, null) != owner
             val pendingChange = store.getBoolean(PENDING_CHANGE, false)
             val stageChange = changingOwner && !pendingChange
@@ -183,7 +188,7 @@ internal class TransferHistory(private val prefs: SharedPreferences? = null) {
         }
     }
 
-    fun <T> withOwner(work: () -> T): T = synchronized(loginLock) {
+    fun <T> withOwner(work: () -> T): T = loginLock.readLock().withLock {
         val store = prefs
         if (store != null && !synchronized(store) { ownsHistory(store) }) {
             throw TransferOwnerChanged()
@@ -223,6 +228,6 @@ internal class TransferHistory(private val prefs: SharedPreferences? = null) {
         private const val HISTORY = "history"
         private const val OWNER = "owner"
         private const val PENDING_CHANGE = "pending_owner_change"
-        private val loginLock = Any()
+        private val loginLock = ReentrantReadWriteLock(true)
     }
 }

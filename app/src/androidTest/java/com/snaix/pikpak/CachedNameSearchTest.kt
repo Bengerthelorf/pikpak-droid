@@ -44,6 +44,7 @@ class CachedNameSearchTest {
         val gateway = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
                 if (operation == "init") return true
+                if (operation == "info") throw CloudError("network", "offline")
                 check(operation == "files")
                 return when (args.toMap()["parent"]) {
                     "" -> arrayOfFiles(branches)
@@ -69,6 +70,7 @@ class CachedNameSearchTest {
                 model.openFolder(model.entries.single(CloudFile::folder))
                 awaitState(model) { !model.loading && model.folder.id == album.id }
                 assertEquals(listOf(movie.id), model.entries.map(CloudFile::id))
+                assertEquals(listOf(null, branches.last().id, album.id), model.location.drivePath.map { it.folder?.id })
                 assertTrue(model.back())
                 awaitState(model) { model.location.search != null && model.entries.map(CloudFile::id).toSet() == localIds }
                 remote.countDown()
@@ -126,6 +128,7 @@ class CachedNameSearchTest {
         val readPage: (Map<String, Any?>) -> JSONObject?,
         val sync: () -> Unit = {},
         val list: (String) -> JSONArray = { JSONArray() },
+        val info: (String) -> JSONObject = { error("Unexpected info request for $it") },
     ) : Gateway {
         val syncs = AtomicInteger()
         val wildcards = AtomicInteger()
@@ -133,6 +136,7 @@ class CachedNameSearchTest {
         override val supportsDriveSearch = true
         override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
             "init" -> true
+            "info" -> info(args.toMap().getValue("id") as String)
             "drive_search_cached" -> readPage(args.toMap())
             "drive_search_clear" -> { clears.incrementAndGet(); null }
             "folder_stats_begin", "folder_stats_cancel" -> null
@@ -154,6 +158,58 @@ class CachedNameSearchTest {
     private fun nativePage(files: List<CloudFile>, count: Int = files.size, next: Boolean = false,
         seconds: Long = System.currentTimeMillis() / 1_000): JSONObject = JSONObject()
         .put("files", arrayOfFiles(files)).put("count", count).put("has_next", next).put("checked_at", seconds)
+
+    @Test fun searchNavigatesToTheRealPathAndRevealsTheMovedFileById() = runBlocking {
+        val season = CloudFile("s", "Season", true)
+        val series = CloudFile("a", "Series", true)
+        val video = CloudFile("v", "Video.mp4", false, parentId = "old-location")
+        val rootVideo = CloudFile("r", "Root video.mp4", false)
+        val siblings = listOf(video.copy(id = "same-name"), video)
+        val items = listOf(season, video, rootVideo)
+        val parents = mapOf("a" to "", "s" to "a", "v" to "s", "r" to "")
+        val names = (items + series).associate { it.id to it.name }
+        val gateway = NativeGateway(
+            readPage = { nativePage(items) },
+            info = { id -> JSONObject().put("id", id).put("name", names.getValue(id)).put("parent_id", parents.getValue(id)) },
+            list = { id -> arrayOfFiles(when (id) {
+                "" -> listOf(series, rootVideo)
+                "a" -> listOf(season)
+                "s" -> siblings
+                else -> error("Unexpected folder $id")
+            }) },
+        )
+        app.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
+        withContext(Dispatchers.Main) {
+            val model = CloudModel(app, api = gateway, transferHistory = history)
+            try {
+                awaitState(model) { model.signedIn && !model.loading }
+                model.searchDrive("video")
+                awaitState(model) { model.searchStatus?.complete == true && !model.loading }
+                val search = model.location
+                model.openFolder(model.entries.first { it.id == season.id })
+                awaitState(model) { model.folder.id == "s" && !model.loading }
+                assertEquals(listOf(null, "a", "s"), model.location.drivePath.map { it.folder?.id })
+                assertTrue(model.back())
+                awaitState(model) { model.location === search && !model.loading }
+
+                model.showInFolder(model.entries.first { it.id == "v" })
+                awaitState(model) { model.fileReveal?.id == "v" && !model.loading }
+                assertEquals("s", model.folder.id)
+                assertEquals(siblings.map { it.id }, model.entries.map { it.id })
+                model.openAncestor(checkNotNull(model.location.parent))
+                awaitState(model) { model.folder.id == "a" && !model.loading }
+                assertEquals(null, model.fileReveal)
+
+                model.searchDrive("root")
+                awaitState(model) { model.searchStatus?.complete == true && !model.loading }
+                model.showInFolder(model.entries.first { it.id == "r" })
+                awaitState(model) { model.fileReveal?.id == "r" && !model.loading }
+                assertEquals("", model.folder.id)
+                assertTrue(model.back())
+                assertEquals("root", model.query)
+            } finally { model.viewModelScope.cancel() }
+        }
+    }
 
     @Test fun freshNativeSearchPaginatesWithoutDirectoryOrRefreshRequests() = runBlocking {
         val files = (0..301).map { CloudFile("id$it", "三上%03d".format(it), false) }
