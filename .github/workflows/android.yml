@@ -23,7 +23,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Install Android SDK
-        run: sdkmanager 'platforms;android-37.1' 'build-tools;36.0.0'
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.1' 'build-tools;36.0.0'
       - name: Build and verify ARM64 APK
         env:
           ONEUI_MAVEN_USER: ${{ github.actor }}
@@ -58,7 +59,8 @@ jobs:
           name: PikPak-Droid-arm64-unsigned-${{ github.sha }}
           path: input
       - name: Install signing tools
-        run: sdkmanager 'build-tools;36.0.0'
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
       - name: Sign and check continuity with v0.1.0
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
