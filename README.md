@@ -54,3 +54,9 @@ PikPak-Droid 与 pikpaktui 共用 Rust 核心。打开「设置 → PikPak Core�
 </details>
 
 界面使用 [One UI Design](https://github.com/tribalfs/oneui-design) 与 SESL，播放器使用 [AndroidX Media3](https://developer.android.com/media/media3)。项目采用 [Apache License 2.0](LICENSE)。PikPak 和 One UI 商标归各自权利人所有。
+
+### 自动打包
+
+推送到 `master`、推送 `v*` 标签或在 [Android APK](https://github.com/Bengerthelorf/pikpak-droid/actions/workflows/android.yml) 手动运行即可打包。下载名称含 **arm64-signed** 的产物，内含可安装的 APK 和 SHA-256 校验文件，保留 14 天。流程不会自动发布 GitHub Release。公开仓库的构建产物也可被下载。
+
+构建读取仓库 Secrets 中的 `DANDANPLAY_APP_ID` 和 `DANDANPLAY_APP_SECRET`，缺失时停止。One UI 依赖默认使用本次运行的只读 GitHub Packages 权限。独立的签名任务使用 `android-signing` 环境中的 `ANDROID_KEYSTORE_BASE64`（PKCS12，别名 `pikpak`）和 `ANDROID_KEYSTORE_PASSWORD`。仅允许主分支和版本标签使用此环境。打包检查内置 Core、弹幕配置、APK 对齐和签名证书与 0.1.0 的一致性。
