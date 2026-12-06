@@ -72,6 +72,17 @@ internal class DriveSearchCache(private val file: File) {
     private val stored = AtomicFile(file)
 
     fun read(owner: String, term: String, options: DrivePresentation, after: CloudFile?, checkpoint: () -> Unit): DriveSearchCachedMatches? {
+        val matching = DriveSearchMatcher(term, options, after)
+        val time = visitRows(owner, checkpoint) { record ->
+            if (record.getString("name").contains(term, ignoreCase = true)) {
+                matching.accept(CloudFile.from(record).copy(bytes = record.getLong("bytes")))
+            }
+        } ?: return null
+        return DriveSearchCachedMatches(time, matching.matches())
+    }
+
+    /** Visits the complete snapshot for an account, including rows with no search term. */
+    fun visitRows(owner: String, checkpoint: () -> Unit, visit: (JSONObject) -> Unit): Long? {
         val stream = synchronized(lock) {
             try {
                 stored.openRead()
@@ -86,16 +97,12 @@ internal class DriveSearchCache(private val file: File) {
                 val time = header.getLong(1)
                 val count = header.getInt(2)
                 if (count < 0) return null
-                val matching = DriveSearchMatcher(term, options, after)
                 repeat(count) {
                     checkpoint()
-                    val record = JSONObject(reader.readLine() ?: return null)
-                    if (record.getString("name").contains(term, ignoreCase = true)) {
-                        matching.accept(CloudFile.from(record).copy(bytes = record.getLong("bytes")))
-                    }
+                    visit(JSONObject(reader.readLine() ?: return null))
                 }
                 if (reader.readLine() != null) return null
-                DriveSearchCachedMatches(time, matching.matches())
+                time
             }
         } catch (_: IOException) {
             null

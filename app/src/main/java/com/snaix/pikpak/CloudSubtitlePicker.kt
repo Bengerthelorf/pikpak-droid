@@ -10,11 +10,9 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.R as Sesl
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SeslProgressBar
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -41,9 +39,7 @@ internal fun showCloudSubtitlePicker(
         setSingleLine()
         ellipsize = TextUtils.TruncateAt.START
     }
-    val spinner = SeslProgressBar(context, null, 0, Sesl.style.Widget_AppCompat_ProgressBar_Small).apply {
-        isIndeterminate = true
-    }
+    val spinner = LoadingIndicator(context)
     val message = context.label(size = 14f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
     val status = context.row().apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -65,6 +61,7 @@ internal fun showCloudSubtitlePicker(
         .create()
     var load: Job? = null
     var visibleFolder: String? = null
+    lateinit var folderBack: PreviewBackCallback
     fun accountStillActive(): Boolean {
         if (isCurrentAccount()) return true
         box.dismiss()
@@ -73,6 +70,7 @@ internal fun showCloudSubtitlePicker(
     fun openFolder() {
         load?.cancel()
         if (!accountStillActive()) return
+        folderBack.isEnabled = path.size > 1
         val id = path.last().id
         breadcrumb.text = path.joinToString(" / ") { it.name }
         if (id != visibleFolder) {
@@ -130,9 +128,13 @@ internal fun showCloudSubtitlePicker(
     }
     box.show()
     activity.lifecycle.addObserver(destruction)
-    box.onBackPressedDispatcher.addCallback(box, object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() = up()
-    })
+    folderBack = object : PreviewBackCallback({ box.listView }) {
+        override fun handleOnBackPressed() {
+            restorePreview()
+            up()
+        }
+    }
+    box.onBackPressedDispatcher.addCallback(box, folderBack)
     box.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { up() }
     box.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { openFolder() }
     box.listView.apply {

@@ -22,7 +22,6 @@ import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
-import androidx.appcompat.widget.SeslProgressBar
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -195,11 +194,12 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun theme() {
         if (model.busy != null) return
+        val preferences = context.appearancePreferences()
         val modes = ThemeMode.entries
         show(AlertDialog.Builder(context).setTitle(context.getString(R.string.ui_appearance))
-            .setSingleChoiceItems(modes.map(ThemeMode::label).toTypedArray(), model.theme.ordinal) { dialog, index ->
+            .setSingleChoiceItems(modes.map(ThemeMode::label).toTypedArray(), preferences.themeMode().ordinal) { dialog, index ->
                 dialog.dismiss()
-                model.applyTheme(modes[index])
+                preferences.edit().putString(APPEARANCE_THEME, modes[index].name).apply()
             }
             .setNegativeButton(context.getString(R.string.ui_cancel), null)
             .create())
@@ -824,9 +824,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             scaleType = ImageView.ScaleType.FIT_CENTER
             maxHeight = context.dp(420)
         }
-        val spinner = SeslProgressBar(context, null, 0, androidx.appcompat.R.style.Widget_AppCompat_ProgressBar).apply {
-            isIndeterminate = true
-        }
+        val spinner = LoadingIndicator(context)
         val status = context.label(context.getString(R.string.ui_preview_unavailable)).apply {
             gravity = Gravity.CENTER
             showWhen(false)

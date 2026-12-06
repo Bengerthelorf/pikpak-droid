@@ -1,8 +1,6 @@
 package com.snaix.pikpak
 
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.util.TypedValue
 import android.view.View
@@ -11,7 +9,7 @@ import android.widget.LinearLayout
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.AppCompatButton
-import androidx.core.graphics.ColorUtils
+import dev.oneuiproject.oneui.layout.ToolbarLayout
 
 internal enum class Symbol(vararg val names: String) {
     Folder("ic_oui_folder_outline", "ic_oui_folder"),
@@ -74,33 +72,12 @@ internal val FileCategory.symbol: Symbol get() = when (this) {
 
 internal fun Context.dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
 
-internal fun Context.themeColor(attr: Int, fallback: Int = Color.BLACK): Int {
-    val value = TypedValue()
-    if (!theme.resolveAttribute(attr, value, true)) return fallback
-    return if (value.resourceId != 0) runCatching { getColor(value.resourceId) }.getOrDefault(fallback) else value.data
-}
-
 internal fun Context.icon(symbol: Symbol, color: Int? = null): Drawable? {
     @Suppress("DiscouragedApi")
     val id = symbol.names.firstNotNullOfOrNull { name ->
         resources.getIdentifier(name, "drawable", packageName).takeIf { it != 0 }
     } ?: return null
     return AppCompatResources.getDrawable(this, id)?.mutate()?.apply { if (color != null) setTint(color) }
-}
-
-internal fun Context.contentTextColors(secondary: Boolean = false): ColorStateList? {
-    val colors = obtainStyledAttributes(R.styleable.WorkspaceText)
-    return try {
-        val primary = colors.getColorStateList(R.styleable.WorkspaceText_android_textColorPrimary)
-        val muted = colors.getColorStateList(R.styleable.WorkspaceText_android_textColorSecondary)
-        if (!secondary || primary == null || muted == null) return if (secondary) muted ?: primary else primary
-        // Small supporting text keeps the theme's neutral hue with more contrast.
-        val enabled = ColorUtils.blendARGB(muted.defaultColor, primary.defaultColor, 0.24f)
-        val disabled = intArrayOf(-android.R.attr.state_enabled)
-        ColorStateList(arrayOf(disabled, intArrayOf()), intArrayOf(muted.getColorForState(disabled, enabled), enabled))
-    } finally {
-        colors.recycle()
-    }
 }
 
 internal fun Context.label(value: CharSequence = "", size: Float = 16f, secondary: Boolean = false): AppCompatTextView =
@@ -131,5 +108,12 @@ internal fun ViewGroup.addFullWidth(child: View) = addView(
 )
 
 internal fun View.showWhen(show: Boolean) { visibility = if (show) View.VISIBLE else View.GONE }
+
+internal fun ToolbarLayout.showBackButton(onBack: () -> Unit) {
+    showNavigationButtonAsBack = true
+    showNavigationButton = true
+    setNavigationButtonTooltip(context.getString(R.string.workspace_settings_back))
+    setNavigationButtonOnClickListener { onBack() }
+}
 
 internal fun String.displayTime(): String = take(16).replace('T', ' ')

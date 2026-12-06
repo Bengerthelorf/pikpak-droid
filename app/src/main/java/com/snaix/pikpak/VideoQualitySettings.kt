@@ -98,7 +98,7 @@ private fun chooseProcessingMode(context: Context, current: VideoPreset, changed
             val mode = getItem(position)!!
             row.findViewById<TextView>(android.R.id.text1).apply {
                 text = context.getString(mode.label)
-                setTextColor(context.themeColor(if (mode == current) androidx.appcompat.R.attr.colorAccent else android.R.attr.textColorPrimary))
+                setTextColor(if (mode == current) context.accentColor() else context.themeColor(android.R.attr.textColorPrimary))
             }
             row.findViewById<TextView>(android.R.id.text2).apply { setText(mode.description()); isSingleLine = false; maxLines = 5 }
             row.isSelected = mode == current
@@ -119,7 +119,7 @@ internal data class QualityInput(val source: PlaybackSource, val title: String, 
 
 private fun Context.videoChoiceColors() = ColorStateList(
     arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-    intArrayOf(themeColor(androidx.appcompat.R.attr.colorAccent), themeColor(android.R.attr.textColorSecondary)),
+    intArrayOf(accentColor(), themeColor(android.R.attr.textColorSecondary)),
 )
 
 private class VideoProcessingControls(
@@ -206,7 +206,7 @@ private class RoutingColumns(context: Context) : LinearLayout(context) {
     var to: RadioButton? = null
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = context.dp(2).toFloat()
-        color = context.themeColor(androidx.appcompat.R.attr.colorAccent)
+        color = context.accentColor()
     }
     private val curve = Path()
     private val bounds = Rect()

@@ -51,14 +51,6 @@
                 <include layout="@layout/workspace_list" />
             </com.snaix.pikpak.FolderPageLayout>
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
-
-        <ViewStub
-            android:id="@+id/workspace_tasks_stub"
-            android:inflatedId="@+id/workspace_tasks"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:layout="@layout/workspace_tasks" />
     </LinearLayout>
 
     <dev.oneuiproject.oneui.navigation.widget.DrawerNavigationView

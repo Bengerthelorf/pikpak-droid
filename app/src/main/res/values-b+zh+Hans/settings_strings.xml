@@ -31,6 +31,41 @@
     <string name="preview_cache_cancel">取消</string>
     <string name="preview_cache_save">保存</string>
     <string name="workspace_settings_version">版本</string>
+    <string name="about_app_title">关于 %1$s</string>
+    <string name="about_version">版本 %1$s（%2$d）</string>
+    <string name="about_copy_version">复制%1$s</string>
+    <string name="about_github_repository">GitHub 仓库</string>
+    <string name="about_credits">由 Bengerthelorf 与贡献者开发</string>
+    <string name="about_core_version">PikPak Core · %1$s</string>
+    <string name="about_activity_title">云盘活动</string>
+    <string name="about_activity_sign_in">登录后可查看云盘活动。</string>
+    <string name="about_activity_loading">正在读取目录缓存…</string>
+    <string name="about_activity_cache_missing">建立目录缓存后，可查看近期新增文件。</string>
+    <string name="about_activity_source">按缓存文件的创建日期统计</string>
+    <string name="about_activity_incomplete">目录缓存不全 · 按已有文件的创建日期统计</string>
+    <string name="about_activity_less">少</string>
+    <string name="about_activity_more">多</string>
+    <plurals name="about_activity_count">
+        <item quantity="other">新增 %1$d 个文件</item>
+    </plurals>
+    <plurals name="about_activity_range">
+        <item quantity="other">最近 %1$d 周 · %2$d 天有新增</item>
+    </plurals>
+    <plurals name="about_activity_day">
+        <item quantity="other">%1$s · %2$d 个文件</item>
+    </plurals>
+    <string name="about_open_link_failed">请安装浏览器以打开 GitHub。</string>
+    <string name="app_update_category">版本与更新</string>
+    <string name="app_update_check">检查更新</string>
+    <string name="app_update_checking">正在检查更新…</string>
+    <string name="app_update_current">已是最新版本 · %1$s</string>
+    <string name="app_update_latest">GitHub 最新正式版 · %1$s</string>
+    <string name="app_update_check_failed">暂时无法检查 GitHub，请重试。</string>
+    <string name="app_update_available">PikPak-Droid %1$s 已发布</string>
+    <string name="app_update_download_description">可在 GitHub 查看更新说明并下载 Android 安装包。</string>
+    <string name="app_update_view_release">查看发布</string>
+    <string name="app_update_auto_check">自动检查更新</string>
+    <string name="app_update_auto_check_summary">打开应用时检查 PikPak-Droid 新版本，每 24 小时最多一次。</string>
     <string name="app_language_title">应用语言</string>
     <string name="app_language_system">跟随系统</string>
 </resources>

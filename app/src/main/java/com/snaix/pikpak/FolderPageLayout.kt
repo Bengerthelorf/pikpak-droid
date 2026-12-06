@@ -17,57 +17,112 @@ import kotlin.math.roundToLong
 
 /** The child moves across the full width, revealing its parent a short distance behind it. */
 internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLayout(context, attrs) {
-    private var outgoing: RecyclerView? = null
+    private var outgoing: View? = null
     private var outgoingRoute: WorkspaceLocation? = null
-    private var incoming: RecyclerView? = null
+    private var outgoingImportance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    private var incoming: View? = null
     private var entering = false
+    private var previewTarget: WorkspaceLocation? = null
+    private var swipeDirection: Float? = null
     private var childOffset = 0f
     private var animator: ValueAnimator? = null
     private val easing = PathInterpolator(0.2f, 0f, 0.2f, 1f)
 
-    fun navigate(from: WorkspaceLocation?, to: WorkspaceLocation, createList: () -> RecyclerView) {
+    fun navigate(
+        from: WorkspaceLocation?,
+        to: WorkspaceLocation,
+        animate: Boolean,
+        replaceContent: Boolean,
+        createPage: () -> View,
+    ) {
+        val fromPreview = previewTarget == to
         val forward = when {
             from == null -> null
-            to.parent == from && (to.folder != null || to.page == Page.SharedFiles) -> true
-            from.parent == to && (from.folder != null || from.page == Page.SharedFiles) -> false
+            fromPreview || from.parent == to || from.returnTo == to -> false
+            from.page != Page.Tasks && to.parent == from && (to.folder != null || to.page == Page.SharedFiles) -> true
             else -> null
         }
         // Back during a push (or tapping the same child during a pop) starts at the visible edge.
-        val start = if (outgoingRoute == to && forward != null && forward != entering) childOffset
+        val reversing = outgoingRoute == to && forward != null && forward != entering
+        val start = if (fromPreview || reversing) childOffset
             else if (forward == true) 1f else 0f
+        val direction = swipeDirection.takeIf { fromPreview || reversing }
         settle()
-        if (forward == null || !isShown || !isLaidOut || width == 0 || !ValueAnimator.areAnimatorsEnabled()) return
-        val target = if (forward) 0f else 1f
-        if (start == target) return
+        val old = getChildAt(0)
+        val target = if (forward == true) 0f else 1f
+        if (forward == null || !animate || !canAnimatePage() || start == target) {
+            if (replaceContent) {
+                discard(old)
+                addView(createPage())
+            }
+            return
+        }
 
-        val old = getChildAt(0) as RecyclerView
-        old.stopScroll()
+        val next = createPage()
+        if (next === old) return
+        if (old is RecyclerView) {
+            old.stopScroll()
+            old.id = View.NO_ID
+            old.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        }
         old.clearFocus()
-        old.id = View.NO_ID
+        outgoingImportance = old.importantForAccessibility
         old.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        old.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-        val next = createList()
         addView(next, if (forward) 1 else 0)
         outgoing = old
         outgoingRoute = from
         incoming = next
         entering = forward
+        swipeDirection = direction
         position(start)
         next.doOnPreDraw {
-            if (outgoing === old) {
-                animator = ValueAnimator.ofFloat(start, target).apply {
-                    duration = (300 * abs(target - start)).roundToLong()
-                    interpolator = easing
-                    addUpdateListener { position(it.animatedValue as Float) }
-                    addListener(object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) = settle()
-                    })
-                }.also { it.start() }
-            }
+            if (outgoing === old) animateTo(target)
         }
     }
 
-    private val endSign get() = if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
+    private fun canAnimatePage() = isShown && isLaidOut && width > 0 && ValueAnimator.areAnimatorsEnabled()
+
+    fun startBack(target: WorkspaceLocation, direction: Float, createPreview: () -> RecyclerView) {
+        if (!canAnimatePage()) return
+        settle()
+        val current = getChildAt(0)
+        (current as? RecyclerView)?.stopScroll()
+        val preview = createPreview()
+        preview.id = View.NO_ID
+        preview.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        preview.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        addView(preview, 0)
+        outgoing = current
+        incoming = preview
+        entering = false
+        previewTarget = target
+        swipeDirection = direction
+        position(0f)
+    }
+
+    fun progressBack(progress: Float) {
+        if (previewTarget != null) position(progress.coerceIn(0f, 1f) * 0.72f)
+    }
+
+    fun cancelBack() {
+        if (previewTarget != null) animateTo(0f)
+    }
+
+    private fun animateTo(target: Float) {
+        stopAnimation()
+        val transition = ValueAnimator.ofFloat(childOffset, target).apply {
+            duration = (300 * abs(target - childOffset)).roundToLong()
+            interpolator = easing
+            addUpdateListener { position(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = settle()
+            })
+        }
+        animator = transition
+        transition.start()
+    }
+
+    private val endSign get() = swipeDirection ?: if (layoutDirection == LAYOUT_DIRECTION_RTL) -1f else 1f
 
     private fun position(offset: Float) {
         childOffset = offset
@@ -86,14 +141,15 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         // and thumbnails from the two directories can never show through each other.
         val save = canvas.save()
         val exposed = width * childOffset
-        if (layoutDirection == LAYOUT_DIRECTION_RTL) canvas.clipRect(width - exposed, 0f, width.toFloat(), height.toFloat())
+        if (endSign < 0f) canvas.clipRect(width - exposed, 0f, width.toFloat(), height.toFloat())
         else canvas.clipRect(0f, 0f, exposed, height.toFloat())
         return try { super.drawChild(canvas, child, drawingTime) } finally { canvas.restoreToCount(save) }
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (outgoing != null && event.actionMasked == MotionEvent.ACTION_DOWN) {
-            val fromStart = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - event.x else event.x
+            if (previewTarget != null) return true
+            val fromStart = if (endSign < 0f) width - event.x else event.x
             val touchesChild = fromStart >= width * childOffset
             if (touchesChild != entering) return true
         }
@@ -105,17 +161,30 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         if (outgoing != null) position(childOffset)
     }
 
-    fun settle() {
+    private fun stopAnimation() {
         animator?.apply { removeAllListeners(); cancel() }
         animator = null
-        incoming?.translationX = 0f
-        outgoing?.let { old ->
-            removeView(old)
-            old.adapter = null
-        }
+    }
+
+    private fun discard(view: View) {
+        removeView(view)
+        if (view is RecyclerView) view.adapter = null
+    }
+
+    fun settle() {
+        stopAnimation()
+        val previewing = previewTarget != null
+        val live = if (previewing) outgoing else incoming
+        val discard = if (previewing) incoming else outgoing
+        live?.translationX = 0f
+        if (!previewing) outgoing?.importantForAccessibility = outgoingImportance
+        discard?.let(::discard)
         outgoing = null
         incoming = null
         outgoingRoute = null
+        previewTarget = null
+        swipeDirection = null
+        childOffset = 0f
     }
 
     override fun onDetachedFromWindow() {

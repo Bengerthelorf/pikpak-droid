@@ -18,6 +18,7 @@
         android:descendantFocusability="blocksDescendants"
         android:clickable="false"
         android:focusable="false"
+        app:player_layout_id="@layout/playback_content"
         app:use_controller="false"
         app:surface_type="texture_view"
         app:show_buffering="when_playing"

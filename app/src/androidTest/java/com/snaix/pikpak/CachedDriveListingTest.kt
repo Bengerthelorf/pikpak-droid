@@ -2,14 +2,21 @@ package com.snaix.pikpak
 
 import android.animation.ValueAnimator
 import android.app.Application
+import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.ImageButton
 import android.widget.TextView
+import androidx.activity.BackEventCompat
+import androidx.appcompat.widget.SearchView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.descendants
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -29,6 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -367,6 +375,209 @@ class CachedDriveListingTest {
     }
 
     @Test
+    fun predictiveBackRevealsTheParentAndOnlyNavigatesOnCommit() = isolated { app, cloud ->
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        cloud.listings[""] = listOf("folder", "parent.txt")
+        cloud.listings["folder"] = listOf("child.txt")
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "parent rows ready") { !model.loading && row(it, "folder") != null }
+            val pages = screen.onActivity { it.findViewById<FolderPageLayout>(R.id.workspace_folder_pages) }
+            screen.onActivity { clickRow(it, "folder") }
+            expect(screen, "child slide settled") { row(it, "child.txt") != null && pages.childCount == 1 }
+            val left = BackEventCompat(8f, 120f, 0.5f, BackEventCompat.EDGE_LEFT)
+            screen.onActivity {
+                it.onBackPressedDispatcher.dispatchOnBackStarted(left)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(left)
+                assertEquals("folder", model.folder.id)
+                assertTrue(pages.findViewById<View>(R.id.workspace_list).translationX > 0f)
+            }
+            expect(screen, "parent text is visible during the gesture") {
+                (pages.getChildAt(0) as? ViewGroup)?.descendants?.filterIsInstance<TextView>()
+                    ?.any { it.text == "parent.txt" } == true
+            }
+            screen.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            expect(screen, "cancel restores the open child") {
+                pages.childCount == 1 && pages.getChildAt(0).translationX == 0f &&
+                    model.folder.id == "folder" && row(it, "child.txt") != null
+            }
+            screen.onActivity {
+                val right = BackEventCompat(pages.width - 8f, 120f, 0.5f, BackEventCompat.EDGE_RIGHT)
+                it.onBackPressedDispatcher.dispatchOnBackStarted(right)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(right)
+                assertEquals("folder", model.folder.id)
+                assertTrue(pages.findViewById<View>(R.id.workspace_list).translationX < 0f)
+                it.onBackPressedDispatcher.onBackPressed()
+            }
+            expect(screen, "commit returns exactly one level") {
+                model.location.parent == null && pages.childCount == 1 &&
+                    row(it, "parent.txt") != null && row(it, "child.txt") == null
+            }
+        }
+    }
+
+    @Test
+    fun predictiveBackFromDriveSearchPreviewsTheUnfilteredFolder() = isolated { app, cloud ->
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        cloud.listings[""] = listOf("folder")
+        cloud.listings["folder"] = listOf("folder-only.txt", "query-hit.txt")
+        cloud.listings["*"] = listOf("query-hit.txt")
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "folder row") { !model.loading && row(it, "folder") != null }
+            screen.onActivity { clickRow(it, "folder") }
+            val pages = screen.onActivity { it.findViewById<FolderPageLayout>(R.id.workspace_folder_pages) }
+            expect(screen, "folder ready") { row(it, "folder-only.txt") != null && pages.childCount == 1 }
+            screen.onActivity { model.searchDrive("query-hit") }
+            expect(screen, "search results ready") {
+                model.location.search != null && it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).isSearchMode &&
+                    row(it, "query-hit.txt") != null && row(it, "folder-only.txt") == null && pages.childCount == 1
+            }
+            val event = BackEventCompat(8f, 120f, 0.55f, BackEventCompat.EDGE_LEFT)
+            screen.onActivity {
+                it.onBackPressedDispatcher.dispatchOnBackStarted(event)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(event)
+                assertEquals("query-hit", model.query)
+                assertTrue("Search results must follow the gesture", pages.findViewById<View>(R.id.workspace_list).translationX > 0f)
+            }
+            expect(screen, "unfiltered folder visible underneath search") {
+                (pages.getChildAt(0) as? ViewGroup)?.descendants?.filterIsInstance<TextView>()
+                    ?.any { it.text == "folder-only.txt" } == true
+            }
+            screen.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            expect(screen, "cancel keeps the query and results") {
+                pages.childCount == 1 && pages.getChildAt(0).translationX == 0f &&
+                    model.location.search != null && model.query == "query-hit" && row(it, "query-hit.txt") != null
+            }
+            screen.onActivity {
+                val right = BackEventCompat(pages.width - 8f, 120f, 0.55f, BackEventCompat.EDGE_RIGHT)
+                it.onBackPressedDispatcher.dispatchOnBackStarted(right)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(right)
+                assertTrue(pages.findViewById<View>(R.id.workspace_list).translationX < 0f)
+                it.onBackPressedDispatcher.onBackPressed()
+            }
+            expect(screen, "commit returns to the search origin") {
+                model.folder.id == "folder" && model.location.search == null && model.query.isEmpty() &&
+                    row(it, "folder-only.txt") != null && pages.childCount == 1
+            }
+        }
+    }
+
+    @Test
+    fun predictiveBackFromEmptyDriveSearchPreviewsTheFolderAfterClosingTheKeyboard() = isolated { app, cloud ->
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        cloud.listings[""] = listOf("parent.txt")
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "drive root") { !model.loading && row(it, "parent.txt") != null }
+            screen.onActivity { model.searchDrive() }
+            val root = screen.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout) }
+            expect(screen, "blank search field ready") {
+                root.isSearchMode && model.query.isEmpty() &&
+                    root.descendants.filterIsInstance<SearchView>().any { field -> field.isShown && field.isLaidOut }
+            }
+            val ime = WindowInsetsCompat.Type.ime()
+            val imeDeadline = SystemClock.elapsedRealtime() + 1_500
+            while (!screen.onActivity { ViewCompat.getRootWindowInsets(root)?.isVisible(ime) == true } &&
+                SystemClock.elapsedRealtime() < imeDeadline
+            ) SystemClock.sleep(25)
+            val imeVisible = screen.onActivity { ViewCompat.getRootWindowInsets(root)?.isVisible(ime) == true }
+            Log.i("PikPakBackTest", "Empty search IME visible=$imeVisible")
+            val display = InstrumentationRegistry.getArguments().getString("displayId")?.toIntOrNull()
+            if (imeVisible && display != null && display > 0) {
+                val automation = InstrumentationRegistry.getInstrumentation()
+                    .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input -d $display keyevent BACK"))
+                    .use { it.readBytes() }
+            } else {
+                screen.onActivity { ViewCompat.getWindowInsetsController(root)?.hide(ime) }
+            }
+            expect(screen, "keyboard closed and blank search still open") {
+                root.isSearchMode && model.query.isEmpty() && ViewCompat.getRootWindowInsets(root)?.isVisible(ime) != true
+            }
+            SystemClock.sleep(300)
+            val pages = screen.onActivity { it.findViewById<FolderPageLayout>(R.id.workspace_folder_pages) }
+            val event = BackEventCompat(8f, 120f, 0.55f, BackEventCompat.EDGE_LEFT)
+            screen.onActivity { activity ->
+                Log.i("PikPakBackTest", "Empty search after IME dismissal")
+                activity.onBackPressedDispatcher.dispatchOnBackStarted(event)
+                activity.onBackPressedDispatcher.dispatchOnBackProgressed(event)
+                assertTrue(pages.findViewById<View>(R.id.workspace_list).translationX > 0f)
+            }
+            expect(screen, "parent folder underneath blank search") {
+                (pages.getChildAt(0) as? ViewGroup)?.descendants?.filterIsInstance<TextView>()
+                    ?.any { it.text == "parent.txt" } == true
+            }
+            screen.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            expect(screen, "cancel preserves the blank search") {
+                root.isSearchMode && model.location.search != null && model.query.isEmpty() && pages.childCount == 1
+            }
+            screen.onActivity {
+                it.onBackPressedDispatcher.dispatchOnBackStarted(event)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(event)
+                it.onBackPressedDispatcher.onBackPressed()
+            }
+            expect(screen, "commit returns from blank search to drive") {
+                !root.isSearchMode && model.location.search == null && row(it, "parent.txt") != null && pages.childCount == 1
+            }
+        }
+    }
+
+    @Test
+    fun predictiveBackFromTransfersPreviewsTheDrive() = isolated { app, cloud ->
+        cloud.listings[""] = listOf("parent.txt")
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "drive root") { !model.loading && row(it, "parent.txt") != null }
+            screen.onActivity { model.open(Page.Tasks) }
+            expect(screen, "transfers ready") {
+                !model.loading && it.findViewById<View>(R.id.workspace_task_pager)?.isShown == true
+            }
+            val pages = screen.onActivity { it.findViewById<FolderPageLayout>(R.id.workspace_folder_pages) }
+            val transfers = screen.onActivity { it.findViewById<View>(R.id.workspace_tasks) }
+            val event = BackEventCompat(8f, 120f, 0.55f, BackEventCompat.EDGE_LEFT)
+            screen.onActivity {
+                it.onBackPressedDispatcher.dispatchOnBackStarted(event)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(event)
+                assertEquals(Page.Tasks, model.page)
+                assertTrue("The transfers page must follow the gesture", transfers.translationX > 0f)
+            }
+            expect(screen, "drive rows under transfers") {
+                (pages.getChildAt(0) as? ViewGroup)?.descendants?.filterIsInstance<TextView>()
+                    ?.any { it.text == "parent.txt" } == true
+            }
+            screen.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            expect(screen, "cancel keeps transfers open") { model.page == Page.Tasks && transfers.translationX == 0f }
+            screen.onActivity {
+                it.onBackPressedDispatcher.dispatchOnBackStarted(event)
+                it.onBackPressedDispatcher.dispatchOnBackProgressed(event)
+                it.onBackPressedDispatcher.onBackPressed()
+            }
+            expect(screen, "commit returns to drive") {
+                model.page == Page.Files && row(it, "parent.txt") != null && pages.childCount == 1
+            }
+        }
+    }
+
+    @Test
+    fun unvisitedFolderOpensOfflineFromTheCommittedIndex() = isolated { app, cloud ->
+        cloud.listings[""] = emptyList()
+        cloud.listings["folder"] = emptyList()
+        cloud.indexedListings[""] = listOf("folder")
+        cloud.indexedListings["folder"] = listOf("indexed.txt")
+        val root = cloud.hold("", error = "request")
+        root.release.countDown()
+        val nested = cloud.hold("folder", error = "request")
+        nested.release.countDown()
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "indexed root with no saved JSON listing") {
+                model.hasDriveListing && !model.loading && row(it, "folder") != null
+            }
+            screen.onActivity { clickRow(it, "folder") }
+            expect(screen, "indexed child during offline navigation") {
+                model.hasDriveListing && !model.loading && model.folder.id == "folder" && row(it, "indexed.txt") != null
+            }
+        }
+    }
+
+    @Test
     fun backDuringFolderEntryKeepsParentAfterLateChildResponse() = isolated { app, cloud ->
         cloud.listings[""] = listOf("folder", "parent.txt")
         cloud.listings["folder"] = listOf("late-child.txt")
@@ -568,6 +779,8 @@ class CachedDriveListingTest {
     private class Listings : Gateway {
         override var supportsFolderIndex = false
         val listings = ConcurrentHashMap<String, List<String>>()
+        val indexedListings = ConcurrentHashMap<String, List<String>>()
+        override val supportsCachedDriveListing get() = indexedListings.isNotEmpty()
         val folders = ConcurrentHashMap.newKeySet<String>().apply { add("folder") }
         @Volatile var favorites: List<String> = emptyList()
         val favoriteReads = AtomicInteger()
@@ -587,6 +800,7 @@ class CachedDriveListingTest {
         }
         override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
             if (operation == "init") return true
+            if (operation == "tasks") return JSONArray()
             if (operation == "login" || operation == "logout") return null
             if (operation == "star" || operation == "unstar") {
                 val ids = (args.toMap()["ids"] as List<*>).filterIsInstance<String>()
@@ -605,10 +819,12 @@ class CachedDriveListingTest {
                 respond(operation)
                 return JSONObject().put("folder", JSONObject().put("bytes", "123").put("is_empty", false))
             }
-            check(operation == "files") { "Unexpected fixture operation: $operation" }
             val parent = args.toMap().getValue("parent") as String
-            val files = listings.getValue(parent)
-            respond(parent)
+            val files = when (operation) {
+                "drive_list_cached" -> indexedListings[parent] ?: return null
+                "files" -> listings.getValue(parent).also { respond(parent) }
+                else -> error("Unexpected fixture operation: $operation")
+            }
             return JSONArray().apply {
                 for (name in files) put(JSONObject().put("id", name).put("name", name)
                     .put("kind", if (name in folders) "folder" else "file"))

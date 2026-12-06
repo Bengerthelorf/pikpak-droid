@@ -9,6 +9,7 @@
     app:fullscreen_exit_icon="@drawable/ic_oui_fit_to_screen"
     app:pause_icon="@drawable/ic_oui_control_pause_circle_filled"
     app:play_icon="@drawable/ic_oui_control_play_circle_filled"
+    app:player_layout_id="@layout/playback_content"
     app:show_buffering="when_playing"
     app:shutter_background_color="@android:color/black"
     app:subtitle_off_icon="@drawable/ic_oui_live_caption"

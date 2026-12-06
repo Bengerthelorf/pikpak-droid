@@ -149,6 +149,14 @@ class CacheIntegrationTest {
             }
             assertTrue(results.getJSONObject("empty").getBoolean("is_empty"))
             assertTrue(results.isNull("unknown"))
+            if (api.supportsCachedDriveListing) {
+                assertEquals(listOf("AN"), api.cachedDriveListing("")?.map(CloudFile::id))
+                assertEquals(setOf("child", "empty"), api.cachedDriveListing("AN")?.map(CloudFile::id)?.toSet())
+                assertEquals("clip", api.cachedDriveListing("child")?.single()?.id)
+                assertEquals(emptyList<CloudFile>(), api.cachedDriveListing("empty"))
+                assertEquals(null, api.cachedDriveListing("clip"))
+                assertEquals(null, api.cachedDriveListing("unknown"))
+            }
             assertTrue(folder.walk().any { it.extension == "sqlite3" && it.length() > 0 })
         } finally {
             if (previous == null) Os.unsetenv(base) else Os.setenv(base, previous, true)

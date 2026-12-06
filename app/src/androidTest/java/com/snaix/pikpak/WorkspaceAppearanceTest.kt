@@ -62,6 +62,7 @@ class WorkspaceAppearanceTest {
                 screen.onActivity { it.showFixture(model) }
                 capture("drive", "旅行归档")
                 val root = screen.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout) }
+                screen.onActivity { assertUsesOneUiAccent(root.context) }
                 screen.onActivity { root.setDrawerOpen(true, animate = false) }
                 checkWindow(window(), mode, "drawer", "Avery Chen") { root.drawerOffset >= 0.999f }
                 val favoritesTitle = screen.onActivity { it.getString(R.string.drawer_favorites) }

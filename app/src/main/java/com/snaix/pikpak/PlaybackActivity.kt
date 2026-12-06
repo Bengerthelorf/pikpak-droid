@@ -28,7 +28,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -206,6 +205,12 @@ class PlaybackActivity : AppCompatActivity() {
     private var source by state.property<PlaybackSource?>(null)
     private var subtitle by state.property<MediaItem.SubtitleConfiguration?>(null)
     private var fullScreenMode by state.property(false)
+    private val fullscreenBack = object : PreviewBackCallback({ playerRoot }) {
+        override fun handleOnBackPressed() {
+            restorePreview()
+            toggleFullscreen(false)
+        }
+    }
     private var inPip by state.property(false)
     private var enteringPip = false
     private val systemVideoOnly get() = enteringPip || inPip || isInPictureInPictureMode
@@ -243,7 +248,7 @@ class PlaybackActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        delegate.localNightMode = appearancePreferences().themeMode().nightMode
+        applySavedTheme()
         super.onCreate(savedInstanceState)
         inPip = isInPictureInPictureMode
         InAppPlayback.takeRecovery()?.let(::setIntent)
@@ -421,9 +426,9 @@ class PlaybackActivity : AppCompatActivity() {
             override fun onTracksChanged(tracks: Tracks) {
                 if (preferSidecar) selectSidecarTrack(tracks)
                 val captions = view?.findViewById<ImageView>(R.id.playback_subtitles) ?: return
-                val attribute = if (tracks.isTypeSelected(C.TRACK_TYPE_TEXT)) androidx.appcompat.R.attr.colorAccent
-                    else android.R.attr.textColorPrimary
-                captions.setColorFilter(captions.context.themeColor(attribute, Color.WHITE))
+                val context = captions.context
+                captions.setColorFilter(if (tracks.isTypeSelected(C.TRACK_TYPE_TEXT)) context.accentColor(Color.WHITE)
+                    else context.themeColor(android.R.attr.textColorPrimary, Color.WHITE))
             }
         })
         session = MediaSession.Builder(this, player).setId("pikpak-${UUID.randomUUID()}").build()
@@ -466,11 +471,7 @@ class PlaybackActivity : AppCompatActivity() {
         if (cloudSubtitle == null && savedCaptionId != null && savedCaptionName != null) {
             attachCloudSubtitle(CloudSubtitle(savedCaptionId, savedCaptionName), preferSidecar)
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (fullScreenMode) toggleFullscreen(false) else finish()
-            }
-        })
+        onBackPressedDispatcher.addCallback(this, fullscreenBack)
     }
 
     internal fun playbackSnapshot() = Bundle().apply {
@@ -984,6 +985,7 @@ class PlaybackActivity : AppCompatActivity() {
 
     private fun toggleFullscreen(fullscreen: Boolean, orientation: Int = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
         fullScreenMode = fullscreen
+        fullscreenBack.isEnabled = fullscreen
         fullscreenOrientation = orientation
         val wanted = if (fullscreen) orientation else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (requestedOrientation != wanted) requestedOrientation = wanted
@@ -1036,7 +1038,9 @@ class PlaybackActivity : AppCompatActivity() {
             setBackgroundResource(R.drawable.playback_toolbar_background)
             navigationIcon = context.icon(Symbol.Back, Color.WHITE)
             navigationContentDescription = getString(R.string.ui_back_to_files)
-            setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
+            setNavigationOnClickListener {
+                if (fullScreenMode) onBackPressedDispatcher.onBackPressed() else finish()
+            }
         }
         val playerSurface = (layoutInflater.cloneInContext(mediaContext)
             .inflate(R.layout.playback_surface, playerRoot, false) as PlayerView).apply {
@@ -1210,7 +1214,7 @@ class PlaybackActivity : AppCompatActivity() {
         if (!::pipAction.isInitialized) return
         qualityAction.isVisible = !audio && sources.isNotEmpty()
         qualityAction.isEnabled = rebuildingPlayback == null && source != null
-        val qualityInk = if (usesVideoEffects) playerRoot.context.themeColor(androidx.appcompat.R.attr.colorAccent)
+        val qualityInk = if (usesVideoEffects) playerRoot.context.accentColor()
             else Color.WHITE
         if (qualityAction.iconTintList?.defaultColor != qualityInk) {
             qualityAction.iconTintList = ColorStateList.valueOf(qualityInk)

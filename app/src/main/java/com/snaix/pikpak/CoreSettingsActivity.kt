@@ -22,15 +22,11 @@ import kotlinx.coroutines.withContext
 
 class CoreSettingsActivity : MiniPlayerHostActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        delegate.localNightMode = appearancePreferences().themeMode().nightMode
         super.onCreate(savedInstanceState)
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).apply {
             setTitle("PikPak Core")
-            showNavigationButtonAsBack = true
-            showNavigationButton = true
-            setNavigationButtonTooltip(getString(R.string.workspace_settings_back))
-            setNavigationButtonOnClickListener { finish() }
+            showBackButton(::finish)
         }
         if (savedInstanceState == null) supportFragmentManager.beginTransaction()
             .replace(R.id.workspace_settings_preferences, CorePreferences()).commitNow()

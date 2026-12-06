@@ -445,7 +445,8 @@ class AppSmokeTest {
             longPress("交通")
             expect(scenario, "folder long press opens its own sheet") {
                 val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
-                model.selected.isEmpty() && sheet?.heading == "交通" && sheet.actions.any { action -> action.title == "选择文件夹封面" }
+                model.selected.isEmpty() && sheet?.heading == "交通" &&
+                    sheet.actions.any { action -> action.title == it.getString(R.string.ui_choose_folder_cover) }
             }
             scenario.onActivity {
                 (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet).dismissNow()
@@ -453,19 +454,22 @@ class AppSmokeTest {
 
             longPress("行程笔记.txt")
             clickSelectionAction(scenario, R.id.selection_file_actions)
-            clickSheetChoice(scenario, "行程笔记.txt", "重命名")
+            val resources = scenario.onActivity { it.resources }
+            val rename = resources.getString(R.string.ui_rename)
+            clickSheetChoice(scenario, "行程笔记.txt", rename)
             expect(scenario, "rename field for the selected file") {
-                val dialog = dialogText(it, "重命名")?.rootView ?: return@expect false
+                val dialog = dialogText(it, rename)?.rootView ?: return@expect false
                 findView(dialog) { view -> view is EditText && view.text.toString() == "行程笔记.txt" } != null
             }
-            scenario.onActivity { check(checkNotNull(dialogText(it, "取消")).performClick()) }
+            scenario.onActivity { check(checkNotNull(dialogText(it, it.getString(R.string.ui_cancel))).performClick()) }
             expect(scenario, "rename dismissed") { it.hasWindowFocus() && model.selected == setOf("notes") }
             scenario.onActivity { clickRow(it, "住宿清单.txt") }
             expect(scenario, "second file joins selection") { model.selected == setOf("notes", "hotels") }
             clickSelectionAction(scenario, R.id.selection_file_actions)
-            clickSheetChoice(scenario, "已选 2 项", "复制到…")
-            expect(scenario, "copy destination picker") { dialogText(it, "复制到这里")?.isEnabled == true }
-            scenario.onActivity { check(checkNotNull(dialogText(it, "复制到这里")).performClick()) }
+            clickSheetChoice(scenario, resources.getString(R.string.ui_selected_count, 2), resources.getString(R.string.ui_copy_to))
+            val copyHere = resources.getString(R.string.ui_use_current_folder, resources.getString(R.string.ui_copy))
+            expect(scenario, "copy destination picker") { dialogText(it, copyHere)?.isEnabled == true }
+            scenario.onActivity { check(checkNotNull(dialogText(it, copyHere)).performClick()) }
             expect(scenario, "both file IDs sent to fixture gateway") {
                 gateway.copied?.get("parent") == "" &&
                     (gateway.copied?.get("ids") as? List<*>)?.toSet() == setOf("notes", "hotels")
@@ -722,8 +726,8 @@ class AppSmokeTest {
     }
 
     private fun clickRow(activity: MainActivity, title: String) {
-        val list = activity.findViewById<View>(R.id.workspace_list)
-        val content = if (list.isShown) list else activity.findViewById<View>(R.id.workspace_task_pager)
+        val content = activity.findViewById<View>(R.id.workspace_list)?.takeIf(View::isShown)
+            ?: activity.findViewById<View>(R.id.workspace_task_pager)
         val row = checkNotNull(findText(content, title))
         check(checkNotNull(clickableParent(row)).performClick())
     }

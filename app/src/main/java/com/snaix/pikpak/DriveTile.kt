@@ -14,7 +14,6 @@ import android.widget.LinearLayout
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.widget.AppCompatImageView
-import androidx.appcompat.widget.SeslProgressBar
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -127,10 +126,7 @@ private class FolderTileArtwork(
         }
         visibility = GONE
     }
-    private val loading = SeslProgressBar(
-        context, null, 0, androidx.appcompat.R.style.Widget_AppCompat_ProgressBar_Small,
-    ).apply {
-        isIndeterminate = true
+    private val loading = LoadingIndicator(context).apply {
         contentDescription = context.getString(R.string.ui_loading_folder_cover)
         visibility = GONE
     }

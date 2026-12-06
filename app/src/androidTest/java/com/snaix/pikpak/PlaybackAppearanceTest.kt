@@ -1,5 +1,6 @@
 package com.snaix.pikpak
 
+import android.animation.ValueAnimator
 import android.app.UiAutomation
 import android.content.Intent
 import android.content.res.Configuration
@@ -8,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.Animatable2
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -37,12 +39,63 @@ import org.junit.Test
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 class PlaybackAppearanceTest {
     @get:org.junit.Rule val qualityPreferences = IsolatedQualitySettings()
     private val instrument get() = InstrumentationRegistry.getInstrumentation()
     private val sampleName = "示例影片 · 山间的云与风"
+
+    @Test
+    fun bufferingIndicatorRepeatsUntilVideoIsReady() {
+        val sendVideo = CountDownLatch(1)
+        withNetworkVideo(instrument.context, beforeResponse = { sendVideo.await(7, TimeUnit.SECONDS) }) { url, _ ->
+            val source = JSONObject().put("label", "Fixture").put("url", url.toString()).put("available", true)
+            val intent = Intent(instrument.targetContext, PlaybackActivity::class.java)
+                .putExtra("name", sampleName)
+                .putExtra("sources", JSONObject().put("play", JSONArray().put(source)).toString())
+            val indicatorId = androidx.media3.ui.R.id.exo_buffering
+            launchFixtureActivity(PlaybackActivity::class.java, intent).use { screen ->
+                val indicator = try {
+                    val spinner = awaitView(screen) { activity ->
+                        activity.fullVideoSurface?.findViewById<View>(indicatorId)?.takeIf {
+                            activity.miniPlayer.playbackState == Player.STATE_BUFFERING && it.isShown && it.width > 0
+                        }
+                    }
+                    screen.onActivity {
+                        assertTrue("Player should use the same progress indicator as thumbnails", spinner is LoadingIndicator)
+                        val mini = it.layoutInflater.inflate(R.layout.playback_mini, null)
+                        assertTrue("Mini player should use the same progress indicator", mini.findViewById<View>(indicatorId) is LoadingIndicator)
+                    }
+
+                    if (screen.onActivity { ValueAnimator.areAnimatorsEnabled() }) {
+                        val animation = screen.onActivity { (spinner as LoadingIndicator).indeterminateDrawable as Animatable2 }
+                        val loops = CountDownLatch(2)
+                        val callback = object : Animatable2.AnimationCallback() {
+                            override fun onAnimationEnd(drawable: Drawable) { loops.countDown() }
+                        }
+                        screen.onActivity { animation.registerAnimationCallback(callback) }
+                        try {
+                            assertTrue("Buffering animation should repeat", loops.await(5, TimeUnit.SECONDS))
+                        } finally {
+                            screen.onActivity { animation.unregisterAnimationCallback(callback) }
+                        }
+                    }
+                    screen.onActivity { it.miniPlayer.pause() }
+                    awaitView(screen) { spinner.takeIf { spinner.visibility == View.GONE } }
+                    screen.onActivity { it.miniPlayer.play() }
+                    awaitView(screen) { spinner.takeIf { spinner.isShown } }
+                } finally {
+                    sendVideo.countDown()
+                }
+                awaitView(screen) { activity ->
+                    indicator.takeIf { activity.miniPlayer.playbackState == Player.STATE_READY && it.visibility == View.GONE }
+                }
+            }
+        }
+    }
 
     @Test
     fun refreshedQualityTracksMediaIdAcrossRotatedLinksAndDuplicateLabels() {

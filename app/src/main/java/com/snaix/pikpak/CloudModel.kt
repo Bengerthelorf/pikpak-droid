@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
 import android.util.LruCache
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -31,6 +30,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.properties.Delegates
 
@@ -58,14 +60,6 @@ internal enum class Page(val titleRes: Int, val icon: Symbol) {
     SharedFiles(R.string.shared_contents, Symbol.Folder);
 
     val isDrawerDestination: Boolean get() = this != SharedFiles
-}
-
-internal enum class ThemeMode(private val titleResource: Int, val nightMode: Int) {
-    System(R.string.model_theme_system, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM),
-    Light(R.string.model_theme_light, AppCompatDelegate.MODE_NIGHT_NO),
-    Dark(R.string.model_theme_dark, AppCompatDelegate.MODE_NIGHT_YES);
-
-    val label: String get() = appString(titleResource)
 }
 
 internal data class ShareBrowser(val id: String, val token: String)
@@ -260,15 +254,12 @@ internal class CloudModel(
         private set
     var challenge by state.property<String?>(null)
         private set
-    var theme by state.property(prefs.themeMode())
-        private set
     var showThumbnails by state.property(prefs.getBoolean(APPEARANCE_THUMBNAILS, true))
         private set
     var coverRevision by state.property(0)
         private set
     private val appearanceChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            APPEARANCE_THEME -> theme = prefs.themeMode()
             APPEARANCE_THUMBNAILS -> showThumbnails = prefs.getBoolean(APPEARANCE_THUMBNAILS, true)
             DrawerQuotaPreferences.VISIBLE_KEY, DrawerQuotaPreferences.DENSITY_KEY -> drawerQuota = DrawerQuotaPreferences.read(prefs)
             DRIVE_FOLDER_STATS -> {
@@ -515,10 +506,6 @@ internal class CloudModel(
         canRetrySession = false
         authError = null
         challenge = null
-    }
-
-    fun applyTheme(value: ThemeMode) {
-        prefs.edit().putString(APPEARANCE_THEME, value.name).apply()
     }
 
     fun loadMoreWatchHistory() {
@@ -1076,7 +1063,7 @@ internal class CloudModel(
         if (search.scope == DriveSearchScope.CurrentFolder) {
             val parent = search.origin.id
             val catalog = searchCatalogs[parent]?.takeUnless { it.isCancelled || force } ?: viewModelScope.async(Dispatchers.IO) {
-                if (!force && owner != null) listingCache.read(owner, parent)?.let { return@async it }
+                if (!force && owner != null) readSavedDriveDirectory(owner, parent)?.let { return@async it }
                 readWithRetry("files", "parent" to parent).files()
             }.also { searchCatalogs[parent] = it }
             publishSearch(catalog.await().searchMatches(text, listingPresentation, search.cursors.lastOrNull()), complete = true)
@@ -1262,32 +1249,27 @@ internal class CloudModel(
         val memory = recentDirectories.snapshot().filterKeys { it.owner == owner && !it.favorites }
         val origin = searchCatalogs[search.origin.id]?.takeIf { it.isCompleted && !it.isCancelled }?.await()
         withContext(Dispatchers.IO) {
-            val visited = hashSetOf<String>()
-            val pending = ArrayDeque<String>()
-            fun enqueue(id: String) {
-                if (visited.add(id)) pending.addLast(id)
-            }
-            enqueue(search.origin.id)
-            enqueue("")
-            memory.keys.toList().asReversed().forEach { enqueue(it.parent) }
+            val directories = DriveDirectoryQueue(search.origin.id)
+            directories.enqueue("")
+            memory.keys.toList().asReversed().forEach { directories.enqueue(it.parent) }
 
             val matching = DriveSearchMatcher(text, options, after)
             val matchedIds = hashSetOf<String>()
             var reportedCount = 0
             var lastReport = 0L
-            while (pending.isNotEmpty()) {
+            while (true) {
+                val parent = directories.takeNext() ?: break
                 ensureActive()
-                val parent = pending.removeFirst()
                 val rows = origin.takeIf { parent == search.origin.id } ?: memory[Directory(owner, parent, false)]
                 if (rows != null) {
                     for (file in rows) {
                         ensureActive()
-                        if (file.folder) enqueue(file.id)
+                        if (file.folder) directories.enqueue(file.id)
                         if (file.name.contains(text, ignoreCase = true) && matchedIds.add(file.id)) matching.accept(file)
                     }
                 } else if (owner != null) {
                     val cached = listingCache.searchDirectory(owner, parent, text) { ensureActive() } ?: continue
-                    cached.folders.forEach(::enqueue)
+                    cached.folders.forEach(directories::enqueue)
                     for (file in cached.matches) if (matchedIds.add(file.id)) matching.accept(file)
                 }
                 val now = SystemClock.elapsedRealtime()
@@ -1310,6 +1292,20 @@ internal class CloudModel(
         if (owner == null) null else withContext(Dispatchers.IO) {
             driveSearchCache.read(owner, text, options, after) { ensureActive() }
         }
+
+    fun driveActivityOwner(): String? =
+        if (signedIn && !signingOut) transferHistory.verifiedAccountScope() else null
+
+    suspend fun readDriveActivity(firstDay: DayOfWeek, zone: ZoneId): DriveActivity? {
+        val owner = driveActivityOwner() ?: return null
+        val generation = sessionGeneration
+        val revision = DriveSearchCache.cleared.value
+        val activity = DriveActivityReader(api, listingCache, driveSearchCache)
+            .read(owner, LocalDate.now(zone), firstDay, zone)
+        return activity.takeIf {
+            generation == sessionGeneration && revision == DriveSearchCache.cleared.value && owner == driveActivityOwner()
+        }
+    }
 
     private fun requestDriveSearch(owner: String?): Deferred<DriveSearchRead> {
         driveSearchRead?.takeIf { it.isActive }?.let { return it }
@@ -1350,6 +1346,15 @@ internal class CloudModel(
             location.search?.cursors?.size ?: 0, matches.hasNext, sessionOnly)
     }
 
+    private fun readSavedDriveDirectory(owner: String, parent: String): List<CloudFile>? {
+        val saved = listingCache.read(owner, parent) ?: try {
+            if (api.supportsCachedDriveListing) api.cachedDriveListing(parent) else null
+        } catch (_: CloudError) {
+            null
+        }
+        return saved.takeIf { owner == transferHistory.verifiedAccountScope() }
+    }
+
     private suspend fun refreshDriveDirectory(parent: String, freshStats: Boolean) = coroutineScope {
         val owner = transferHistory.verifiedAccountScope()
         val directory = Directory(owner, parent, false)
@@ -1362,7 +1367,7 @@ internal class CloudModel(
         }
         // Disk and network race. Once the server replies, a slower local read cannot replace it.
         val diskRead = if (displayedDirectory == null && owner != null) launch {
-            val saved = withContext(Dispatchers.IO) { listingCache.read(owner, parent) } ?: return@launch
+            val saved = withContext(Dispatchers.IO) { readSavedDriveDirectory(owner, parent) } ?: return@launch
             if (owner != transferHistory.verifiedAccountScope()) return@launch
             entries = if (canScanFolders) withKnownStats(saved) else saved
             displayedDirectory = directory

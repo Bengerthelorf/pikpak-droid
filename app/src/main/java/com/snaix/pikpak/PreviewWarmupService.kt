@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -32,17 +31,6 @@ class PreviewWarmupService : Service() {
     private var stopping: String? = null
     private var destroyed = false
     private var lastPosted = 0L
-    private val prefs by lazy { appearancePreferences() }
-    private val preferenceChange = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
-        if ((key == APPEARANCE_PREVIEW_CACHE || key == DRIVE_FOLDER_STATS) && !store.getBoolean(key, false)) {
-            requestStop(appString(R.string.model_cache_settings_changed))
-        }
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        prefs.registerOnSharedPreferenceChangeListener(preferenceChange)
-    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,13 +38,15 @@ class PreviewWarmupService : Service() {
         latestStart = startId
         if (intent?.action == CANCEL || intent == null) {
             if (work == null) {
-                mutableState.value = CacheWarmupState(summary = appString(R.string.model_cache_stopped))
+                mutableState.value = mutableState.value.copy(running = false, summary = appString(R.string.model_cache_stopped))
                 stopSelfResult(startId)
             } else requestStop(appString(R.string.model_cache_stopped))
             return START_NOT_STICKY
         }
         if (work != null) return START_NOT_STICKY
-        val initial = CacheWarmupState(true, appString(R.string.model_cache_preparing))
+        val target = CacheWarmupTarget.entries.firstOrNull { it.name == intent.getStringExtra(TARGET) }
+            ?: CacheWarmupTarget.Directory
+        val initial = CacheWarmupState(true, appString(R.string.model_cache_preparing), target = target)
         mutableState.value = initial
         startForeground(CacheWarmupNotification.ID, CacheWarmupNotification.build(this, initial))
         val history = TransferHistory(this)
@@ -72,11 +62,11 @@ class PreviewWarmupService : Service() {
                     previewsStillRequested = { requestedGeneration == previewGeneration.get() },
                     onIndexSynced = { mutableIndexCommits.tryEmit(Unit) })
                 warmup = runner
-                runner.run { next ->
+                runner.run(target) { next ->
                     withContext(Dispatchers.Main.immediate) {
                         if (stopping == null) {
                             val previous = mutableState.value
-                            mutableState.value = next
+                            mutableState.value = next.copy(target = target)
                             val now = SystemClock.elapsedRealtime()
                             if (previous.total != next.total || now - lastPosted >= 1000) {
                                 getSystemService(NotificationManager::class.java)
@@ -92,7 +82,7 @@ class PreviewWarmupService : Service() {
                 error.message?.let { appString(R.string.model_cache_partial, it) } ?: appString(R.string.model_cache_retry)
             }
             if (!destroyed) {
-                mutableState.value = CacheWarmupState(summary = summary)
+                mutableState.value = CacheWarmupState(summary = summary, target = target)
                 warmup = null
                 work = null
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -107,7 +97,7 @@ class PreviewWarmupService : Service() {
     private fun requestStop(message: String) {
         if (work == null || stopping != null) return
         stopping = message
-        mutableState.value = CacheWarmupState(true, appString(R.string.model_cache_stopping))
+        mutableState.value = CacheWarmupState(true, appString(R.string.model_cache_stopping), target = mutableState.value.target)
         // The native index call blocks its IO thread. Signal its token on a different thread.
         warmup?.let { runner -> Dispatchers.IO.dispatch(EmptyCoroutineContext) { runner.cancel() } }
         work?.cancel()
@@ -120,16 +110,18 @@ class PreviewWarmupService : Service() {
 
     override fun onDestroy() {
         destroyed = true
-        prefs.unregisterOnSharedPreferenceChangeListener(preferenceChange)
         requestStop(appString(R.string.model_cache_stopped))
         scope.cancel()
-        if (mutableState.value.running) mutableState.value = CacheWarmupState(summary = stopping ?: appString(R.string.model_cache_stopped))
+        if (mutableState.value.running) {
+            mutableState.value = mutableState.value.copy(running = false, summary = stopping ?: appString(R.string.model_cache_stopped))
+        }
         super.onDestroy()
     }
 
     companion object {
         private const val CANCEL = "com.snaix.pikpak.CANCEL_PREVIEW_WARMUP"
         private const val OWNER = "owner"
+        private const val TARGET = "target"
         private const val PREVIEW_GENERATION = "preview_generation"
         private val previewGeneration = AtomicLong()
         private val mutableIndexCommits = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -137,16 +129,17 @@ class PreviewWarmupService : Service() {
         private val mutableState = MutableStateFlow(CacheWarmupState())
         internal val state = mutableState.asStateFlow()
 
-        internal fun start(context: Context) {
+        internal fun start(context: Context, target: CacheWarmupTarget) {
             if (state.value.running) return
             val intent = Intent(context, PreviewWarmupService::class.java)
                 .putExtra(OWNER, TransferHistory(context).currentAccountScope())
+                .putExtra(TARGET, target.name)
                 .putExtra(PREVIEW_GENERATION, previewGeneration.get())
-            mutableState.value = CacheWarmupState(true, appString(R.string.model_cache_preparing))
+            mutableState.value = CacheWarmupState(true, appString(R.string.model_cache_preparing), target = target)
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (error: RuntimeException) {
-                mutableState.value = CacheWarmupState(summary = appString(R.string.model_cache_start_failed))
+                mutableState.value = CacheWarmupState(summary = appString(R.string.model_cache_start_failed), target = target)
                 throw error
             }
         }

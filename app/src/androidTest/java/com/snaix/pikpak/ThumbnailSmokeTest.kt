@@ -14,7 +14,6 @@ import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.appcompat.widget.SeslProgressBar
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -70,54 +69,57 @@ class ThumbnailSmokeTest {
                 else -> error("Unexpected fixture operation: $operation")
             }
         }
-        launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { scenario ->
-            lateinit var model: CloudModel
-            scenario.onActivity { activity ->
-                model = ViewModelProvider(activity, viewModelFactory {
-                    initializer { CloudModel(activity.application, gateway, previews) }
-                })["thumbnail-fixture", CloudModel::class.java]
-                activity.showFixture(model)
-            }
-            assumeTrue(scenario.onActivity { model.showThumbnails })
-            try {
+        WorkspaceFixtureApplication(context).use { app ->
+            launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { scenario ->
+                val model = scenario.onActivity { activity ->
+                    ViewModelProvider(activity, viewModelFactory {
+                        initializer { CloudModel(app, gateway, previews) }
+                    })["thumbnail-fixture", CloudModel::class.java].also { activity.showFixture(it) }
+                }
+                val photoPreview = appString(R.string.ui_preview_item, "黄昏山脊.jpg")
+                val clipPreview = appString(R.string.ui_preview_item, "海岸线.mp4")
+                val loadingLabel = appString(R.string.model_thumbnail_loading)
+                try {
+                    expect(scenario) { activity ->
+                        val root = activity.window.decorView
+                        val photoRow = find(root) { it is FileThumbnailView && it.contentDescription == photoPreview }
+                        photoRow != null && find(photoRow) { it is LoadingIndicator && it.isIndeterminate } != null &&
+                            inlineThumbnail(photoRow) == null
+                    }
+                    scenario.onActivity { activity ->
+                        capture(activity.window.decorView, File(activity.cacheDir, "oneui-thumbnail-loading.png"))
+                    }
+                } finally {
+                    releasePhoto.countDown()
+                }
                 expect(scenario) { activity ->
                     val root = activity.window.decorView
-                    val photoRow = find(root) { it is FileThumbnailView && it.contentDescription == "预览 黄昏山脊.jpg" }
-                    photoRow != null && find(photoRow) { it is SeslProgressBar && it.isShown && it.isIndeterminate } != null &&
-                        inlineThumbnail(photoRow) == null
+                    inlineThumbnail(root, clip) != null && inlineThumbnail(root, photo) != null &&
+                        find(root) { it is LoadingIndicator && it.contentDescription == loadingLabel } == null
                 }
+                assertTrue(retryAttempts.get() == 1)
+                clock.set(31_000)
+                scenario.onActivity { model.refresh() }
+                expect(scenario) { inlineThumbnail(it.window.decorView, retriedPhoto) != null }
                 scenario.onActivity { activity ->
-                    capture(activity.window.decorView, File(activity.cacheDir, "oneui-thumbnail-loading.png"))
+                    val root = activity.window.decorView
+                    capture(root, File(activity.cacheDir, "oneui-thumbnails.png"))
+                    check(checkNotNull(find(root) { it.contentDescription == clipPreview }).performClick())
                 }
-            } finally {
-                releasePhoto.countDown()
-            }
-            expect(scenario) { activity ->
-                val root = activity.window.decorView
-                inlineThumbnail(root, clip) != null && inlineThumbnail(root, photo) != null &&
-                    find(root) { it is SeslProgressBar && it.contentDescription == "正在加载缩略图" && it.isShown } == null
-            }
-            assertTrue(retryAttempts.get() == 1)
-            clock.set(31_000)
-            scenario.onActivity { model.refresh() }
-            expect(scenario) { inlineThumbnail(it.window.decorView, retriedPhoto) != null }
-            scenario.onActivity { activity ->
-                val root = activity.window.decorView
-                capture(root, File(activity.cacheDir, "oneui-thumbnails.png"))
-                check(checkNotNull(find(root) { it.contentDescription == "预览 海岸线.mp4" }).performClick())
-            }
-            expect(scenario) { dialogWithBitmap(clip) != null }
-            scenario.onActivity { activity ->
-                val preview = checkNotNull(dialogWithBitmap(clip))
-                capture(preview, File(activity.cacheDir, "oneui-file-preview.png"))
-                check(checkNotNull(find(preview) { it is TextView && it.text.toString() == "关闭" }).performClick())
-                model.openFolder(CloudFile("folder", "归档", folder = true))
-            }
-            expect(scenario) { activity ->
-                val root = activity.window.decorView
-                find(root) { it is TextView && it.text.toString() == "说明.txt" } != null &&
-                    inlineThumbnail(root) == null &&
-                    find(root) { it is SeslProgressBar && it.contentDescription == "正在加载缩略图" && it.isShown } == null
+                expect(scenario) { dialogWithBitmap(clip) != null }
+                scenario.onActivity { activity ->
+                    val preview = checkNotNull(dialogWithBitmap(clip))
+                    capture(preview, File(activity.cacheDir, "oneui-file-preview.png"))
+                    val close = activity.getString(R.string.ui_close)
+                    check(checkNotNull(find(preview) { it is TextView && it.text.toString() == close }).performClick())
+                    model.openFolder(CloudFile("folder", "归档", folder = true))
+                }
+                expect(scenario) { activity ->
+                    val root = activity.window.decorView
+                    find(root) { it is TextView && it.text.toString() == "说明.txt" } != null &&
+                        inlineThumbnail(root) == null &&
+                        find(root) { it is LoadingIndicator && it.contentDescription == loadingLabel } == null
+                }
             }
         }
         assertTrue(visited.contains("https://preview.invalid/clip-expired"))

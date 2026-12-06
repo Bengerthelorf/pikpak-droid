@@ -9,7 +9,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SeslProgressBar
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -30,8 +29,7 @@ internal fun sharedFilePreviewDialog(
         scaleType = ImageView.ScaleType.FIT_CENTER
         showWhen(false)
     }
-    val progress = SeslProgressBar(context, null, 0, androidx.appcompat.R.style.Widget_AppCompat_ProgressBar_Small).apply {
-        isIndeterminate = true
+    val progress = LoadingIndicator(context).apply {
         contentDescription = context.getString(R.string.ui_loading_preview)
         showWhen(file.thumbnail != null || model.supportsShareBrowsing)
     }

@@ -41,6 +41,7 @@ internal class CloudError(
 internal interface Gateway {
     val supportsFolderIndex: Boolean get() = false
     val supportsDriveSearch: Boolean get() = false
+    val supportsCachedDriveListing: Boolean get() = false
     val supportsWatchHistory: Boolean get() = false
     val supportsTaskDetails: Boolean get() = false
     val supportsShareBrowsing: Boolean get() = false
@@ -71,6 +72,7 @@ internal class CloudApi(private val context: Context) : Gateway {
     private val capabilities by lazy { coreCapabilities() }
     override val supportsFolderIndex: Boolean get() = "folder_index" in capabilities
     override val supportsDriveSearch: Boolean get() = "drive_search_cached" in capabilities
+    override val supportsCachedDriveListing: Boolean get() = "drive_list_cached" in capabilities
     override val supportsTaskDetails: Boolean get() = "task_details" in capabilities
     override val supportsWatchHistory: Boolean get() = "playback_history" in capabilities
     override val supportsShareBrowsing: Boolean get() = CoreRuntime.supportsShareBrowsing
@@ -211,6 +213,9 @@ internal fun Any?.objects(): List<JSONObject> {
 }
 
 internal fun Any?.files(): List<CloudFile> = objects().map(CloudFile::from)
+
+internal fun Gateway.cachedDriveListing(parent: String): List<CloudFile>? =
+    (call("drive_list_cached", "parent" to parent) as? JSONArray)?.files()
 
 internal fun JSONObject.stringOrNull(key: String): String? =
     optString(key, "").takeIf { !isNull(key) && it.isNotBlank() }

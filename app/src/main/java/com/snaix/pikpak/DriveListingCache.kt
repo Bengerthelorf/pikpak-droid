@@ -98,13 +98,13 @@ internal class DriveListingCache(context: Context) {
         }
 
     /** ticket is taken when the remote request starts, so a slow warmup cannot roll back a newer listing. */
-    fun write(owner: String, parent: String, files: List<CloudFile>?, ticket: Long, favorites: Boolean = false) {
-        if (owner.isBlank()) return
+    fun write(owner: String, parent: String, files: List<CloudFile>?, ticket: Long, favorites: Boolean = false): Boolean {
+        if (owner.isBlank()) return false
         val file = snapshot(owner, parent, favorites)
         synchronized(lockFor(file)) {
             val atomic = AtomicFile(file)
             try {
-                if (hasNewerSnapshot(atomic, ticket)) return
+                if (hasNewerSnapshot(atomic, ticket)) return false
                 val out = atomic.startWrite()
                 try {
                     // One JSON record per line avoids constructing a second in-memory copy of a large directory.
@@ -116,12 +116,13 @@ internal class DriveListingCache(context: Context) {
                     }
                     writer.flush()
                     atomic.finishWrite(out)
+                    return true
                 } catch (failure: Exception) {
                     atomic.failWrite(out)
                     throw failure
                 }
             } catch (_: IOException) {
-                return
+                return false
             }
         }
     }

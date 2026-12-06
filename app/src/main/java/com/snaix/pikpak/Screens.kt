@@ -4,21 +4,28 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.os.Build
 import android.text.TextUtils
+import android.util.LruCache
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewStub
+import android.view.ViewTreeObserver
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.widget.AppCompatImageButton
@@ -26,6 +33,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.SeslProgressBar
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.MenuProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
@@ -72,6 +80,8 @@ internal class WorkspaceView(
         }
     private val driveProgress: SeslProgressBar = driveProgressRow.findViewById(R.id.workspace_drive_progress)
     private val scrollPositions = LinkedHashMap<WorkspaceLocation, WorkspaceScroll>(16, 0.75f, true)
+    private data class PagePreview(val rows: List<WorkspaceRow>, val spans: Int?, val scrollOffset: Int)
+    private val backPreviews = LruCache<WorkspaceLocation, PagePreview>(12)
     private var activeLocation: WorkspaceLocation? = null
     private var pendingScroll: RowAnchor? = null
     private var requestedAnchor: RowAnchor? = null
@@ -79,9 +89,21 @@ internal class WorkspaceView(
     private var activePresentation: DrivePresentation? = null
     private var tasks: WorkspaceTasks? = null
     private var taskMenuState: Pair<TaskTab, Boolean>? = null
+    private var searchToolbar: Toolbar? = null
+    private var backMotionView: View? = null
     private val observe: Job
-    private val routeBack = object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() { handleBack() }
+    private val routeBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackStarted(backEvent: BackEventCompat) =
+            startBack(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) =
+            progressBack(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
+        override fun handleOnBackCancelled() = cancelBack()
+        override fun handleOnBackPressed() = completeBack()
+    }
+    private val modeBack = if (Build.VERSION.SDK_INT >= 34) ToolbarModeBack() else null
+    private val modeBackObserver = ViewTreeObserver.OnPreDrawListener {
+        updateModeBack()
+        true
     }
     private val menuProvider = object : MenuProvider {
         override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
@@ -89,6 +111,27 @@ internal class WorkspaceView(
         }
 
         override fun onMenuItemSelected(menuItem: MenuItem): Boolean = false
+    }
+
+    @RequiresApi(34)
+    private inner class ToolbarModeBack : OnBackAnimationCallback {
+        private var registered = false
+
+        fun setEnabled(enabled: Boolean) {
+            if (registered == enabled) return
+            val dispatcher = activity.onBackInvokedDispatcher
+            if (enabled) {
+                // The toolbar can re-register its overlay on IME transitions. Keep the page
+                // preview in charge even when it registers after the workspace.
+                dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY + 1, this)
+            } else dispatcher.unregisterOnBackInvokedCallback(this)
+            registered = enabled
+        }
+
+        override fun onBackStarted(event: BackEvent) = startBack(event.progress, event.swipeEdge == BackEvent.EDGE_RIGHT)
+        override fun onBackProgressed(event: BackEvent) = progressBack(event.progress, event.swipeEdge == BackEvent.EDGE_RIGHT)
+        override fun onBackCancelled() = cancelBack()
+        override fun onBackInvoked() = completeBack()
     }
 
     private inner class Listing(val view: RecyclerView) {
@@ -129,6 +172,8 @@ internal class WorkspaceView(
         root.lockNavRailOnActionMode = true
         root.lockNavRailOnSearchMode = true
         root.setDrawerLockListener(drawer::updateLock)
+        root.setDrawerStateListener { updateRouteBack() }
+        root.viewTreeObserver.addOnPreDrawListener(modeBackObserver)
         drawerPages.forEach { (id, page) -> drawer.findMenuItem(id)?.icon = activity.icon(if (page == Page.Favorites) Symbol.ListView else page.icon) }
         val settingsLabel = activity.getString(R.string.workspace_settings_title)
         activity.icon(Symbol.Settings)?.let { icon ->
@@ -171,6 +216,7 @@ internal class WorkspaceView(
 
     private fun render(data: ScreenData) {
         val location = data.location
+        val taskTab = data.taskTab
         val wantsGrid = location.page == Page.Files && data.presentation.view == DriveView.Icons
         val locationChanged = location != activeLocation
         val presentationChanged = activePresentation != null && activePresentation != model.presentation
@@ -178,22 +224,25 @@ internal class WorkspaceView(
             location.search == null && data.query.isBlank() && pendingScroll == null
         ) visibleAnchor() else null
         if (locationChanged) {
+            restoreBackMotion(animate = false)
             val previous = activeLocation
             if (previous != null && previous.page != Page.Tasks && pendingScroll == null &&
                 rows.itemCount > 0 && (!root.isSearchMode || previous.search != null) && !root.isActionMode
             ) {
+                rememberBackPreview(previous)
                 visibleAnchor()?.let {
                     scrollPositions[previous] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout)
                 }
                 if (scrollPositions.size > 24) scrollPositions.remove(scrollPositions.keys.first())
             }
-            if (root.drawerOffset == 0f) {
-                pages.navigate(previous, location) {
+            pages.navigate(previous, location, animate = !drawerClosesOnBack(),
+                replaceContent = taskTab != null || previous?.page == Page.Tasks) {
+                if (taskTab != null) taskPanel().root else {
                     val next = activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as RecyclerView
                     listing = Listing(next)
                     next
                 }
-            } else pages.settle()
+            }
             if (root.isActionMode) root.endActionMode()
             if (root.isSearchMode) root.endSearchMode()
             configureToolbar(location)
@@ -210,7 +259,7 @@ internal class WorkspaceView(
             // The One UI navigation layout also registers with the Activity's back dispatcher.
             // Install the current route after its toolbar state is set so one Back reaches its parent.
             routeBack.remove()
-            if (location.parent != null || location.returnTo != null) activity.onBackPressedDispatcher.addCallback(activity, routeBack)
+            activity.onBackPressedDispatcher.addCallback(activity, routeBack)
         }
         val wantedLayout = if (wantsGrid) gridLayout else listing.linear
         if (layout !== wantedLayout) {
@@ -233,8 +282,7 @@ internal class WorkspaceView(
                 if (item.isChecked != checked) item.isChecked = checked
             }
         }
-        val taskTab = data.taskTab
-        refresh.showWhen(taskTab == null)
+        refresh.isEnabled = taskTab == null
         val drivePage = page == Page.Files || page == Page.Favorites
         refresh.isRefreshing = !drivePage && taskTab == null && data.loading
         if (drivePage && data.error == null && (data.loading || data.scanPending > 0 || data.syncingFolderIndex)) {
@@ -255,6 +303,7 @@ internal class WorkspaceView(
         val inSelection = data.selected.isNotEmpty()
         if (inSelection && !root.isActionMode) beginSelection()
         if (!inSelection && root.isActionMode) root.endActionMode()
+        updateRouteBack()
         if (inSelection) root.updateAllSelector(
             count = data.selected.size,
             enabled = data.entries.isNotEmpty(),
@@ -266,16 +315,9 @@ internal class WorkspaceView(
             activity.invalidateOptionsMenu()
         }
         if (taskTab != null) {
-            if (rows.itemCount > 0) rows.submit(emptyList())
-            val panel = tasks ?: WorkspaceTasks(
-                root.findViewById<ViewStub>(R.id.workspace_tasks_stub).inflate(),
-                activity.lifecycleScope, model, actions,
-            ).also { tasks = it }
-            panel.root.showWhen(true)
-            panel.render(taskTab, data.records, data.localTransfers, data.loading, data.error, data.showThumbnails)
+            taskPanel().render(taskTab, data.records, data.localTransfers, data.loading, data.error, data.showThumbnails)
             return
         }
-        tasks?.root?.showWhen(false)
         val items = items(data)
         rows.submit(items)
         if (lastReveal !== data.fileReveal) {
@@ -304,6 +346,11 @@ internal class WorkspaceView(
         }
     }
 
+    private fun taskPanel(): WorkspaceTasks = tasks ?: WorkspaceTasks(
+        activity.layoutInflater.inflate(R.layout.workspace_tasks, pages, false),
+        activity.lifecycleScope, model, actions,
+    ).also { tasks = it }
+
     private fun visibleAnchor(): RowAnchor? {
         // A cache render and a network render can both arrive before RecyclerView lays out its children.
         requestedAnchor?.let { return it }
@@ -323,6 +370,31 @@ internal class WorkspaceView(
     private fun scrollTo(anchor: RowAnchor) {
         requestedAnchor = anchor
         layout.scrollToPositionWithOffset(anchor.position, anchor.offset)
+    }
+
+    private fun rememberBackPreview(location: WorkspaceLocation) {
+        val first = layout.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return
+        val spans = gridLayout.spanCount.takeIf { layout === gridLayout }
+        val start = if (spans == null) first else first - gridLayout.spanSizeLookup.getSpanIndex(first, spans)
+        val top = layout.findViewByPosition(first)?.let { layout.getDecoratedTop(it) - list.paddingTop } ?: 0
+        backPreviews.put(location, PagePreview(rows.previewRows(start), spans, top))
+    }
+
+    private fun createBackPreview(target: WorkspaceLocation): RecyclerView {
+        val view = activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as RecyclerView
+        val preview = Listing(view)
+        val saved = backPreviews.get(target)
+        saved?.spans?.let {
+            preview.grid.spanCount = it
+            view.layoutManager = preview.grid
+            val side = activity.dp(8)
+            view.setPaddingRelative(side, view.paddingTop, side, view.paddingBottom)
+        }
+        preview.rows.submit(saved?.rows ?: listOf(WorkspaceRow(target.title, section = true)))
+        (view.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, saved?.scrollOffset ?: 0)
+        view.seslSetFastScrollerEnabled(false)
+        return view
     }
 
     private fun updateGridColumns(width: Int) {
@@ -410,6 +482,7 @@ internal class WorkspaceView(
             override fun onSearchModeToggle(searchView: SearchView, isActive: Boolean) {
                 searchView.queryHint = activity.getString(if (origin.search != null) R.string.search_input_hint else R.string.search_list_hint)
                 if (isActive) {
+                    searchToolbar = searchView.parent as? Toolbar
                     if (searchView.query.toString() != initialQuery) searchView.setQuery(initialQuery, false)
                     acceptingEdits = true
                 } else {
@@ -420,6 +493,8 @@ internal class WorkspaceView(
                         searchToolbar.animate().cancel()
                         searchToolbar.visibility = View.GONE
                     }
+                    if (backMotionView === searchToolbar) restoreBackMotion(animate = false)
+                    searchToolbar = null
                     if (model.location == origin) {
                         if (origin.search != null) model.back() else if (model.query.isNotEmpty()) {
                             pendingScroll = scrollPositions[origin]?.anchor
@@ -427,6 +502,7 @@ internal class WorkspaceView(
                         }
                     }
                 }
+                updateRouteBack()
             }
 
             override fun onQueryTextChange(newText: String): Boolean {
@@ -439,7 +515,7 @@ internal class WorkspaceView(
                 if (model.location == origin && origin.search != null && query.isNotBlank()) model.refresh()
                 return true
             }
-        }, ToolbarLayout.SearchModeOnBackBehavior.DISMISS, initialQuery.isEmpty())
+        }, ToolbarLayout.SearchModeOnBackBehavior.DISMISS, predictiveBackEnabled = false)
     }
 
     private fun beginSelection() {
@@ -483,15 +559,76 @@ internal class WorkspaceView(
         }
     }
 
-    fun handleBack(): Boolean = when {
-        root.drawerOffset > 0f -> { root.setDrawerOpen(false); true }
+    private fun backDestination() = model.location.returnTo ?: model.location.parent
+
+    private fun drawerClosesOnBack() = root.drawerOffset > 0f && !root.isDrawerLocked() &&
+        (!root.isLargeScreenMode || root.closeNavRailOnBack && !root.isSearchMode && !root.isActionMode)
+
+    private fun hasInPlaceBackMode() = root.isActionMode || (root.isSearchMode && model.location.search == null)
+
+    private fun startBack(progress: Float, fromRight: Boolean) {
+        if (drawerClosesOnBack()) return
+        if (hasInPlaceBackMode()) {
+            backMotionView = list
+        } else {
+            val target = backDestination() ?: return
+            backMotionView = searchToolbar
+            pages.startBack(target, if (fromRight) -1f else 1f) { createBackPreview(target) }
+        }
+        progressBack(progress, fromRight)
+    }
+
+    private fun progressBack(progress: Float, fromRight: Boolean) {
+        pages.progressBack(progress)
+        backMotionView?.previewBackGesture(progress, fromRight)
+    }
+
+    private fun cancelBack() {
+        pages.cancelBack()
+        restoreBackMotion(animate = true)
+    }
+
+    private fun restoreBackMotion(animate: Boolean) {
+        backMotionView?.restoreBackGesture(animate)
+        backMotionView = null
+    }
+
+    private fun completeBack() {
+        restoreBackMotion(animate = hasInPlaceBackMode())
+        if (backDestination() == null || drawerClosesOnBack() || hasInPlaceBackMode()) pages.cancelBack()
+        if (handleBack()) return
+        if (Build.VERSION.SDK_INT >= 34) modeBack?.setEnabled(false)
+        routeBack.isEnabled = false
+        activity.onBackPressedDispatcher.onBackPressed()
+    }
+
+    private fun updateModeBack() {
+        if (Build.VERSION.SDK_INT < 34) return
+        val ownsMode = (root.isSearchMode || root.isActionMode) && !drawerClosesOnBack()
+        val enabled = ownsMode && ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) != true
+        modeBack?.setEnabled(enabled)
+    }
+
+    private fun updateRouteBack() {
+        routeBack.isEnabled = backDestination() != null || drawerClosesOnBack() ||
+            root.isActionMode || root.isSearchMode || model.selected.isNotEmpty() || model.query.isNotBlank()
+        updateModeBack()
+    }
+
+    private fun handleBack(): Boolean = when {
+        drawerClosesOnBack() -> { root.setDrawerOpen(false); true }
         root.isActionMode -> { root.endActionMode(); true }
         root.isSearchMode -> { root.endSearchMode(); true }
         else -> model.back()
     }
 
     fun dispose() {
+        restoreBackMotion(animate = false)
+        if (Build.VERSION.SDK_INT >= 34) modeBack?.setEnabled(false)
+        root.viewTreeObserver.removeOnPreDrawListener(modeBackObserver)
         routeBack.remove()
+        root.setDrawerStateListener(null)
+        backPreviews.evictAll()
         observe.cancel()
         drawerFavorites.dispose()
         drawerAccount.dispose()
@@ -760,6 +897,15 @@ internal class WorkspaceAdapter(
     fun submit(value: List<WorkspaceRow>) {
         rows = value
         notifyDataSetChanged()
+    }
+
+    fun previewRows(start: Int): List<WorkspaceRow> {
+        val first = start.coerceIn(0, rows.size)
+        return rows.subList(first, (first + 40).coerceAtMost(rows.size)).map {
+            // Previews are inert and use the existing icons without requesting any new images.
+            it.copy(onLongClick = null, overflow = null, thumbnail = null, previewThumbnail = null,
+                thumbnailBitmap = null, tile = it.tile?.copy(cover = null), action = null)
+        }
     }
 
     override fun getItemCount() = rows.size

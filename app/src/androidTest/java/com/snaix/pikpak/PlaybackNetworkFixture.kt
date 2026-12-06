@@ -30,7 +30,12 @@ internal fun loopbackTls(test: Context): SSLContext {
 }
 
 // Count real media requests independently of the player, including requests from a replacement player.
-internal fun withNetworkVideo(test: Context, rawResource: String = "gesture_playback", run: (Uri, AtomicInteger) -> Unit) {
+internal fun withNetworkVideo(
+    test: Context,
+    rawResource: String = "gesture_playback",
+    beforeResponse: () -> Unit = {},
+    run: (Uri, AtomicInteger) -> Unit,
+) {
     val tls = loopbackTls(test)
     val id = test.resources.getIdentifier(rawResource, "raw", test.packageName)
     val bytes = test.resources.openRawResource(id).use { it.readBytes() }
@@ -51,6 +56,7 @@ internal fun withNetworkVideo(test: Context, rawResource: String = "gesture_play
                     val offset = range?.substringAfter('=')?.substringBefore('-')?.toIntOrNull() ?: 0
                     require(offset in bytes.indices)
                     requests.incrementAndGet()
+                    beforeResponse()
                     val response = buildString {
                         append(if (range == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\n")
                         if (range != null) append("Content-Range: bytes $offset-${bytes.lastIndex}/${bytes.size}\r\n")

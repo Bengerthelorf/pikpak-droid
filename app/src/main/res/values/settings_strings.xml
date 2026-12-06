@@ -31,6 +31,44 @@
     <string name="preview_cache_cancel">Cancel</string>
     <string name="preview_cache_save">Save</string>
     <string name="workspace_settings_version">Version</string>
+    <string name="about_app_title">About %1$s</string>
+    <string name="about_version">Version %1$s (%2$d)</string>
+    <string name="about_copy_version">Copy %1$s</string>
+    <string name="about_github_repository">GitHub repository</string>
+    <string name="about_credits">Made by Bengerthelorf &amp; contributors</string>
+    <string name="about_core_version">PikPak Core · %1$s</string>
+    <string name="about_activity_title">Drive activity</string>
+    <string name="about_activity_sign_in">Sign in to view your drive activity.</string>
+    <string name="about_activity_loading">Reading the directory cache…</string>
+    <string name="about_activity_cache_missing">Build the directory cache to see recent file additions.</string>
+    <string name="about_activity_source">Cached files by creation date</string>
+    <string name="about_activity_incomplete">Partial directory cache · Cached files by creation date</string>
+    <string name="about_activity_less">Less</string>
+    <string name="about_activity_more">More</string>
+    <plurals name="about_activity_count">
+        <item quantity="one">%1$d file added</item>
+        <item quantity="other">%1$d files added</item>
+    </plurals>
+    <plurals name="about_activity_range">
+        <item quantity="one">Last %1$d weeks · %2$d active day</item>
+        <item quantity="other">Last %1$d weeks · %2$d active days</item>
+    </plurals>
+    <plurals name="about_activity_day">
+        <item quantity="one">%1$s · %2$d file</item>
+        <item quantity="other">%1$s · %2$d files</item>
+    </plurals>
+    <string name="about_open_link_failed">A browser is needed to open GitHub.</string>
+    <string name="app_update_category">Version and updates</string>
+    <string name="app_update_check">Check for updates</string>
+    <string name="app_update_checking">Checking for updates…</string>
+    <string name="app_update_current">Up to date · %1$s</string>
+    <string name="app_update_latest">Latest GitHub release · %1$s</string>
+    <string name="app_update_check_failed">Couldn’t check GitHub. Try again.</string>
+    <string name="app_update_available">PikPak-Droid %1$s is available</string>
+    <string name="app_update_download_description">Release notes and the Android APK are available on GitHub.</string>
+    <string name="app_update_view_release">View release</string>
+    <string name="app_update_auto_check">Automatically check for updates</string>
+    <string name="app_update_auto_check_summary">Check for a new PikPak-Droid release when you open the app, at most once every 24 hours.</string>
     <string name="app_language_title">App language</string>
     <string name="app_language_system">System default</string>
 </resources>

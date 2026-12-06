@@ -67,8 +67,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 34
-        versionName = "0.1.1"
+        versionCode = 35
+        versionName = "0.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {
@@ -79,6 +79,14 @@ android {
         }
         resValue("string", "builtin_core_version", packagedCoreVersion)
         resValue("string", "builtin_core_revision", packagedCoreRevision)
+    }
+
+    signingConfigs.getByName("debug") {
+        providers.environmentVariable("PIKPAK_DROID_TEST_KEYSTORE").orNull?.let { storeFile = file(it) }
+    }
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = ".qa"
+        versionNameSuffix = "-test"
     }
 
     sourceSets.getByName("main") {

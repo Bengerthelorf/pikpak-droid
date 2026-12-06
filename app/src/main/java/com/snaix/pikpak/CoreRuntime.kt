@@ -20,11 +20,15 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 class DroidApplication : Application() {
-    internal val cloudModel by lazy {
+    internal val appUpdateChecks by lazy { AppUpdateChecks(appearancePreferences()) }
+
+    private val cloudModelDelegate = lazy {
         CloudModel(this, transferHistory = TransferHistory(this), notifyTransfer = { tab, id, owner ->
             TransferService.watch(this, tab, id, owner)
         })
     }
+    internal val cloudModel by cloudModelDelegate
+    internal val activeCloudModel get() = if (cloudModelDelegate.isInitialized()) cloudModel else null
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)

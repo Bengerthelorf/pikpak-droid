@@ -4,7 +4,11 @@
         <item name="colorControlActivated">?attr/colorAccent</item>
         <item name="android:colorAccent">?attr/colorAccent</item>
     </style>
+    <!-- The package's One UI overlay supplies the palette when available. -->
     <color name="app_accent">@color/sesl_primary_dark_color_light</color>
+    <style name="Widget.PikPak.LoadingIndicator" parent="Widget.AppCompat.ProgressBar">
+        <item name="android:indeterminate">true</item>
+    </style>
     <dimen name="action_button_spacing">8dp</dimen>
     <declare-styleable name="WorkspaceText">
         <attr name="android:textColorPrimary" />

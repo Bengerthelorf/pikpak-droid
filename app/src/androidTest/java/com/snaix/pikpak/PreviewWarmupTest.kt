@@ -42,7 +42,7 @@ class PreviewWarmupTest {
     }
 
     @Test
-    fun previewOnlyWarmsTheSameThumbnailAndCoverThatBrowsingReadsAfterRestart() = isolated { context, prefs ->
+    fun legacyCoreBuildsDirectoryBeforeWarmingThePreviewsBrowsedAfterRestart() = isolated { context, prefs ->
         prefs.edit().putBoolean(DRIVE_FOLDER_STATS, false).putBoolean(APPEARANCE_PREVIEW_CACHE, true).apply()
         val folder = JSONObject().put("id", "an").put("name", "AN").put("kind", "folder")
         val image = JSONObject().put("id", "poster").put("name", "poster.jpg").put("kind", "file")
@@ -65,12 +65,14 @@ class PreviewWarmupTest {
         val fill = PreviewDiskCache.forWarmup(context) { owner }
         var fetched = 0
         val warmImages = CloudPreviews(fetchImage = { _, _, _ ->
+            assertEquals(listOf("", "an"), listed)
+            assertEquals(2, DriveListingCache(context).read(owner, "an")?.size)
             fetched++
             Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
         }, disk = fill) { error("Unexpected metadata load") }
         val phases = mutableListOf<CacheWarmupState>()
         runBlocking {
-            PreviewWarmup(context, api, owner, { owner }, fill, warmImages).run { phases += it }
+            PreviewWarmup(context, api, owner, { owner }, fill, warmImages).run(CacheWarmupTarget.Previews) { phases += it }
             assertTrue(phases.any { it.total == 2 })
             assertEquals(listOf("", "an"), listed)
             assertEquals(1, fetched)
@@ -84,12 +86,82 @@ class PreviewWarmupTest {
             val an = CloudFile.from(folder)
             assertEquals(192, covers.load(FolderCoverRequest(an, emptyList(), covers.key(an, emptyList())))?.width)
             listed.clear()
-            val second = PreviewWarmup(context, api, owner, { owner }, fill, coldImages).run { }
-            assertTrue(second, second.contains("可用预览已缓存"))
+            val second = PreviewWarmup(context, api, owner, { owner }, fill, coldImages).run(CacheWarmupTarget.Previews) { }
+            assertTrue(second, second.contains(appString(R.string.model_cache_already_saved)))
             assertEquals(listOf("", "an"), listed)
             owner = "two"
             assertNull(disk.read(source.file.previewDiskKey("thumbnail"), owner))
         }
+    }
+
+    @Test
+    fun directoryOnlySavesNestedAndEmptyListingsEvenWithStatisticsOff() = isolated { context, prefs ->
+        prefs.edit().putBoolean(DRIVE_FOLDER_STATS, false).putBoolean(APPEARANCE_PREVIEW_CACHE, true).apply()
+        val listed = mutableListOf<String>()
+        val api = object : Gateway {
+            override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
+                "init" -> true
+                "files" -> {
+                    val parent = args.toMap()["parent"] as String
+                    listed += parent
+                    when (parent) {
+                        "" -> JSONArray().put(JSONObject().put("id", "nested").put("name", "nested").put("kind", "folder"))
+                        "nested" -> JSONArray().put(JSONObject().put("id", "empty").put("name", "empty").put("kind", "folder"))
+                            .put(JSONObject().put("id", "poster").put("name", "poster.jpg").put("kind", "file")
+                                .put("thumbnail_link", "https://preview.invalid/poster.jpg"))
+                        else -> JSONArray()
+                    }
+                }
+                else -> error("Directory scan called $operation")
+            }
+        }
+        val disk = PreviewDiskCache.forWarmup(context) { "owner" }
+        val loader = CloudPreviews(fetchImage = { _, _, _ -> error("Unexpected image request") }, disk = disk) { null }
+        val summary = runBlocking {
+            PreviewWarmup(context, api, "owner", { "owner" }, disk, loader).run(CacheWarmupTarget.Directory) { }
+        }
+        assertEquals(appString(R.string.model_cache_directory_ready), summary)
+        val cache = DriveListingCache(context)
+        assertEquals(listOf("", "nested", "empty"), listed)
+        assertEquals(listOf("empty", "poster"), cache.read("owner", "nested")?.map(CloudFile::id))
+        assertEquals(emptyList<CloudFile>(), cache.read("owner", "empty"))
+        assertNull(cache.read("other", "nested"))
+        assertEquals(0, disk.usage().entries)
+    }
+
+    @Test
+    fun indexedPreviewsUseOnlyCommittedLocalListingsBeforeFetchingImages() = isolated { context, prefs ->
+        prefs.edit().putBoolean(DRIVE_FOLDER_STATS, false).putBoolean(APPEARANCE_PREVIEW_CACHE, true).apply()
+        var committed = false
+        val api = object : Gateway {
+            override val supportsCachedDriveListing = true
+            override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
+                "init" -> true
+                "folder_stats_begin", "folder_stats_cancel" -> null
+                "folder_index_sync" -> { committed = true; null }
+                "drive_list_cached" -> {
+                    assertTrue(committed)
+                    if (args.toMap()["parent"] == "") {
+                        JSONArray().put(JSONObject().put("id", "folder").put("name", "Folder").put("kind", "folder"))
+                    } else {
+                        JSONArray().put(JSONObject().put("id", "image").put("name", "poster.jpg").put("kind", "file")
+                            .put("thumbnail_link", "https://preview.invalid/poster.jpg"))
+                    }
+                }
+                else -> error("Expected no remote directory request: $operation")
+            }
+        }
+        val disk = PreviewDiskCache.forWarmup(context) { "owner" }
+        val loader = CloudPreviews(fetchImage = { _, _, _ ->
+            assertTrue(committed)
+            Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        }, disk = disk) { null }
+        val result = runBlocking {
+            PreviewWarmup(context, api, "owner", { "owner" }, disk, loader).run(CacheWarmupTarget.Previews) { }
+        }
+        assertTrue(result, result.contains(appString(R.string.model_cache_directory_ready)))
+        assertEquals(2, disk.usage().entries)
+        assertNull(DriveListingCache(context).read("owner", "folder"))
     }
 
     @Test
@@ -267,10 +339,10 @@ class PreviewWarmupTest {
         val loader = CloudPreviews(fetchImage = { _, _, _ -> bitmap }, disk = disk) { null }
         var lastTotal: Int? = null
         val summary = runBlocking {
-            PreviewWarmup(context, api, "owner", { "owner" }, disk, loader).run { state -> lastTotal = state.total }
+            PreviewWarmup(context, api, "owner", { "owner" }, disk, loader).run(CacheWarmupTarget.Previews) { lastTotal = it.total }
         }
         assertEquals(520, lastTotal)
-        assertTrue(summary, summary.contains("已缓存 520 个预览"))
+        assertTrue(summary, summary.contains(appString(R.string.model_cache_saved_count, 520)))
         assertEquals(520, disk.usage().entries)
         assertEquals(0, disk.warmupSlots())
     }
@@ -297,7 +369,7 @@ class PreviewWarmupTest {
         val disk = PreviewDiskCache.forWarmup(context) { "owner" }
         val bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         val loader = CloudPreviews(fetchImage = { _, _, _ -> bitmap }, disk = disk) { null }
-        runBlocking { PreviewWarmup(context, api, "owner", { "owner" }, disk, loader).run {} }
+        runBlocking { PreviewWarmup(context, api, "owner", { "owner" }, disk, loader).run(CacheWarmupTarget.Previews) {} }
         assertEquals(3, disk.usage().entries)
     }
 
@@ -306,17 +378,20 @@ class PreviewWarmupTest {
         prefs.edit().putBoolean(DRIVE_FOLDER_STATS, true).putBoolean(APPEARANCE_PREVIEW_CACHE, true).apply()
         val disk = PreviewDiskCache.forWarmup(context) { "owner" }
         val api = object : Gateway {
-            override val supportsFolderIndex = true
+            override val supportsCachedDriveListing = true
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
                 "init" -> true
                 "folder_index_sync" -> disk.clear().let { null }
                 "folder_stats_begin", "folder_stats_cancel" -> null
+                "drive_list_cached" -> JSONArray()
                 else -> error("Unexpected operation after clear: $operation")
             }
         }
-        val summary = runBlocking { PreviewWarmup(context, api, "owner", { "owner" }, disk).run { } }
-        assertTrue(summary, summary.contains("目录统计已更新"))
-        assertTrue(summary, summary.contains("已清理预览缓存"))
+        val summary = runBlocking {
+            PreviewWarmup(context, api, "owner", { "owner" }, disk).run(CacheWarmupTarget.Previews) { }
+        }
+        assertTrue(summary, summary.contains(appString(R.string.model_cache_directory_ready)))
+        assertTrue(summary, summary.contains(appString(R.string.model_cache_previews_cleared)))
     }
 
     @Test
@@ -337,53 +412,44 @@ class PreviewWarmupTest {
         val disk = PreviewDiskCache.forWarmup(context) { owner }
         val images = CloudPreviews(fetchImage = { _, _, _ -> error("Stale preview fetch") }, disk = disk) { null }
         try {
-            runBlocking { PreviewWarmup(context, api, owner, { owner }, disk, images).run { } }
+            runBlocking { PreviewWarmup(context, api, owner, { owner }, disk, images).run(CacheWarmupTarget.Previews) { } }
             error("A previous account's warmup continued")
         } catch (_: CancellationException) { }
         assertTrue(context.cacheDir.walk().none { it.extension == "png" })
     }
 
     @Test
-    fun rootPreviewFailurePreservesTheStatisticsOutcomeWithoutRetrying() = isolated { context, prefs ->
-        prefs.edit().putBoolean(DRIVE_FOLDER_STATS, true).putBoolean(APPEARANCE_PREVIEW_CACHE, true).apply()
-        for (statsSuccessful in listOf(false, true)) {
-            var syncs = 0
-            var listings = 0
-            val api = object : Gateway {
-                override val supportsFolderIndex = true
-                override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
+    fun directoryFailureStopsThePreviewJobEvenWithAnOlderIndex() = isolated { context, prefs ->
+        prefs.edit().putBoolean(APPEARANCE_PREVIEW_CACHE, true).apply()
+        val calls = mutableListOf<String>()
+        val api = object : Gateway {
+            override val supportsCachedDriveListing = true
+            override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
+                calls += operation
+                return when (operation) {
                     "init" -> true
                     "folder_stats_begin", "folder_stats_cancel" -> null
-                    "folder_index_sync" -> {
-                        syncs++
-                        if (!statsSuccessful) throw CloudError("timeout", "等待 PikPak 响应超时。")
-                        true
-                    }
-                    "files" -> {
-                        listings++
-                        assertEquals("", args.toMap()["parent"])
-                        throw CloudError("timeout", "等待 PikPak 响应超时。")
-                    }
-                    else -> error("Unexpected operation: $operation")
+                    "folder_index_sync" -> throw CloudError("timeout", "fixture timeout")
+                    else -> error("Unexpected operation after failed sync: $operation")
                 }
             }
-            val outcome = runBlocking { PreviewWarmup(context, api, "owner", { "owner" }).run { } }
-            assertTrue(outcome, outcome.contains(if (statsSuccessful) "目录统计已更新" else "目录统计未更新：等待 PikPak 响应超时"))
-            assertTrue(outcome, outcome.contains("预览缓存未完成：无法读取云盘根目录"))
-            assertTrue(outcome, outcome.contains("点「立即缓存」重试"))
-            assertEquals(1, syncs)
-            assertEquals(1, listings)
         }
+        val outcome = runBlocking {
+            PreviewWarmup(context, api, "owner", { "owner" }).run(CacheWarmupTarget.Previews) { }
+        }
+        assertTrue(outcome, outcome.contains(appString(R.string.model_cache_directory_incomplete)))
+        assertTrue(outcome, outcome.contains("fixture timeout"))
+        assertEquals(listOf("init", "folder_stats_begin", "folder_index_sync", "folder_stats_cancel"), calls)
     }
 
     @Test
-    fun statisticsOnlySyncUsesAnIndependentCancellableNonFreshToken() = isolated { context, prefs ->
+    fun directorySyncUsesAnIndependentCancellableNonFreshToken() = isolated { context, prefs ->
         prefs.edit().putBoolean(DRIVE_FOLDER_STATS, true).putBoolean(APPEARANCE_PREVIEW_CACHE, false).apply()
         val entered = CountDownLatch(1)
         val stopped = CountDownLatch(1)
         var scan = ""
         val api = object : Gateway {
-            override val supportsFolderIndex = true
+            override val supportsCachedDriveListing = true
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
                 val values = args.toMap()
                 return when (operation) {
@@ -411,7 +477,7 @@ class PreviewWarmupTest {
         }
         val work = PreviewWarmup(context, api, "one", { "one" })
         runBlocking {
-            val job = async(Dispatchers.IO) { work.run { } }
+            val job = async(Dispatchers.IO) { work.run(CacheWarmupTarget.Directory) { } }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             work.cancel()
             try {

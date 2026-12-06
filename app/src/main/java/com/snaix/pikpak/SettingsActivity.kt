@@ -36,19 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-private const val APPEARANCE_PREFERENCES = "appearance"
-internal const val APPEARANCE_THEME = "theme"
-internal const val APPEARANCE_THUMBNAILS = "thumbnails"
-internal const val DRIVE_FOLDER_STATS = "folder_stats"
-internal const val APPEARANCE_PREVIEW_CACHE = "preview_cache"
-
-internal fun Context.appearancePreferences(): SharedPreferences =
-    getSharedPreferences(APPEARANCE_PREFERENCES, Context.MODE_PRIVATE)
-
-internal fun SharedPreferences.themeMode(): ThemeMode {
-    val stored = getString(APPEARANCE_THEME, null)
-    return ThemeMode.entries.firstOrNull { it.name == stored } ?: ThemeMode.System
-}
+internal const val OPEN_DIRECTORY_CACHE = "open_directory_cache"
 
 internal fun PreferenceGroup.applySummaryColors() {
     val supporting = context.contentTextColors(secondary = true) ?: return
@@ -59,43 +47,18 @@ internal fun PreferenceGroup.applySummaryColors() {
 }
 
 class SettingsActivity : MiniPlayerHostActivity() {
-    private val preferences by lazy { appearancePreferences() }
-    private val appearanceChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == APPEARANCE_THEME) applyAppearance()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
-        applyAppearance()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).apply {
             setTitle(getString(R.string.workspace_settings_title))
-            showNavigationButtonAsBack = true
-            showNavigationButton = true
-            setNavigationButtonTooltip(getString(R.string.workspace_settings_back))
-            setNavigationButtonOnClickListener { onBackPressedDispatcher.onBackPressed() }
+            showBackButton(onBackPressedDispatcher::onBackPressed)
         }
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
                 .replace(R.id.workspace_settings_preferences, WorkspacePreferencesFragment())
                 .commitNow()
         }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        preferences.registerOnSharedPreferenceChangeListener(appearanceChanges)
-        applyAppearance()
-    }
-
-    override fun onStop() {
-        preferences.unregisterOnSharedPreferenceChangeListener(appearanceChanges)
-        super.onStop()
-    }
-
-    private fun applyAppearance() {
-        val mode = preferences.themeMode().nightMode
-        if (delegate.localNightMode != mode) delegate.localNightMode = mode
     }
 }
 
@@ -112,7 +75,9 @@ private class CacheLimitPreference(context: Context) : SeslSwitchPreferenceScree
 
 class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
     private lateinit var forgetPassword: Preference
-    private lateinit var warmup: Preference
+    private lateinit var warmDirectory: Preference
+    private lateinit var warmPreviews: Preference
+    private var pendingWarmup: CacheWarmupTarget? = null
     private lateinit var notifications: Preference
     private lateinit var sizeLimit: CacheLimitPreference
     private lateinit var countLimit: CacheLimitPreference
@@ -122,12 +87,14 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (isAdded) {
             renderNotificationSettings()
-            beginWarmup()
+            val target = pendingWarmup
+            pendingWarmup = null
+            if (target != null) beginWarmup(target)
         }
     }
     private val cacheChanges = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         when (key) {
-            DRIVE_FOLDER_STATS, APPEARANCE_PREVIEW_CACHE -> renderCache()
+            APPEARANCE_PREVIEW_CACHE -> renderCache()
             PreviewCacheLimits.SIZE_KEY, PreviewCacheLimits.COUNT_KEY -> renderLimits()
             PreviewCacheLimits.SIZE_ENABLED_KEY, PreviewCacheLimits.COUNT_ENABLED_KEY -> {
                 renderLimits()
@@ -138,6 +105,8 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        val pending = savedInstanceState?.getString(PENDING_CACHE_TARGET)
+        pendingWarmup = CacheWarmupTarget.entries.firstOrNull { it.name == pending }
         preferenceManager.sharedPreferencesName = APPEARANCE_PREFERENCES
         val context = requireContext()
         preferenceScreen = preferenceManager.createPreferenceScreen(context).apply {
@@ -211,50 +180,18 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
                 isIconSpaceReserved = false
             })
-            val cache = PreferenceCategory(context).apply { title = getString(R.string.ui_cache) }
-            addPreference(cache)
-            cache.addPreference(SwitchPreferenceCompat(context).apply {
+            val directoryCache = PreferenceCategory(context).apply { setTitle(R.string.ui_directory_cache) }
+            addPreference(directoryCache)
+            warmDirectory = warmupPreference(CacheWarmupTarget.Directory)
+            directoryCache.addPreference(warmDirectory)
+            directoryCache.addPreference(SwitchPreferenceCompat(context).apply {
                 key = DRIVE_FOLDER_STATS
                 setTitle(R.string.workspace_settings_folder_stats)
                 setSummary(R.string.workspace_settings_folder_stats_description)
                 setDefaultValue(true)
                 isIconSpaceReserved = false
             })
-            cache.addPreference(SwitchPreferenceCompat(context).apply {
-                key = APPEARANCE_PREVIEW_CACHE
-                setTitle(R.string.workspace_settings_preview_cache)
-                setSummary(R.string.workspace_settings_preview_cache_description)
-                setDefaultValue(false)
-                isIconSpaceReserved = false
-            })
-            warmup = Preference(context).apply {
-                key = "cache_now"
-                title = getString(R.string.ui_cache_now)
-                isPersistent = false
-                isIconSpaceReserved = false
-                setOnPreferenceClickListener {
-                    if (PreviewWarmupService.state.value.running) PreviewWarmupService.cancel(context)
-                    else if (Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else beginWarmup()
-                    true
-                }
-            }
-            cache.addPreference(warmup)
-            sizeLimit = cacheLimit(PreviewCacheLimits.SIZE_ENABLED_KEY, PreviewCacheLimits.SIZE_KEY, R.string.preview_cache_size_limit)
-            countLimit = cacheLimit(PreviewCacheLimits.COUNT_ENABLED_KEY, PreviewCacheLimits.COUNT_KEY, R.string.preview_cache_count_limit)
-            clearPreviews = Preference(context).apply {
-                key = CLEAR_PREVIEW_CACHE
-                setTitle(R.string.preview_cache_clear)
-                isPersistent = false
-                isIconSpaceReserved = false
-                setOnPreferenceClickListener { openCacheDialog(CLEAR_PREVIEW_CACHE) }
-            }
-            cache.addPreference(sizeLimit)
-            cache.addPreference(countLimit)
-            cache.addPreference(clearPreviews)
-            cache.addPreference(Preference(context).apply {
+            directoryCache.addPreference(Preference(context).apply {
                 key = "clear_drive_search_index"
                 setTitle(R.string.search_clear_index)
                 setSummary(R.string.search_clear_index_summary)
@@ -280,6 +217,29 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                     true
                 }
             })
+            val previewCache = PreferenceCategory(context).apply { setTitle(R.string.ui_preview_cache) }
+            addPreference(previewCache)
+            previewCache.addPreference(SwitchPreferenceCompat(context).apply {
+                key = APPEARANCE_PREVIEW_CACHE
+                setTitle(R.string.workspace_settings_preview_cache)
+                setSummary(R.string.workspace_settings_preview_cache_description)
+                setDefaultValue(false)
+                isIconSpaceReserved = false
+            })
+            warmPreviews = warmupPreference(CacheWarmupTarget.Previews)
+            previewCache.addPreference(warmPreviews)
+            sizeLimit = cacheLimit(PreviewCacheLimits.SIZE_ENABLED_KEY, PreviewCacheLimits.SIZE_KEY, R.string.preview_cache_size_limit)
+            countLimit = cacheLimit(PreviewCacheLimits.COUNT_ENABLED_KEY, PreviewCacheLimits.COUNT_KEY, R.string.preview_cache_count_limit)
+            clearPreviews = Preference(context).apply {
+                key = CLEAR_PREVIEW_CACHE
+                setTitle(R.string.preview_cache_clear)
+                isPersistent = false
+                isIconSpaceReserved = false
+                setOnPreferenceClickListener { openCacheDialog(CLEAR_PREVIEW_CACHE) }
+            }
+            previewCache.addPreference(sizeLimit)
+            previewCache.addPreference(countLimit)
+            previewCache.addPreference(clearPreviews)
             notifications = Preference(context).apply {
                 title = getString(R.string.ui_cache_progress_notification)
                 isIconSpaceReserved = false
@@ -298,7 +258,7 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                     true
                 }
             }
-            cache.addPreference(notifications)
+            addPreference(notifications)
             forgetPassword = Preference(context).apply {
                 title = getString(R.string.ui_forget_password)
                 summary = getString(R.string.ui_forget_password_description)
@@ -318,8 +278,25 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 }
             }
             addPreference(forgetPassword)
-            val about = PreferenceCategory(context).apply { title = getString(R.string.ui_about) }
+            val about = PreferenceCategory(context).apply { setTitle(R.string.app_update_category) }
             addPreference(about)
+            about.addPreference(Preference(context).apply {
+                key = "about_app"
+                title = getString(R.string.about_app_title, getString(R.string.app_name))
+                summary = context.installedAppVersion().name
+                isIconSpaceReserved = false
+                setOnPreferenceClickListener {
+                    startActivity(Intent(context, AboutActivity::class.java))
+                    true
+                }
+            })
+            about.addPreference(SwitchPreferenceCompat(context).apply {
+                key = AUTO_APP_UPDATE_CHECK
+                setTitle(R.string.app_update_auto_check)
+                setSummary(R.string.app_update_auto_check_summary)
+                setDefaultValue(AUTO_APP_UPDATE_DEFAULT)
+                isIconSpaceReserved = false
+            })
             about.addPreference(Preference(context).apply {
                 title = "PikPak Core"
                 val core = CoreRuntime.active
@@ -331,20 +308,15 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                     true
                 }
             })
-            about.addPreference(Preference(context).apply {
-                setTitle(R.string.workspace_settings_version)
-                @Suppress("DEPRECATION")
-                val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                summary = appVersion
-                isSelectable = false
-                isIconSpaceReserved = false
-            })
             applySummaryColors()
         }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (activity?.intent?.getBooleanExtra(OPEN_DIRECTORY_CACHE, false) == true) {
+            scrollToPreference(warmDirectory)
+        }
         val disk = previewDisk
         val app = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
@@ -385,8 +357,33 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         super.onPause()
     }
 
-    private fun beginWarmup() {
-        runCatching { PreviewWarmupService.start(requireContext()) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PENDING_CACHE_TARGET, pendingWarmup?.name)
+    }
+
+    private fun warmupPreference(target: CacheWarmupTarget) = Preference(requireContext()).apply {
+        key = if (target == CacheWarmupTarget.Directory) "cache_directory_now" else "cache_previews_now"
+        setTitle(target.title)
+        isPersistent = false
+        isIconSpaceReserved = false
+        setOnPreferenceClickListener {
+            val state = PreviewWarmupService.state.value
+            if (state.running) {
+                if (state.target == target) PreviewWarmupService.cancel(context)
+            } else if (pendingWarmup == null) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    pendingWarmup = target
+                    requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else beginWarmup(target)
+            }
+            true
+        }
+    }
+
+    private fun beginWarmup(target: CacheWarmupTarget) {
+        runCatching { PreviewWarmupService.start(requireContext(), target) }
             .onFailure { Toast.makeText(requireContext(), getString(R.string.ui_cache_start_failed), Toast.LENGTH_LONG).show() }
     }
 
@@ -464,20 +461,22 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun renderCache() {
-        val context = requireContext()
-        val prefs = context.appearancePreferences()
-        val stats = prefs.getBoolean(DRIVE_FOLDER_STATS, true)
-        val images = prefs.getBoolean(APPEARANCE_PREVIEW_CACHE, false)
+        val images = requireContext().appearancePreferences().getBoolean(APPEARANCE_PREVIEW_CACHE, false)
         val state = PreviewWarmupService.state.value
-        warmup.title = if (state.running) getString(R.string.ui_stop_cache) else getString(R.string.ui_cache_now)
-        warmup.isEnabled = state.running || stats || images
-        warmup.summary = when {
-            !warmup.isEnabled -> getString(R.string.ui_cache_disabled_hint)
-            state.summary.isNotBlank() -> state.summary
-            stats && images -> getString(R.string.ui_cache_stats_and_previews)
-            stats -> getString(R.string.ui_cache_stats)
-            else -> getString(R.string.ui_cache_previews)
+        fun render(preference: Preference, target: CacheWarmupTarget, available: Boolean) {
+            val selected = state.target == target
+            val active = selected && state.running
+            preference.setTitle(if (active) R.string.ui_stop_cache else target.title)
+            preference.isEnabled = active || !state.running && available
+            preference.summary = when {
+                selected && state.summary.isNotBlank() -> state.summary
+                available -> getString(target.description)
+                else -> getString(R.string.ui_cache_previews_disabled_hint)
+            }
         }
+        render(warmDirectory, CacheWarmupTarget.Directory, available = true)
+        render(warmPreviews, CacheWarmupTarget.Previews, available = images)
+        findPreference<Preference>("clear_drive_search_index")?.isEnabled = !state.running
     }
 
     private fun renderNotificationSettings() {
@@ -488,5 +487,9 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             Build.VERSION.SDK_INT >= 36 && Build.MANUFACTURER.equals("samsung", true) -> getString(R.string.ui_notification_nowbar_hint)
             else -> getString(R.string.ui_notification_action_hint)
         }
+    }
+
+    private companion object {
+        const val PENDING_CACHE_TARGET = "pending_cache_target"
     }
 }

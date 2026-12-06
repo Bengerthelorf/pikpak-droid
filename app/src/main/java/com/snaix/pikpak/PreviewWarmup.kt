@@ -11,11 +11,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+internal enum class CacheWarmupTarget(val title: Int, val description: Int) {
+    Directory(R.string.ui_cache_directory_now, R.string.ui_cache_directory),
+    Previews(R.string.ui_cache_previews_now, R.string.ui_cache_previews),
+}
+
 internal data class CacheWarmupState(
     val running: Boolean = false,
     val summary: String = "",
     val completed: Int = 0,
     val total: Int? = null,
+    val target: CacheWarmupTarget? = null,
 )
 
 /** Fills the same account-scoped entries consumed by the file list and icon view. */
@@ -30,7 +36,7 @@ internal class PreviewWarmup(
     private val listingOwner: () -> String? = currentOwner,
     private val onIndexSynced: () -> Unit = {},
 ) {
-    private class PreviewsCleared : CancellationException()
+    private class PreviewStageStopped(val reason: Int) : CancellationException()
     private val previewGeneration = disk.generation
 
     private val scan = UUID.randomUUID().toString()
@@ -45,6 +51,7 @@ internal class PreviewWarmup(
     private val covers = FolderCovers(context, previews, disk, currentOwner, ::children)
     private val prefs = context.appearancePreferences()
     private val listingCache = DriveListingCache(context)
+    private var useIndex = false
 
     /** This is callable from a second IO thread while JNI is waiting on the server. */
     fun cancel() {
@@ -61,57 +68,86 @@ internal class PreviewWarmup(
 
     private suspend fun previewCheckpoint() {
         checkpoint()
-        if (disk.generation != previewGeneration || !previewsStillRequested()) throw PreviewsCleared()
+        if (!prefs.getBoolean(APPEARANCE_PREVIEW_CACHE, false)) {
+            throw PreviewStageStopped(R.string.model_cache_previews_disabled)
+        }
+        if (disk.generation != previewGeneration || !previewsStillRequested()) {
+            throw PreviewStageStopped(R.string.model_cache_previews_cleared)
+        }
     }
 
     private suspend fun children(id: String): List<CloudFile> {
         previewCheckpoint()
         listings.get(id)?.let { return it }
-        val ticket = listingCache.beginRead()
-        val response = api.call("files", "parent" to id) as? JSONArray ?: error(appString(R.string.model_cache_cannot_read))
+        val files = if (useIndex) api.cachedDriveListing(id) else listingCache.read(owner, id)
         previewCheckpoint()
-        val files = response.files()
-        if (owner == listingOwner()) listingCache.write(owner, id, files, ticket)
-        return files.filter { it.id.isNotBlank() && (it.folder || it.thumbnail != null) }
+        return checkNotNull(files) { appString(R.string.model_cache_cannot_read) }
+            .filter { it.id.isNotBlank() && (it.folder || it.thumbnail != null) }
             .also { listings.put(id, it) }
     }
 
-    suspend fun run(progress: suspend (CacheWarmupState) -> Unit): String = withContext(Dispatchers.IO) {
+    suspend fun run(target: CacheWarmupTarget, progress: suspend (CacheWarmupState) -> Unit): String = withContext(Dispatchers.IO) {
         checkpoint()
         check(api.call("init") == true) { appString(R.string.model_sign_in_first) }
-        val results = mutableListOf<String>()
-        var retry = false
-        suspend fun stage(label: String, work: suspend () -> String) {
+        check(owner == listingOwner()) { appString(R.string.model_cache_identify_account) }
+        try {
+            cacheDirectory(progress)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            checkpoint()
+            return@withContext incomplete(R.string.model_cache_directory_incomplete, error)
+        }
+        val ready = appString(R.string.model_cache_directory_ready)
+        if (target == CacheWarmupTarget.Directory) return@withContext ready
+        val result = try {
+            fillPreviews(progress)
+        } catch (stopped: PreviewStageStopped) {
+            appString(stopped.reason)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            checkpoint()
+            incomplete(R.string.model_cache_previews_incomplete, error)
+        }
+        listOf(ready, result).joinToString(appString(R.string.model_stage_separator))
+    }
+
+    private fun incomplete(label: Int, error: Exception): String {
+        val reason = error.message?.trimEnd('。', '.')?.takeIf(String::isNotBlank)
+        return if (reason == null) appString(label) else appString(R.string.model_cache_failure_reason, appString(label), reason)
+    }
+
+    private suspend fun cacheDirectory(progress: suspend (CacheWarmupState) -> Unit) {
+        progress(CacheWarmupState(true, appString(R.string.model_cache_building_directory)))
+        if (api.supportsCachedDriveListing) {
             try {
-                results += work()
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                syncIndex()
+                check(api.cachedDriveListing("") != null) { appString(R.string.model_cache_root_unreadable) }
                 checkpoint()
-                val reason = error.message?.trimEnd('。')?.takeIf { it.isNotBlank() }
-                results += if (reason == null) label else "$label：$reason"
-                retry = true
+                useIndex = true
+                onIndexSynced()
+                return
+            } catch (error: CloudError) {
+                if (error.code != "index_unavailable") throw error
             }
         }
-        if (prefs.getBoolean(DRIVE_FOLDER_STATS, true)) {
-            stage(appString(R.string.model_cache_stats_unchanged)) {
-                if (api.supportsFolderIndex) {
-                    progress(CacheWarmupState(true, appString(R.string.model_cache_syncing_stats)))
-                    syncIndex()
-                    onIndexSynced()
-                    appString(R.string.model_cache_stats_done)
-                } else appString(R.string.model_cache_update_core)
-            }
+
+        // Compatibility path for cores without a local directory reader. Save every listing before
+        // fetching an image, and let preview discovery reuse those same listings.
+        val directories = DriveDirectoryQueue()
+        var completed = 0
+        while (true) {
+            val parent = directories.takeNext() ?: break
+            checkpoint()
+            val ticket = listingCache.beginRead()
+            val reason = if (parent.isEmpty()) R.string.model_cache_root_unreadable else R.string.model_cache_cannot_read
+            val response = api.call("files", "parent" to parent) as? JSONArray ?: error(appString(reason))
+            checkpoint()
+            val files = response.files()
+            val saved = if (listingCache.write(owner, parent, files, ticket)) files else listingCache.read(owner, parent)
+            checkNotNull(saved) { appString(R.string.model_cache_save_directory_failed) }
+            saved.forEach { if (it.folder && it.id.isNotBlank()) directories.enqueue(it.id) }
+            progress(CacheWarmupState(true, appString(R.string.model_cache_directory_progress, ++completed), completed))
         }
-        checkpoint()
-        if (prefs.getBoolean(APPEARANCE_PREVIEW_CACHE, false)) {
-            try {
-                stage(appString(R.string.model_cache_previews_incomplete)) { fillPreviews(progress) }
-            } catch (_: PreviewsCleared) {
-                results += appString(R.string.model_cache_previews_cleared)
-            }
-        }
-        val summary = results.joinToString(appString(R.string.model_stage_separator)).ifEmpty { appString(R.string.model_cache_enable_first) }
-        if (retry) appString(R.string.model_cache_retry_summary, summary) else summary
     }
 
     private suspend fun syncIndex() {
@@ -124,7 +160,7 @@ internal class PreviewWarmup(
         try {
             checkpoint()
             // The native index coalesces concurrent syncs for the same account's SQLite path.
-            api.call("folder_index_sync", "scan" to scan, "force_full" to false)
+            api.call("folder_index_sync", "scan" to scan, "force_full" to false, "report_unavailable" to true)
             checkpoint()
         } finally {
             synchronized(scanLock) {

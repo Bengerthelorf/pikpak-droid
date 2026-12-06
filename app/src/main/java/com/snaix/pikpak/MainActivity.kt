@@ -15,12 +15,10 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.SeslProgressBar
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -58,6 +56,15 @@ class MainActivity : MiniPlayerHostActivity() {
     private val pendingLinks = ArrayDeque<String>()
     private var incomingDialog: AlertDialog? = null
     private var restoredIncomingDialog: Bundle? = null
+    private val miniBack = object : PreviewBackCallback({ findViewById(android.R.id.content) }) {
+        override fun handleOnBackPressed() {
+            restorePreview(animate = false)
+            if (InAppPlayback.hasSeparatePip(this@MainActivity) && moveTaskToBack(true)) return
+            closeHostedMini()
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+        }
+    }
 
     private val upload = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = transferPicker.takeUpload()
@@ -94,7 +101,6 @@ class MainActivity : MiniPlayerHostActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        delegate.localNightMode = appearancePreferences().themeMode().nightMode
         super.onCreate(savedInstanceState)
         transferPicker = TransferPickerState(cacheDir, savedInstanceState)
         enableEdgeToEdge()
@@ -124,21 +130,8 @@ class MainActivity : MiniPlayerHostActivity() {
             }
         }
         setContentView(content)
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (workspace?.handleBack() == true) return
-                if (InAppPlayback.hasSeparatePip(this@MainActivity) && moveTaskToBack(true)) return
-                closeHostedMini()
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
-            }
-        })
-        lifecycleScope.launch {
-            model.observe { model.theme }.collect { theme ->
-                if (delegate.localNightMode != theme.nightMode) delegate.localNightMode = theme.nightMode
-            }
-        }
+        onBackPressedDispatcher.addCallback(this, miniBack)
+        lifecycleScope.launch { InAppPlayback.mini.collect { updateMiniBack() } }
         lifecycleScope.launch {
             model.observe { model.starting to model.signedIn }.collect { (starting, signedIn) ->
                 if (!fixtureMode) showStage(if (starting) 0 else if (signedIn) 2 else 1)
@@ -182,7 +175,24 @@ class MainActivity : MiniPlayerHostActivity() {
         outState.putBundle("incomingDialog", incomingDialog?.takeIf { it.isShowing }?.onSaveInstanceState() ?: restoredIncomingDialog)
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        updateMiniBack()
+        if (!fixtureMode && !isInPictureInPictureMode) lifecycleScope.launch {
+            val release = (application as DroidApplication).appUpdateChecks.automatic() ?: return@launch
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isFinishing &&
+                !isInPictureInPictureMode && appearancePreferences().getBoolean(AUTO_APP_UPDATE_CHECK, AUTO_APP_UPDATE_DEFAULT) &&
+                release.isNewerThan(installedAppVersion().name)
+            ) showDroidUpdate(release)
+        }
+    }
+
+    private fun updateMiniBack() {
+        miniBack.isEnabled = InAppPlayback.ownerForHost(this) != null || InAppPlayback.hasSeparatePip(this)
+    }
+
     override fun onDestroy() {
+        workspace?.dispose()
         incomingDialog?.setOnDismissListener(null)
         incomingDialog?.dismiss()
         if (isFinishing) transferPicker.clear()
@@ -204,10 +214,7 @@ class MainActivity : MiniPlayerHostActivity() {
         content.removeAllViews()
         val next = when (stage) {
             0 -> FrameLayout(this).apply {
-                val spinner = SeslProgressBar(context, null, 0, androidx.appcompat.R.style.Widget_AppCompat_ProgressBar).apply {
-                    isIndeterminate = true
-                }
-                addView(spinner, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+                addView(LoadingIndicator(context), FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
             }
             1 -> {
                 login = LoginView(this, screenModel, screenActions)

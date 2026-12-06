@@ -22,7 +22,6 @@ internal object CoreReleases {
     private const val MAX_BINARY = 64L * 1024 * 1024
     private const val MAX_MANIFEST = 128L * 1024
     private const val MAX_METADATA = 1024L * 1024
-    private val stableVersion = Regex("""v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)""")
     private val hexDigest = Regex("[0-9a-fA-F]{64}")
     private val manifestEntry = Regex("""([0-9a-fA-F]{64}) [ *](.+)""")
 
@@ -36,18 +35,9 @@ internal object CoreReleases {
     }
 
     private fun versionParts(version: String): List<String> =
-        requireNotNull(stableVersion.matchEntire(version)) { appString(R.string.model_core_bad_version) }.groupValues.drop(1)
+        requireNotNull(stableReleaseVersionParts(version)) { appString(R.string.model_core_bad_version) }
 
-    fun newer(a: String, b: String): Boolean {
-        val left = versionParts(a)
-        val right = versionParts(b)
-        for (i in left.indices) {
-            val length = left[i].length.compareTo(right[i].length)
-            val comparison = if (length != 0) length else left[i].compareTo(right[i])
-            if (comparison != 0) return comparison > 0
-        }
-        return false
-    }
+    fun newer(a: String, b: String): Boolean = isNewerRelease(versionParts(a), versionParts(b))
 
     private fun assetUrl(tag: String, name: String) = "https://github.com/$REPO/releases/download/$tag/$name"
 

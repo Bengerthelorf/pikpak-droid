@@ -6,7 +6,7 @@
 
 采用原生 One UI 界面的第三方 PikPak 安卓客户端。浏览云盘、播放视频，也能从其他应用接收磁力链接。
 
-**[下载 0.1.1 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.1/PikPak-Droid-0.1.1-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.1) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
+**[下载 0.1.2 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.2/PikPak-Droid-0.1.2-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.2) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
 
 | 云盘 | 侧边栏 | 播放器 |
 | :---: | :---: | :---: |
@@ -18,6 +18,7 @@
 
 - **浏览云盘**　切换列表与图标视图，自选文件夹封面，按类型、大小或时间分组。打开子目录后返回，会停在之前浏览的位置。
 - **查找文件**　搜索整个云盘或当前文件夹。已缓存的目录会先显示，后台刷新时仍可继续浏览。搜索结果中的文件夹可直接进入真实路径，文件菜单的「查看所在目录」会定位到对应文件。
+- **缓存和云盘活动**　分别建立目录缓存和图片缓存，预览缓存会先保存目录结构。「关于」按已缓存文件的创建日期展示活动热力图，也可检查 APK 更新。自动检查可在设置中开关。
 - **播放视频**　切换画质、音轨和字幕，字幕可从手机或云盘选取。双击左右两侧跳转，下滑收为可拖动的小窗，返回桌面可继续画中画播放。长按画面可临时加速。画质面板分别选择片源和本机处理目标，显示实际运行的模型和尺寸。实拍使用 MuLUT，轻档降低模型处理尺寸，画质档按选定尺寸重建。动画使用 Anime4K CNN。1080p 及以下 SDR 片源可选 2～4 倍运动插帧，输出受屏幕刷新率限制。
 - **播放记录**　从侧边栏查看 PikPak 云端记录。内置播放器按文件上报进度，再次打开时读取同账号在其他客户端留下的断点。
 - **弹幕**　点播放控件中字幕左边的弹幕图标，即可搜索弹弹play、导入本机 XML 或使用兼容服务。确认搜索后才发送片名和集号。设置与播放器共用弹幕显示选项，包括类型、字号、不透明度、覆盖区域和滚动时间。弹幕会跟随视频进入小窗和系统画中画。[弹弹play 开放弹幕网络](https://www.dandanplay.com)
@@ -45,9 +46,11 @@ PikPak-Droid 与 pikpaktui 共用 Rust 核心。打开「设置 → PikPak Core�
 
 发布者在构建时提供弹弹play 应用凭据。CI 可设置 <code>DANDANPLAY_APP_ID</code> 和 <code>DANDANPLAY_APP_SECRET</code>。本地构建也可在 Gradle 用户目录的 <code>pikpak-droid/dandanplay.json</code> 中保存 <code>appId</code> 和 <code>appSecret</code> 两个字段。环境变量优先。凭据应保存在源码库之外，打包后仍可从 APK 提取。播放器优先使用包内凭据，缺少时兼容旧开发版的单机配置。自行构建且未配置凭据时，可使用 XML 和兼容服务。[开发者中心](https://dev.dandanplay.com/) · [官方接入文档](https://doc.dandanplay.com/open/)
 
-0.1.1 内置 pikpaktui Core 0.0.69，支持云端播放记录、画质元数据和传输进度。[Core 0.0.69 发布说明](https://github.com/Bengerthelorf/pikpaktui/releases/tag/v0.0.69)
+0.1.2 内置 pikpaktui Core 0.0.69，支持云端播放记录、画质元数据和传输进度。[Core 0.0.69 发布说明](https://github.com/Bengerthelorf/pikpaktui/releases/tag/v0.0.69)
 
 默认 APK 输出到 <code>app/build/outputs/apk/debug/app-debug.apk</code>。仓库内附带的 ARM64 核心版本和 SHA-256 记录在 <a href="core/bundled/manifest.json">核心清单</a>中。
+
+真机测试使用 **PikPak-Droid Test**，包名为 `com.snaix.pikpak.qa`。本机的 `build-android` 通过 `PIKPAK_DROID_TEST_KEYSTORE` 选择固定的测试签名。测试结束后保留手机上的测试版和数据，之后用同一把测试密钥签出的 APK 覆盖安装。
 
 </details>
 

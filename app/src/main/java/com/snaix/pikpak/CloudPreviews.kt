@@ -16,7 +16,6 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.appcompat.widget.AppCompatImageView
-import androidx.appcompat.widget.SeslProgressBar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -215,10 +214,7 @@ internal class FileThumbnailView(
     context: Context, private val previewSize: Int = 42, private val symbolSize: Int = 25,
 ) : FrameLayout(context) {
     private val image = AppCompatImageView(context)
-    private val indicator = SeslProgressBar(
-        context, null, 0, androidx.appcompat.R.style.Widget_AppCompat_ProgressBar_Small,
-    ).apply {
-        isIndeterminate = true
+    private val indicator = LoadingIndicator(context).apply {
         contentDescription = appString(R.string.model_thumbnail_loading)
         visibility = GONE
     }

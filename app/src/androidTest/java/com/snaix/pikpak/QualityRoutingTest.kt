@@ -2,11 +2,9 @@ package com.snaix.pikpak
 
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.inspector.WindowInspector
@@ -141,17 +139,14 @@ class QualityRoutingTest {
 }
 
 internal fun assertRoutingAccent(target: RadioButton) {
-    if (Build.VERSION.SDK_INT < 31) return
-    val context = target.context
-    val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    val expected = context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+    val expected = assertUsesOneUiAccent(target.context)
     assertEquals(expected, target.buttonTintList?.getColorForState(target.drawableState, 0))
     val columns = (target.parent as View).parent as View
     val bitmap = Bitmap.createBitmap(columns.width, columns.height, Bitmap.Config.ARGB_8888)
     try {
         columns.draw(Canvas(bitmap))
         val center = columns.width / 2
-        assertTrue("The routing curve uses the selected control's wallpaper accent",
+        assertTrue("The routing curve uses the selected control's One UI accent",
             (0 until columns.height).any { y -> bitmap.getPixel(center, y) == expected })
     } finally { bitmap.recycle() }
 }

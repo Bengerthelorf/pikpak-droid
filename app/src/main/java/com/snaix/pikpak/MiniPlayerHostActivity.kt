@@ -3,6 +3,7 @@ package com.snaix.pikpak
 import android.app.PictureInPictureParams
 import android.app.PictureInPictureUiState
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -29,6 +30,9 @@ import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 abstract class MiniPlayerHostActivity : AppCompatActivity() {
+    private val themeChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == APPEARANCE_THEME || key == null) applySavedTheme()
+    }
     internal var playbackTaskId = -1
         private set
     private var owner: PlaybackActivity? = null
@@ -55,6 +59,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applySavedTheme()
         super.onCreate(savedInstanceState)
         // Android may move this activity alone into a new task for PiP, leaving the decoder
         // in the original task. Keep the association across that move and activity recreation.
@@ -64,6 +69,8 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        appearancePreferences().registerOnSharedPreferenceChangeListener(themeChanges)
+        applySavedTheme()
         InAppPlayback.hostStarted(this)
         observation = lifecycleScope.launch {
             InAppPlayback.mini.collect { parked ->
@@ -97,6 +104,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        appearancePreferences().unregisterOnSharedPreferenceChangeListener(themeChanges)
         observation?.cancel()
         observation = null
         if ((isInPictureInPictureMode || leavingPip) && !isChangingConfigurations &&
