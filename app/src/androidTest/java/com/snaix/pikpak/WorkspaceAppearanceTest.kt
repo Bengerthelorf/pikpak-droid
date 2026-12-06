@@ -127,8 +127,13 @@ class WorkspaceAppearanceTest {
             }
             launch(SettingsActivity::class.java).use {
                 val window = it.onActivity { activity -> activity.window }
-                checkWindow(window, mode, "settings", context.getString(R.string.workspace_settings_appearance))
-                checkWindow(window, mode, "settings-summary", context.getString(R.string.workspace_settings_thumbnails_description))
+                checkWindow(window, mode, "settings", context.getString(R.string.settings_display))
+                checkWindow(window, mode, "settings-summary", context.getString(R.string.settings_cleanup_summary))
+            }
+            launchFixtureActivity(SettingsActivity::class.java, settingsIntent(context, SettingsSection.Display)).use {
+                val window = it.onActivity { activity -> activity.window }
+                checkWindow(window, mode, "settings-display", context.getString(R.string.workspace_settings_appearance))
+                checkWindow(window, mode, "settings-display-summary", context.getString(R.string.workspace_settings_thumbnails_description))
             }
             launch(CoreSettingsActivity::class.java).use {
                 val window = it.onActivity { activity -> activity.window }

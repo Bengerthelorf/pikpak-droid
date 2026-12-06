@@ -4,16 +4,16 @@
     <item name="playback_quality_icon" type="drawable">@drawable/ic_oui_screen_resolution</item>
 
     <style name="PlaybackControl" parent="Widget.AppCompat.ImageButton">
-        <item name="android:layout_width">48dp</item>
-        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_width">@dimen/control_touch_size</item>
+        <item name="android:layout_height">@dimen/control_touch_size</item>
         <item name="android:background">@drawable/sesl_action_bar_item_background</item>
         <item name="android:focusable">true</item>
         <item name="android:padding">12dp</item>
         <item name="android:tint">?android:attr/textColorPrimary</item>
     </style>
     <style name="PlaybackSkip" parent="Widget.AppCompat.Button.Borderless">
-        <item name="android:layout_width">48dp</item>
-        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_width">@dimen/control_touch_size</item>
+        <item name="android:layout_height">@dimen/control_touch_size</item>
         <item name="android:background">@drawable/sesl_action_bar_item_background</item>
         <item name="android:drawablePadding">2dp</item>
         <item name="android:drawableTint">?android:attr/textColorPrimary</item>

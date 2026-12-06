@@ -24,7 +24,7 @@ class AppLanguagesTest {
         assertNotNull(app.packageManager.resolveActivity(picker, PackageManager.MATCH_DEFAULT_ONLY))
         val settings = Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(app.packageName)
         assertEquals(SettingsActivity::class.java.name, app.packageManager.resolveActivity(settings, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.name)
-        launchFixtureActivity(SettingsActivity::class.java, settings).use { scenario ->
+        launchFixtureActivity(SettingsActivity::class.java, settingsIntent(app, SettingsSection.Display)).use { scenario ->
             scenario.onActivity { activity ->
                 val language = (activity.supportFragmentManager.fragments.single() as WorkspacePreferencesFragment)
                     .findPreference<Preference>("app_language")

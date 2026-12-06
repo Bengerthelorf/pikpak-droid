@@ -1,4 +1,25 @@
 <resources>
+    <string name="settings_display">Display and language</string>
+    <string name="settings_display_summary">Theme, app language, thumbnails and drawer</string>
+    <string name="settings_playback">Player</string>
+    <string name="settings_playback_summary">Video enhancement, frame interpolation and danmaku</string>
+    <string name="settings_cache">Cache</string>
+    <string name="settings_cache_summary">Directory cache, previews and storage limits</string>
+    <string name="settings_cleanup">Clear local data</string>
+    <string name="settings_cleanup_summary">Remove previews, the search index or a saved password</string>
+    <string name="settings_clear_index_question">Clear the drive search index?</string>
+    <string name="settings_clear_index_message">Remove the directory index built on this device. Whole-drive search and the activity chart can use it again after you rebuild the directory cache.</string>
+    <string name="settings_clear_index_busy">Wait for the current cache operation to finish.</string>
+    <string name="settings_index_clearing">Clearing the drive search index…</string>
+    <string name="settings_forget_password_question">Forget the saved password?</string>
+    <string name="settings_forget_password_confirm">Forget</string>
+    <string name="about_design_title">Interface design</string>
+    <string name="about_design_description">PikPak-Droid follows One UI for navigation, dialogs and controls. Accent colors follow the app theme, including the glass artwork and drive activity chart on this page.\n\nSettings are grouped by task. Actions that clear local data describe their effect and ask for confirmation.</string>
+    <string name="about_background_title">Top card background</string>
+    <string name="about_background_description">Use the theme background or choose a photo for the top card.</string>
+    <string name="about_background_choose">Choose photo</string>
+    <string name="about_background_default">Use theme</string>
+    <string name="about_background_failed">Couldn’t change the background. Try another photo.</string>
     <string name="workspace_settings_title">Settings</string>
     <string name="workspace_settings_back">Back</string>
     <string name="workspace_settings_appearance">Appearance</string>

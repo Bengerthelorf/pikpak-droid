@@ -7,25 +7,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import android.text.InputType
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
@@ -274,60 +269,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     }
 
     private fun chooseFolderCover(folder: CloudFile) {
-        val selected = model.folderCovers.selection(folder).toMutableList()
-        val status = context.label(context.getString(R.string.ui_loading_folder), 14f)
-        val list = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context)
-            itemAnimator = null
-        }
-        val adapter = WorkspaceAdapter(context.lifecycleScope, model.previews)
-        list.adapter = adapter
-        val panel = formPanel(listOf(status))
-        panel.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(272), 1f))
-        val box = AlertDialog.Builder(context).setTitle(folder.name)
-            .setView(panel)
-            .setPositiveButton(context.getString(R.string.ui_save_cover)) { _, _ -> model.applyFolderCover(folder, selected.toList()) }
-            .setNeutralButton(context.getString(R.string.ui_choose_automatically)) { _, _ -> model.applyFolderCover(folder, emptyList()) }
-            .setNegativeButton(context.getString(R.string.ui_cancel), null).create()
-        show(box)
-        box.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-        val job = context.lifecycleScope.launch {
-            try {
-                val candidates = model.folderCovers.candidates(folder)
-                selected.retainAll(candidates.map(CloudFile::id).toSet())
-                fun display() {
-                    status.text = if (candidates.isEmpty()) context.getString(R.string.ui_no_cover_candidates)
-                        else context.getString(R.string.ui_cover_selection_count, FolderCovers.LIMIT, selected.size)
-                    adapter.submit(candidates.map { file ->
-                        WorkspaceRow(
-                            file.name,
-                            detail = if (file.folder) context.getString(R.string.ui_folder) else null,
-                            icon = if (file.folder) Symbol.Folder else Symbol.Image,
-                            selected = file.id in selected,
-                            thumbnail = if (file.folder) null else PreviewFile(file, canRefreshLink = true),
-                        ) {
-                            if (file.id in selected) {
-                                selected.remove(file.id)
-                                display()
-                            } else if (selected.size < FolderCovers.LIMIT) {
-                                selected.add(file.id)
-                                display()
-                            }
-                        }
-                    })
-                    box.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = selected.isNotEmpty()
-                }
-                display()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                status.text = error.message ?: context.getString(R.string.ui_cover_load_failed)
-            }
-        }
-        box.setOnDismissListener {
-            job.cancel()
-            list.adapter = null
-        }
+        show(FolderCoverPicker(context, model, folder).dialog)
     }
 
     fun openFile(file: CloudFile) {
@@ -471,46 +413,12 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     }
 
     private fun pickFolder(title: String, verb: String, excluded: Set<String> = emptySet(), perform: (Folder) -> Unit) {
-        val path = mutableListOf(Folder("", context.getString(R.string.ui_cloud_drive)))
-        val breadcrumb = context.label().apply {
-            setSingleLine()
-            ellipsize = TextUtils.TruncateAt.START
-        }
-        val up = context.button(context.getString(R.string.ui_up_one_level)) {}
-        val status = context.label("", 14f)
-        val list = ListView(context)
-        val panel = formPanel(listOf(breadcrumb, up, status))
-        panel.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(245), 1f))
-        val box = AlertDialog.Builder(context).setTitle(title).setView(panel)
-            .setPositiveButton(context.getString(R.string.ui_use_current_folder, verb)) { _, _ -> perform(path.last()) }
-            .setNegativeButton(context.getString(R.string.ui_cancel), null).create()
-        var job: Job? = null
-        fun load() {
-            job?.cancel()
-            val folder = path.last()
-            breadcrumb.text = path.joinToString(" / ") { it.name }
-            up.showWhen(path.size > 1)
-            status.text = context.getString(R.string.ui_loading)
-            status.showWhen(true)
-            list.adapter = null
-            box.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-            job = model.folders(folder.id) { files, failure ->
-                val dirs = files.filterNot { it.id in excluded }
-                status.text = failure ?: if (dirs.isEmpty()) context.getString(R.string.ui_no_child_folders) else ""
-                status.showWhen(status.text.isNotEmpty())
-                list.adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, dirs.map(CloudFile::name))
-                list.setOnItemClickListener { _, _, index, _ ->
-                    val target = dirs[index]
-                    path.add(Folder(target.id, target.name))
-                    load()
-                }
-                box.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = failure == null
-            }
-        }
-        up.setOnClickListener { path.removeAt(path.lastIndex); load() }
-        box.setOnDismissListener { job?.cancel() }
-        show(box)
-        load()
+        val account = model.transferAccountScope()
+        show(CloudFolderPicker(context, title, CloudFolderSelection.Destination(verb, excluded, perform),
+            readFolder = model::readDriveFolder,
+            readCachedFolder = model::readCachedDriveFolder,
+            isCurrentAccount = { model.signedIn && account == model.transferAccountScope() },
+        ).dialog)
     }
 
     fun addTask(initial: String = "", destination: Folder? = null): AlertDialog? {
@@ -682,7 +590,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         var selected = 1
         val code = AppCompatCheckBox(context).apply { text = context.getString(R.string.ui_share_requires_code) }
         val separate = AppCompatCheckBox(context).apply { text = context.getString(R.string.ui_separate_share_links) }
-        val panel = formPanel(if (targets.size > 1) listOf(code, separate) else listOf(code))
+        val panel = context.dialogForm(if (targets.size > 1) listOf(code, separate) else listOf(code))
         val box = AlertDialog.Builder(context).setTitle(context.getString(R.string.ui_create_share))
             .setSingleChoiceItems(arrayOf(context.getString(R.string.ui_one_day), context.getString(R.string.ui_seven_days), context.getString(R.string.ui_thirty_days), context.getString(R.string.ui_forever)), selected) { _, index -> selected = index }
             .setView(panel)
@@ -784,13 +692,6 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         }
     }
 
-    private fun formPanel(views: List<View>) = context.column().apply {
-        setPadding(context.dp(22), context.dp(12), context.dp(22), context.dp(8))
-        views.forEach { child ->
-            addView(child, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = context.dp(10) })
-        }
-    }
-
     private fun textField(label: String, initial: String = "", type: Int = InputType.TYPE_CLASS_TEXT): DialogField {
         val layout = TextInputLayout(context).apply { hint = label }
         val edit = TextInputEditText(context).apply { inputType = type; isSingleLine = true; setText(initial) }
@@ -806,7 +707,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         valid: () -> Boolean,
         action: () -> Unit,
     ): AlertDialog {
-        val scroll = ScrollView(context).apply { addView(formPanel(views)) }
+        val scroll = ScrollView(context).apply { addView(context.dialogForm(views)) }
         val box = AlertDialog.Builder(context).setTitle(title).setView(scroll)
             .setNegativeButton(context.getString(R.string.ui_cancel), null)
             .setPositiveButton(confirm) { _, _ -> action() }.create()
@@ -836,7 +737,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         }
         val builder = AlertDialog.Builder(context).setTitle(file.name)
-            .setView(formPanel(listOf(preview)))
+            .setView(context.dialogForm(listOf(preview)))
             .setNegativeButton(context.getString(R.string.ui_close), null)
         if (source.canRefreshLink && file.category == FileCategory.Video) {
             builder.setPositiveButton(context.getString(R.string.ui_play)) { _, _ -> play(file) }

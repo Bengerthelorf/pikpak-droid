@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.View
 import android.view.inspector.WindowInspector
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -47,6 +48,37 @@ class IsolatedQualitySettings : ExternalResource() {
 }
 
 class QualityRoutingTest {
+    @Test fun frameChoicesStayReadableWhenTheDialogIsNarrow() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "qa-frame-layout-${java.util.UUID.randomUUID()}"
+        val settings = VideoQualitySettings(context.getSharedPreferences(name, Context.MODE_PRIVATE))
+        try {
+            launchFixtureActivity(SettingsActivity::class.java, Intent(context, SettingsActivity::class.java)).use { screen ->
+                screen.onActivity { showVideoProcessingDefaults(it, settings) {} }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                screen.onActivity { activity ->
+                    val choices = WindowInspector.getGlobalWindowViews().asSequence()
+                        .flatMap { it.allViews }.filterIsInstance<RadioGroup>().single()
+                    val checked = choices.checkedRadioButtonId
+                    fun measure(dp: Int) = choices.measure(View.MeasureSpec.makeMeasureSpec(activity.dp(dp), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    measure(150)
+                    assertEquals(RadioGroup.VERTICAL, choices.orientation)
+                    for (index in 0 until choices.childCount) {
+                        val choice = choices.getChildAt(index)
+                        assertEquals(activity.dp(150), choice.measuredWidth)
+                        assertTrue(choice.measuredHeight >= activity.controlTouchSize)
+                    }
+                    measure(400)
+                    assertEquals(RadioGroup.HORIZONTAL, choices.orientation)
+                    assertEquals(checked, choices.checkedRadioButtonId)
+                }
+            }
+        } finally {
+            context.deleteSharedPreferences(name)
+        }
+    }
+
     @Test fun customTargetSurvivesReopenAndNoneDisconnectsOnlyThatSource() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = "qa-routing-" + java.util.UUID.randomUUID()
@@ -90,8 +122,18 @@ class QualityRoutingTest {
                     }
                     assertTrue("Frame-rate choices line up vertically", centers.max() - centers.min() <= 1)
                     custom.performClick()
-                    dialog().allViews.filterIsInstance<EditText>().first().setText("1234")
-                    accept()
+                }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                screen.onActivity {
+                    val field = dialog().allViews.filterIsInstance<EditText>().first()
+                    val confirm = dialog().findViewById<View>(android.R.id.button1)
+                    field.setText("2161")
+                    assertFalse(confirm.isEnabled)
+                    field.onEditorAction(EditorInfo.IME_ACTION_DONE)
+                    assertTrue(field.isShown)
+                    field.setText("1234")
+                    assertTrue(confirm.isEnabled)
+                    field.onEditorAction(EditorInfo.IME_ACTION_DONE)
                     assertTrue((row("1234p") as RadioButton).isChecked)
                     val doubleRate = dialog().allViews.filterIsInstance<RadioButton>()
                         .single { button -> button.contentDescription == it.frameInterpolationLabel(2) }

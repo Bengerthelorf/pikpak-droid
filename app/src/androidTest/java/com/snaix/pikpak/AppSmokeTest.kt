@@ -199,9 +199,9 @@ class AppSmokeTest {
             }.use { settings ->
                 expect(settings, "One UI settings screen") {
                     val toolbar = it.findViewById<dev.oneuiproject.oneui.layout.ToolbarLayout>(R.id.workspace_settings_toolbar)
-                    toolbar.showNavigationButtonAsBack && findText(it.window.decorView, strings.getString(R.string.workspace_settings_appearance)) != null &&
-                        findText(it.window.decorView, strings.getString(R.string.workspace_settings_thumbnails)) != null &&
-                        findText(it.window.decorView, it.getString(R.string.app_language_title)) != null
+                    toolbar.showNavigationButtonAsBack && findText(it.window.decorView, strings.getString(R.string.settings_display)) != null &&
+                        findText(it.window.decorView, strings.getString(R.string.settings_playback)) != null &&
+                        findText(it.window.decorView, it.getString(R.string.settings_cleanup)) != null
                 }
                 settings.onActivity { activity ->
                     val root = activity.findViewById<dev.oneuiproject.oneui.layout.ToolbarLayout>(R.id.workspace_settings_toolbar)

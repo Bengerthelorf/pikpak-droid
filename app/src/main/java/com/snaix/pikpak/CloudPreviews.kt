@@ -55,8 +55,10 @@ internal class CloudPreviews(
         thumbnails[source]?.takeIf { it.bitmap != null || elapsedMillis() - it.at < 30_000 }
     }
 
-    suspend fun thumbnail(source: PreviewFile, generation: Long = disk?.generation ?: 0L): Bitmap? {
-        if (source.file.folder || source.file.thumbnail == null || (disk != null && generation != disk.generation)) return null
+    suspend fun thumbnail(source: PreviewFile, generation: Long = disk?.generation ?: 0L, fetchMissing: Boolean = false): Bitmap? {
+        if (source.file.folder || (source.file.thumbnail == null && !fetchMissing) ||
+            (disk != null && generation != disk.generation)
+        ) return null
         val revision = synchronized(thumbnails) {
             cachedThumbnail(source)?.let { return it.bitmap }
             memoryRevision

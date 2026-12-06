@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -128,9 +129,11 @@ class PreviewWarmupService : Service() {
         internal val indexCommits = mutableIndexCommits.asSharedFlow()
         private val mutableState = MutableStateFlow(CacheWarmupState())
         internal val state = mutableState.asStateFlow()
+        private val mutableClearingDirectory = MutableStateFlow(false)
+        internal val clearingDirectory = mutableClearingDirectory.asStateFlow()
 
         internal fun start(context: Context, target: CacheWarmupTarget) {
-            if (state.value.running) return
+            if (state.value.running || clearingDirectory.value) return
             val intent = Intent(context, PreviewWarmupService::class.java)
                 .putExtra(OWNER, TransferHistory(context).currentAccountScope())
                 .putExtra(TARGET, target.name)
@@ -150,6 +153,25 @@ class PreviewWarmupService : Service() {
             resetFinishedState()
             usage
         }
+
+        internal suspend fun clearDirectoryIndex(context: Context, owner: String?): Boolean =
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (state.value.running || clearingDirectory.value) return@withContext false
+                mutableClearingDirectory.value = true
+                try {
+                    withContext(Dispatchers.IO) {
+                        val history = TransferHistory(context)
+                        history.withOwner {
+                            if (history.currentAccountScope() != owner) throw TransferOwnerChanged()
+                            DriveSearchCache(context).clearAccountIndex(CloudApi(context), history.verifiedAccountScope() != null)
+                        }
+                    }
+                    resetFinishedState()
+                    true
+                } finally {
+                    mutableClearingDirectory.value = false
+                }
+            }
 
         internal fun resetFinishedState() {
             val previous = mutableState.value

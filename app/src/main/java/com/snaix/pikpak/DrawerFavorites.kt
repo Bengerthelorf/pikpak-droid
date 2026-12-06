@@ -190,6 +190,7 @@ internal class DrawerFavorites(
 
     private fun clearRowClips() {
         clippingRows = false
+        movingFooter?.translationY = 0f
         list.findViewById<View>(R.id.drawer_quota_host)?.translationY = 0f
         movingFooter = null
         motionRows.forEach { it.clipBounds = null }
@@ -236,11 +237,16 @@ internal class DrawerFavorites(
 
     private val updateVisibility = Runnable {
         val menuRow = headerView?.takeIf { canAnimate() && (rows.isNotEmpty() || showAllEntry) }
-        removeOutgoing()
         if (menuRow != null) {
             val host = list.findViewById<View>(R.id.drawer_quota_host)
             startFooterDistance = (host?.y?.coerceAtMost(list.height.toFloat()) ?: list.height.toFloat()) - menuRow.top
-            footerMotion?.cancel()
+        }
+        // Preserve the position on screen, then let only the new transition move the footer.
+        if (clippingRows) TransitionManager.endTransitions(list)
+        footerMotion?.cancel()
+        clearRowClips()
+        removeOutgoing()
+        if (menuRow != null) {
             footerProgress = 0f
             clippingRows = true
             clipRowsAboveFooter()
@@ -274,9 +280,6 @@ internal class DrawerFavorites(
                 }
                 start()
             }
-        } else {
-            footerMotion?.cancel()
-            clearRowClips()
         }
         menu.stopDispatchingItemsChanged()
         try {

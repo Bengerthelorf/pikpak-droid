@@ -6,7 +6,7 @@
 
 采用原生 One UI 界面的第三方 PikPak 安卓客户端。浏览云盘、播放视频，也能从其他应用接收磁力链接。
 
-**[下载 0.1.2 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.2/PikPak-Droid-0.1.2-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.2) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
+**[下载 0.1.3 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.3/PikPak-Droid-0.1.3-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.3) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
 
 | 云盘 | 侧边栏 | 播放器 |
 | :---: | :---: | :---: |
@@ -46,7 +46,7 @@ PikPak-Droid 与 pikpaktui 共用 Rust 核心。打开「设置 → PikPak Core�
 
 发布者在构建时提供弹弹play 应用凭据。CI 可设置 <code>DANDANPLAY_APP_ID</code> 和 <code>DANDANPLAY_APP_SECRET</code>。本地构建也可在 Gradle 用户目录的 <code>pikpak-droid/dandanplay.json</code> 中保存 <code>appId</code> 和 <code>appSecret</code> 两个字段。环境变量优先。凭据应保存在源码库之外，打包后仍可从 APK 提取。播放器优先使用包内凭据，缺少时兼容旧开发版的单机配置。自行构建且未配置凭据时，可使用 XML 和兼容服务。[开发者中心](https://dev.dandanplay.com/) · [官方接入文档](https://doc.dandanplay.com/open/)
 
-0.1.2 内置 pikpaktui Core 0.0.69，支持云端播放记录、画质元数据和传输进度。[Core 0.0.69 发布说明](https://github.com/Bengerthelorf/pikpaktui/releases/tag/v0.0.69)
+0.1.3 内置 pikpaktui Core 0.0.69，支持云端播放记录、画质元数据和传输进度。[Core 0.0.69 发布说明](https://github.com/Bengerthelorf/pikpaktui/releases/tag/v0.0.69)
 
 默认 APK 输出到 <code>app/build/outputs/apk/debug/app-debug.apk</code>。仓库内附带的 ARM64 核心版本和 SHA-256 记录在 <a href="core/bundled/manifest.json">核心清单</a>中。
 
@@ -54,7 +54,7 @@ PikPak-Droid 与 pikpaktui 共用 Rust 核心。打开「设置 → PikPak Core�
 
 </details>
 
-界面使用 [One UI Design](https://github.com/tribalfs/oneui-design) 与 SESL，播放器使用 [AndroidX Media3](https://developer.android.com/media/media3)。项目采用 [Apache License 2.0](LICENSE)。PikPak 和 One UI 商标归各自权利人所有。
+界面使用 [One UI Design](https://github.com/tribalfs/oneui-design) 与 SESL，播放器使用 [AndroidX Media3](https://developer.android.com/media/media3)。项目采用 [Apache License 2.0](LICENSE)。PikPak 和 One UI 商标归各自权利人所有。主题、控件复用和交互约定见[界面规范](docs/design.md)。
 
 ### 自动打包
 

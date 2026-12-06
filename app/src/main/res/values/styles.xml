@@ -9,10 +9,30 @@
     <style name="Widget.PikPak.LoadingIndicator" parent="Widget.AppCompat.ProgressBar">
         <item name="android:indeterminate">true</item>
     </style>
+    <dimen name="control_touch_size">48dp</dimen>
     <dimen name="action_button_spacing">8dp</dimen>
     <declare-styleable name="WorkspaceText">
         <attr name="android:textColorPrimary" />
         <attr name="android:textColorSecondary" />
     </declare-styleable>
     <color name="launcher_background">#3268E6</color>
+    <style name="Widget.PikPak.AboutLink" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:drawablePadding">8dp</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingHorizontal">12dp</item>
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Widget.PikPak.AboutDivider" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginHorizontal">16dp</item>
+        <item name="android:background">?android:attr/listDivider</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
 </resources>

@@ -143,15 +143,7 @@ internal class CloudModel(
     }
     private val previewDisk = PreviewDiskCache(application, transferHistory::currentAccountScope)
     val previews = previewProvider ?: CloudPreviews(disk = previewDisk) { fileId -> io("links", "id" to fileId) as? JSONObject }
-    val folderCovers = FolderCovers(application, previews, previewDisk, transferHistory::currentAccountScope) { id ->
-        val owner = transferHistory.verifiedAccountScope()
-        val ticket = listingCache.beginRead()
-        val files = readWithRetry("files", "parent" to id).files()
-        if (owner != null && owner == transferHistory.verifiedAccountScope()) {
-            withContext(Dispatchers.IO) { listingCache.write(owner, id, files, ticket) }
-        }
-        files
-    }
+    val folderCovers = FolderCovers(application, previews, previewDisk, transferHistory::currentAccountScope, ::readDriveFolder)
     private var restoreJob: Job? = null
     private var loadJob: Job? = null
     private val searchCatalogs = mutableMapOf<String, Deferred<List<CloudFile>>>()
@@ -316,7 +308,7 @@ internal class CloudModel(
         return FolderCoverRequest(file, selected, folderCovers.key(file, selected))
     }
 
-    fun applyFolderCover(folder: CloudFile, selection: List<String>) {
+    fun applyFolderCover(folder: CloudFile, selection: List<FolderCoverItem>) {
         folderCovers.setSelection(folder, selection)
         coverRevision++
     }
@@ -2010,16 +2002,22 @@ internal class CloudModel(
         withContext(Dispatchers.IO) { transfer.hash(uri) }
     }, complete)
 
-    fun folders(parent: String, complete: (List<CloudFile>, String?) -> Unit): Job =
-        viewModelScope.launch {
-            try {
-                val folders = io("files", "parent" to parent).files().filter(CloudFile::folder)
-                complete(folders.sortedBy { it.name.lowercase() }, null)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                complete(emptyList(), error.message)
+    suspend fun readDriveFolder(parent: String): List<CloudFile> {
+        val owner = transferHistory.verifiedAccountScope()
+        val ticket = listingCache.beginRead()
+        val response = readWithRetry("files", "parent" to parent) as? JSONArray
+            ?: error(appString(R.string.ui_load_failed))
+        val files = response.files()
+        if (owner != null) withContext(Dispatchers.IO) {
+            if (owner == transferHistory.verifiedAccountScope()) {
+                listingCache.write(owner, parent, files, ticket)
             }
         }
+        return files
+    }
+
+    fun readCachedDriveFolder(parent: String): List<CloudFile>? =
+        transferHistory.verifiedAccountScope()?.let { listingCache.read(it, parent) }
 
     fun watchTransfer(tab: TaskTab, id: String) {
         val owner = transferAccountScope() ?: return

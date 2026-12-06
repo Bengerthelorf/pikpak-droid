@@ -181,10 +181,14 @@ class CloudSubtitlePlaybackTest {
             .firstOrNull { it.isShown && it.text.toString() == title }
 
     private fun click(screen: FixtureActivity<PlaybackActivity>, title: String) {
-        val item = await(screen, title) { label(it, title) }
+        val item = await(screen, title) { activity ->
+            label(activity, title) ?: WindowInspector.getGlobalWindowViews().asReversed().asSequence()
+                .filter { it.display?.displayId == activity.window.decorView.display?.displayId }
+                .flatMap { it.allViews }.firstOrNull { it.isShown && it.isClickable && it.contentDescription == title }
+        }
         screen.onActivity {
             val list = item.rootView.allViews.filterIsInstance<ListView>().firstOrNull { it.getPositionForView(item) >= 0 }
-            val clicked = if (list == null) item.performClick() else {
+            val clicked = if (item.isClickable || list == null) item.performClick() else {
                 val position = list.getPositionForView(item)
                 list.performItemClick(list.getChildAt(position - list.firstVisiblePosition), position, list.adapter.getItemId(position))
             }

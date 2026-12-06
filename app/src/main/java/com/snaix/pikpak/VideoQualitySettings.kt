@@ -7,13 +7,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
-import android.text.InputType
+import android.text.Layout
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ArrayAdapter
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -122,6 +121,36 @@ private fun Context.videoChoiceColors() = ColorStateList(
     intArrayOf(accentColor(), themeColor(android.R.attr.textColorSecondary)),
 )
 
+private class FrameRateChoices(context: Context) : RadioGroup(context) {
+    init {
+        orientation = HORIZONTAL
+        isBaselineAligned = false
+        gravity = Gravity.CENTER_VERTICAL
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (childCount > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            val cellWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight) / childCount
+            val fits = (0 until childCount).all { index ->
+                val button = getChildAt(index) as RadioButton
+                val textWidth = Layout.getDesiredWidth(button.text, button.paint)
+                cellWidth >= context.controlTouchSize &&
+                    cellWidth >= button.compoundPaddingLeft + textWidth + button.compoundPaddingRight
+            }
+            val next = if (fits) HORIZONTAL else VERTICAL
+            if (orientation != next) {
+                orientation = next
+                for (index in 0 until childCount) {
+                    val params = getChildAt(index).layoutParams as LayoutParams
+                    params.width = if (fits) 0 else LayoutParams.MATCH_PARENT
+                    params.weight = if (fits) 1f else 0f
+                }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
+
 private class VideoProcessingControls(
     context: Context,
     settings: VideoQualitySettings,
@@ -151,11 +180,7 @@ private class VideoProcessingControls(
         addFullWidth(context.label(context.getString(R.string.video_frame_interpolation), 14f).apply {
             setPaddingRelative(0, context.dp(8), 0, 0)
         })
-        val choices = RadioGroup(context).apply {
-            orientation = HORIZONTAL
-            isBaselineAligned = false
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val choices = FrameRateChoices(context)
         val tint = context.videoChoiceColors()
         for (multiplier in 1..4) {
             val choice = AppCompatRadioButton(context).apply {
@@ -163,7 +188,7 @@ private class VideoProcessingControls(
                 text = if (multiplier == 1) context.getString(R.string.video_none)
                 else context.getString(R.string.video_frame_multiplier_short, multiplier)
                 contentDescription = context.frameInterpolationLabel(multiplier)
-                minHeight = context.dp(48)
+                minHeight = context.controlTouchSize
                 buttonTintList = tint
             }
             choices.addView(choice, RadioGroup.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -269,7 +294,7 @@ internal fun showQualityRouting(context: Context, inputs: List<QualityInput>, ac
     fun button(parent: LinearLayout, title: String, checked: Boolean, click: () -> Unit): RadioButton {
         return AppCompatRadioButton(context).apply {
             text = title
-            minHeight = context.dp(48)
+            minHeight = context.controlTouchSize
             if (parent === columns.left) {
                 val marker = buttonDrawable?.mutate()
                 buttonDrawable = null
@@ -318,18 +343,13 @@ internal fun showQualityRouting(context: Context, inputs: List<QualityInput>, ac
             render()
         }
         if (targets.size > 1 && expanded) addResolutionAction(R.string.video_custom_size) {
-            val field = EditText(context).apply {
-                inputType = InputType.TYPE_CLASS_NUMBER
-                hint = context.getString(R.string.video_custom_hint)
-                isSingleLine = true
-            }
-            val box = AlertDialog.Builder(context).setTitle(R.string.video_custom_size).setView(field)
-                .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok, null).show()
-            box.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val edge = field.text.toString().toIntOrNull()
-                if (edge == null || edge !in 1..2160) field.error = context.getString(R.string.video_custom_hint)
-                else { changes[current.key] = VideoTarget(edge); box.dismiss(); render() }
-            }
+            AlertDialog.Builder(context).setTitle(R.string.video_custom_size)
+                .positiveIntegerDialog(R.string.video_custom_hint, R.string.video_custom_hint, android.R.string.ok,
+                    validRange = 1..2160,
+                ) { edge ->
+                    changes[current.key] = VideoTarget(edge)
+                    render()
+                }.show()
         }
         columns.invalidate()
         processing.refreshFrameStatus()

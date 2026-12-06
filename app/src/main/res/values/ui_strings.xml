@@ -275,6 +275,7 @@
     <string name="ui_saving_share">Saving shared files</string>
     <string name="ui_search">Search</string>
     <string name="ui_select">Select</string>
+    <string name="ui_select_named_item">Select %1$s</string>
     <string name="ui_select_device_files">Choose one or more files from this device</string>
     <string name="ui_selected">Selected</string>
     <string name="ui_selected_count">Selected: %1$d</string>

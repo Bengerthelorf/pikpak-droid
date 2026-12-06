@@ -72,6 +72,8 @@ internal val FileCategory.symbol: Symbol get() = when (this) {
 
 internal fun Context.dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
 
+internal val Context.controlTouchSize: Int get() = resources.getDimensionPixelSize(R.dimen.control_touch_size)
+
 internal fun Context.icon(symbol: Symbol, color: Int? = null): Drawable? {
     @Suppress("DiscouragedApi")
     val id = symbol.names.firstNotNullOfOrNull { name ->
@@ -89,6 +91,15 @@ internal fun Context.label(value: CharSequence = "", size: Float = 16f, secondar
 
 internal fun Context.column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 internal fun Context.row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+internal fun Context.dialogForm(views: List<View>) = column().apply {
+    setPadding(dp(22), dp(12), dp(22), dp(8))
+    views.forEach { child ->
+        addView(child, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+    }
+}
 
 internal fun Context.button(title: String, action: () -> Unit): AppCompatButton =
     AppCompatButton(this).apply {

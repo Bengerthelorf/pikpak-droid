@@ -14,6 +14,9 @@ import android.view.inspector.WindowInspector
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.ImageView
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.AppCompatCheckBox
+import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -32,31 +35,85 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 class DriveInspectionTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun destinationPickerRetriesFailedReadAndBackReturnsToParent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val reads = AtomicInteger()
+        var selected: Folder? = null
+        launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { scenario ->
+            val dialog = scenario.onActivity { activity ->
+                CloudFolderPicker(activity, activity.getString(R.string.ui_upload_to_picker),
+                    CloudFolderSelection.Destination(activity.getString(R.string.ui_select), setOf("excluded")) { selected = it },
+                    readFolder = { id ->
+                        when (id) {
+                            "" -> listOf(CloudFile("parent", "Gallery", true), CloudFile("excluded", "Excluded", true))
+                            "parent" -> {
+                                if (reads.incrementAndGet() == 1) throw IllegalStateException()
+                                listOf(CloudFile("child", "Album", true))
+                            }
+                            else -> emptyList()
+                        }
+                    },
+                ).dialog.also(AlertDialog::show)
+            }
+            val action = scenario.onActivity { dialog.getButton(AlertDialog.BUTTON_POSITIVE) }
+            fun enter(name: String) = scenario.onActivity {
+                val list = dialog.listView
+                val index = (0 until list.count).first { (list.getItemAtPosition(it) as? CloudFile)?.name == name }
+                assertTrue(list.performItemClick(list.getChildAt(index - list.firstVisiblePosition), index, list.adapter.getItemId(index)))
+            }
+            expect(scenario) { windowText("Gallery") != null && action.isEnabled }
+            scenario.onActivity { assertNull(windowText("Excluded")) }
+            enter("Gallery")
+            expect(scenario) { windowText(it.getString(R.string.ui_load_failed)) != null }
+            scenario.onActivity {
+                assertEquals(it.getString(R.string.ui_retry), action.text.toString())
+                assertTrue(action.performClick())
+                assertNull(selected)
+            }
+            expect(scenario) { windowText("Album") != null && action.isEnabled }
+            enter("Album")
+            expect(scenario) { windowText(it.getString(R.string.ui_no_child_folders)) != null && action.isEnabled }
+            scenario.onActivity { dialog.onBackPressedDispatcher.onBackPressed() }
+            expect(scenario) { dialog.isShowing && windowText("Album") != null && action.isEnabled }
+            scenario.onActivity { assertTrue(action.performClick()) }
+            assertEquals(Folder("parent", "Gallery"), selected)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun iconViewGroupsFilesAndOpensTheFolderCoverPicker() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val historyName = "drive-inspection-${UUID.randomUUID()}"
-        val history = TransferHistory(context.getSharedPreferences(historyName, Context.MODE_PRIVATE))
-        val initial = DrivePresentation.load(context.appearancePreferences())
+        val fixture = WorkspaceFixtureApplication(context)
+        val history = TransferHistory(fixture)
         val coverFolder = "cover-fixture-${UUID.randomUUID()}"
         val coverChild = "cover-child-fixture-${UUID.randomUUID()}"
+        val deepFolder = "cover-grandchild"
         val emptyFolder = "empty-fixture-${UUID.randomUUID()}"
         val older = "2025-01-10T11:00:00Z"
         val newer = "2025-04-20T11:00:00Z"
-        fun entry(id: String, name: String, kind: String = "drive#file", date: String = older) =
+        fun entry(id: String, name: String, kind: String = "drive#file", date: String = older, thumbnail: Boolean = true) =
             JSONObject().put("id", id).put("name", name).put("kind", kind).put("created_time", date)
-                .put("modified_time", date).put("thumbnail_link", "https://fixture.example/$id.png")
+                .put("modified_time", date).apply {
+                    if (thumbnail) put("thumbnail_link", "https://fixture.example/$id.png")
+                }
         val gateway = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any = when (operation) {
                 "init" -> true
                 "files" -> when (args.toMap()["parent"]) {
                     coverFolder -> JSONArray().put(entry("old", "原始封面.jpg")).put(entry("new", "新封面.jpg", date = newer))
                         .put(entry(coverChild, "子文件夹封面", "drive#folder"))
-                    emptyFolder, coverChild -> JSONArray()
+                    coverChild -> JSONArray().put(entry(deepFolder, "更深的目录", "drive#folder"))
+                    deepFolder -> JSONArray().put(entry("deep-photo", "具体的图片.jpg", thumbnail = false))
+                        .put(entry("fourth-photo", "第四张图片.png"))
+                    emptyFolder -> JSONArray()
                     else -> JSONArray().put(entry(coverFolder, "封面测试文件夹", "drive#folder"))
                         .put(entry(emptyFolder, "空目录", "drive#folder"))
                         .put(entry("media", "视频.mp4", date = newer)).put(entry("audio", "音频.mp3"))
@@ -64,15 +121,19 @@ class DriveInspectionTest {
                 else -> error("Unexpected drive fixture operation: $operation")
             }
         }
+        val deepPreview = AtomicInteger()
         val preview = CloudPreviews(fetchImage = { uri, _, _ ->
             val color = if (uri.lastPathSegment == "old.png") 0xffc27362 else 0xff397eac
+            if (uri.lastPathSegment == "deep-photo.png") deepPreview.incrementAndGet()
             Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(color.toInt()) }
-        }) { null }
+        }) { id -> if (id == "deep-photo") JSONObject().put("thumbnail", "https://fixture.example/deep-photo.png") else null }
         try {
+            fixture.getSharedPreferences("folder_covers", Context.MODE_PRIVATE).edit()
+                .putString(digestKey("local-session", coverFolder), "[\"old\"]").commit()
             launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { scenario ->
                 val model = scenario.onActivity { activity ->
                     ViewModelProvider(activity, viewModelFactory {
-                        initializer { CloudModel(activity.application, gateway, preview, history) }
+                        initializer { CloudModel(fixture, gateway, preview, history) }
                     })["drive-inspection", CloudModel::class.java].also {
                         it.applyPresentation(DrivePresentation())
                         activity.showFixture(it)
@@ -82,7 +143,8 @@ class DriveInspectionTest {
                 scenario.onActivity {
                     val byCreated = DrivePresentation(sort = FileSort.Created, grouping = DriveGrouping.Created)
                     assertEquals("media", byCreated.sorted(model.entries, "").first().id)
-                    assertEquals(listOf("2025年4月", "2025年1月"), byCreated.sections(model.entries).map(DriveSection::label))
+                    assertEquals(listOf("2025年4月", "2025年1月"),
+                        byCreated.sections(model.entries, locale = Locale.SIMPLIFIED_CHINESE).map(DriveSection::label))
                 }
                 openViewOptions(scenario)
                 expect(scenario) { choiceList(it)?.let { list -> list.childCount > 0 } == true }
@@ -97,21 +159,21 @@ class DriveInspectionTest {
                         assertNotNull(indicators[2])
                     }
                     val order = list.adapter.getItem(3) as Choice
-                    assertEquals("排序顺序", order.title)
+                    assertEquals(appString(R.string.ui_sort_order), order.title)
                     assertEquals(Symbol.SortUp, order.icon)
                     assertTrue(order.separated)
                     assertNull(choiceText(list, 3).compoundDrawablesRelative[2])
                 }
-                tapChoice(scenario, "排序顺序")
+                tapChoice(scenario, appString(R.string.ui_sort_order))
                 expect(scenario) { model.presentation.descending && choiceList(it) == null }
                 openViewOptions(scenario)
                 expect(scenario) { choiceList(it)?.let { list -> list.childCount > 0 } == true }
                 scenario.onActivity { activity ->
                     val order = checkNotNull(choiceList(activity)).adapter.getItem(3) as Choice
                     assertEquals(Symbol.SortDown, order.icon)
-                    assertEquals("降序", order.detail)
+                    assertEquals(appString(R.string.ui_descending), order.detail)
                 }
-                tapChoice(scenario, "视图")
+                tapChoice(scenario, appString(R.string.ui_view))
                 expect(scenario) { choiceList(it)?.let { list -> list.count == 2 && list.childCount > 0 } == true }
                 scenario.onActivity { activity ->
                     val options = checkNotNull(choiceList(activity))
@@ -122,19 +184,19 @@ class DriveInspectionTest {
                     assertNotNull(choiceText(options, 1).compoundDrawablesRelative[0])
                     assertNull(choiceText(options, 1).compoundDrawablesRelative[2])
                 }
-                tapChoice(scenario, "图标")
+                tapChoice(scenario, appString(R.string.ui_icon_view))
                 expect(scenario) { it.findViewById<RecyclerView>(R.id.workspace_list).layoutManager is GridLayoutManager }
                 openViewOptions(scenario)
-                tapChoice(scenario, "分组方式")
+                tapChoice(scenario, appString(R.string.ui_group_by))
                 expect(scenario) { choiceList(it)?.count == DriveGrouping.entries.size }
                 scenario.onActivity { activity ->
                     val options = checkNotNull(choiceList(activity))
                     val icons = (0 until options.count).map { (options.adapter.getItem(it) as Choice).icon }
                     assertEquals(DriveGrouping.entries.size, icons.distinct().size)
                 }
-                tapChoice(scenario, "文件类型")
+                tapChoice(scenario, DriveGrouping.Kind.label)
                 expect(scenario) {
-                    model.presentation.grouping == DriveGrouping.Kind && text(it.window.decorView, "文件夹") != null
+                    model.presentation.grouping == DriveGrouping.Kind && text(it.window.decorView, FileCategory.Folder.label) != null
                 }
                 expect(scenario) {
                     val tile = text(it.window.decorView, "封面测试文件夹")?.parent as? ViewGroup
@@ -146,7 +208,7 @@ class DriveInspectionTest {
                 }
                 scenario.onActivity {
                     val root = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
-                    val heading = checkNotNull(text(root, "文件夹"))
+                    val heading = checkNotNull(text(root, FileCategory.Folder.label))
                     assertEquals(heading.context.themeColor(android.R.attr.textColorPrimary), heading.currentTextColor)
                     val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
                     try {
@@ -163,24 +225,59 @@ class DriveInspectionTest {
                     assertTrue(generateSequence(folder as View) { it.parent as? View }.first(View::isLongClickable).performLongClick())
                     model.entries.first { it.id == coverFolder }
                 }
-                tapChoice(scenario, "选择文件夹封面")
-                expect(scenario) { windowText("原始封面.jpg") != null && windowText("子文件夹封面") != null }
+                tapChoice(scenario, appString(R.string.ui_choose_folder_cover))
+                expect(scenario) { coverCheck("原始封面.jpg")?.isChecked == true && coverCheck("子文件夹封面")?.isChecked == false }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 scenario.onActivity {
-                    val row = checkNotNull(windowText("原始封面.jpg"))
-                    assertTrue(generateSequence(row as View) { it.parent as? View }.first(View::isClickable).performClick())
-                    val child = checkNotNull(windowText("子文件夹封面"))
-                    assertTrue(generateSequence(child as View) { it.parent as? View }.first(View::isClickable).performClick())
-                    assertTrue(checkNotNull(windowText("保存封面")).performClick())
-                    assertEquals(DriveView.Icons, DrivePresentation.load(context.appearancePreferences()).view)
+                    val legacy = checkNotNull(coverCheck("原始封面.jpg"))
+                    val child = checkNotNull(coverCheck("子文件夹封面"))
+                    val dialog = WindowInspector.getGlobalWindowViews().first { root -> root.allViews.any { view -> view === legacy } }
+                    val bitmap = Bitmap.createBitmap(dialog.width, dialog.height, Bitmap.Config.ARGB_8888)
+                    try {
+                        dialog.draw(Canvas(bitmap))
+                        File(context.cacheDir, "folder-cover-picker.png").outputStream().use { output ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    assertEquals(it.dp(48), legacy.width)
+                    assertEquals("Checkboxes must share a column. ${viewWidths(legacy)} / ${viewWidths(child)}",
+                        checkOnScreen(legacy), checkOnScreen(child))
+                    assertTrue(child.performClick())
                 }
-                expect(scenario) { model.folderCovers.selection(selectedFolder) == listOf("old", coverChild) }
+                expect(scenario) { coverCheck("子文件夹封面")?.isChecked == true && windowText("原始封面.jpg") != null }
+                scenario.onActivity { clickCoverRow("子文件夹封面") }
+                expect(scenario) { windowText("更深的目录") != null }
+                scenario.onActivity { clickCoverRow("更深的目录") }
+                expect(scenario) { coverCheck("具体的图片.jpg")?.isChecked == false }
+                scenario.onActivity { assertTrue(checkNotNull(coverCheck("具体的图片.jpg")).performClick()) }
+                expect(scenario) { coverCheck("具体的图片.jpg")?.isChecked == true }
+                scenario.onActivity {
+                    val fourth = checkNotNull(coverCheck("第四张图片.png"))
+                    assertTrue(fourth.performClick())
+                    assertTrue("The fourth item stays unselected", !fourth.isChecked)
+                    coverUp(it)
+                }
+                expect(scenario) { windowText("更深的目录") != null }
+                scenario.onActivity { coverUp(it) }
+                expect(scenario) {
+                    coverCheck("原始封面.jpg")?.isChecked == true && coverCheck("子文件夹封面")?.isChecked == true &&
+                        windowText(it.getString(R.string.ui_cover_selection_count, FolderCovers.LIMIT, 3)) != null
+                }
+                scenario.onActivity {
+                    assertTrue(checkNotNull(windowText(it.getString(R.string.ui_save_cover))).performClick())
+                    assertEquals(DriveView.Icons, DrivePresentation.load(fixture.appearancePreferences()).view)
+                }
+                val choices = listOf(FolderCoverItem("old"), FolderCoverItem(coverChild), FolderCoverItem("deep-photo", deepFolder))
+                expect(scenario) { model.folderCovers.selection(selectedFolder) == choices }
                 val request = scenario.onActivity { model.folderCover(selectedFolder) }
                 assertNotNull(runBlocking { model.folderCovers.load(request) })
+                assertTrue("The selected image can fetch a preview even without a listing thumbnail", deepPreview.get() > 0)
                 scenario.onActivity { model.applyFolderCover(selectedFolder, emptyList()) }
             }
         } finally {
-            initial.save(context.appearancePreferences())
-            context.deleteSharedPreferences(historyName)
+            fixture.close()
         }
     }
 
@@ -227,7 +324,7 @@ class DriveInspectionTest {
             assertEquals(listOf("parent", "deep", "deep-2", "media", "empty"), requests)
             assertEquals(listOf("cover.jpg"), lookedUpImages)
 
-            val selection = listOf(empty.id, media.id)
+            val selection = listOf(FolderCoverItem(empty.id), FolderCoverItem(media.id))
             first.setSelection(parent, selection)
             val recreated = covers()
             assertEquals(selection, recreated.selection(parent))
@@ -307,12 +404,42 @@ class DriveInspectionTest {
         expect(scenario) { activity ->
             val toolbar = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)?.toolbar
                 ?: return@expect false
-            listOf("搜索", "添加", "检视").all { toolbarAction(toolbar, it) != null }
+            listOf(R.string.ui_search, R.string.ui_add, R.string.ui_view_options).all { toolbarAction(toolbar, appString(it)) != null }
         }
         scenario.onActivity { activity ->
             val toolbar = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar
-            assertTrue(checkNotNull(toolbarAction(toolbar, "检视")).performClick())
+            assertTrue(checkNotNull(toolbarAction(toolbar, appString(R.string.ui_view_options))).performClick())
         }
+    }
+
+    private fun clickCoverRow(title: String) {
+        val target = checkNotNull(windowText(title))
+        assertTrue(generateSequence(target as View) { it.parent as? View }.first(View::isClickable).performClick())
+    }
+
+    private fun coverCheck(title: String): AppCompatCheckBox? = windowText(title)?.let { target ->
+        generateSequence(target as View) { it.parent as? View }.filterIsInstance<ViewGroup>()
+            .firstNotNullOfOrNull { row ->
+                row.allViews.filterIsInstance<AppCompatCheckBox>().firstOrNull {
+                    it.isShown && it.contentDescription == appString(R.string.ui_select_named_item, title)
+                }
+            }
+    }
+
+    private fun checkOnScreen(check: AppCompatCheckBox): Int {
+        val position = IntArray(2)
+        check.getLocationOnScreen(position)
+        return position[0] + checkNotNull(check.buttonDrawable).bounds.centerX()
+    }
+
+    private fun viewWidths(view: View): String = generateSequence(view) { it.parent as? View }.take(5)
+        .joinToString(" < ") { "${it.javaClass.simpleName}(left=${it.left},width=${it.width},measured=${it.measuredWidth})" }
+
+    private fun coverUp(activity: MainActivity) {
+        val target = WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { root ->
+            toolbarAction(root, activity.getString(R.string.ui_up_one_level))
+        }
+        assertTrue(checkNotNull(target).performClick())
     }
 
     private fun toolbarAction(root: View, title: String): View? {

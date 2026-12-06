@@ -63,7 +63,7 @@ internal class DriveTileHolder(
     init {
         art.addView(thumbnail, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         art.addView(folderCover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        art.addView(more, FrameLayout.LayoutParams(context.dp(48), context.dp(48), Gravity.TOP or Gravity.END))
+        art.addView(more, FrameLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize, Gravity.TOP or Gravity.END))
         art.addView(check, FrameLayout.LayoutParams(context.dp(44), context.dp(44), Gravity.TOP or Gravity.END))
         container.addView(art, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(100)))
         container.addFullWidth(name)

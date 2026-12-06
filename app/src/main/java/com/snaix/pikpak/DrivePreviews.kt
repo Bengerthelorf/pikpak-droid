@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
@@ -131,6 +132,8 @@ internal class PreviewDiskCache private constructor(
     }
 }
 
+internal data class FolderCoverItem(val id: String, val parentId: String? = null)
+
 internal class FolderCovers(
     private val context: Context,
     private val previews: CloudPreviews,
@@ -147,19 +150,26 @@ internal class FolderCovers(
     private var cacheRevision = 0L
     private var memoryGeneration = disk.generation
 
-    fun selection(folder: CloudFile): List<String> {
+    fun selection(folder: CloudFile): List<FolderCoverItem> {
         val key = preferenceKey(folder) ?: return emptyList()
         val value = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
-            val ids = JSONArray(value)
-            (0 until ids.length()).map(ids::getString).take(LIMIT)
+            val entries = JSONArray(value)
+            (0 until entries.length()).mapNotNull { index ->
+                when (val entry = entries.opt(index)) {
+                    is String -> FolderCoverItem(entry)
+                    is JSONObject -> entry.stringOrNull("id")?.let { FolderCoverItem(it, entry.stringOrNull("parent")) }
+                    else -> null
+                }
+            }.filter { it.id.isNotBlank() }.distinctBy(FolderCoverItem::id).take(LIMIT)
         }.getOrDefault(emptyList())
     }
 
-    fun setSelection(folder: CloudFile, selected: List<String>) {
+    fun setSelection(folder: CloudFile, selected: List<FolderCoverItem>) {
         val key = preferenceKey(folder) ?: return
         val edit = prefs.edit()
-        if (selected.isEmpty()) edit.remove(key) else edit.putString(key, JSONArray(selected.take(LIMIT)).toString())
+        if (selected.isEmpty()) edit.remove(key)
+        else edit.putString(key, encodeSelection(selected.distinctBy(FolderCoverItem::id).take(LIMIT)).toString())
         edit.apply()
     }
 
@@ -174,10 +184,17 @@ internal class FolderCovers(
         memory.get(key)
     }
 
-    fun key(folder: CloudFile, selection: List<String>): String = digestKey(
-        "folder-cover-v2", accountScope().orEmpty(), folder.id, folder.modified, folder.created,
-        selection.joinToString("\u0000"),
-    )
+    fun key(folder: CloudFile, selection: List<FolderCoverItem>): String {
+        // Keep the existing cache keys for automatic covers and legacy direct-child selections.
+        val nested = selection.any { it.parentId != null }
+        val items = if (nested) encodeSelection(selection).toString() else selection.joinToString("\u0000") { it.id }
+        return digestKey(if (nested) "folder-cover-v3" else "folder-cover-v2", accountScope().orEmpty(),
+            folder.id, folder.modified, folder.created, items)
+    }
+
+    private fun encodeSelection(selection: List<FolderCoverItem>): JSONArray = JSONArray(selection.map { item ->
+        item.parentId?.let { JSONObject().put("id", item.id).put("parent", it) } ?: item.id
+    })
 
     suspend fun invalidate(keys: List<String>) {
         if (keys.isEmpty()) return
@@ -192,8 +209,8 @@ internal class FolderCovers(
         }
     }
 
-    suspend fun candidates(folder: CloudFile): List<CloudFile> = listChildren(folder.id)
-        .filter { it.id != folder.id && (it.folder || it.thumbnail != null) }
+    suspend fun candidates(parentId: String): List<CloudFile> = listChildren(parentId)
+        .filter { it.id.isNotBlank() && it.id != parentId && (it.folder || it.thumbnail != null || it.category == FileCategory.Image) }
         .sortedWith(coverOrder)
 
     suspend fun load(request: FolderCoverRequest): Bitmap? {
@@ -215,13 +232,17 @@ internal class FolderCovers(
                 request.key != key(request.folder, request.selection)) return@withPermit null
             cachedCover(request.key)?.let { return@withPermit it }
             try {
-                val files = candidates(request.folder)
-                val available = files.associateBy(CloudFile::id)
-                val manual = request.selection.mapNotNull(available::get)
-                val picked = manual.ifEmpty { files.sortedBy(CloudFile::folder).take(LIMIT) }
+                val listings = mutableMapOf<String, List<CloudFile>>()
+                suspend fun entries(parentId: String) = listings.getOrPut(parentId) { candidates(parentId) }
+                val manual = request.selection.mapNotNull { item ->
+                    entries(item.parentId ?: request.folder.id).firstOrNull { it.id == item.id }
+                }
+                val picked = manual.ifEmpty {
+                    entries(request.folder.id).filter { it.folder || it.thumbnail != null }.sortedBy(CloudFile::folder).take(LIMIT)
+                }
                 val layers = picked.map { candidate ->
                     if (candidate.folder) folderLayer(candidate, request.folder.id, generation)
-                    else previews.thumbnail(PreviewFile(candidate, canRefreshLink = true), generation)
+                    else previews.thumbnail(PreviewFile(candidate, canRefreshLink = true), generation, fetchMissing = true)
                         ?.let { CoverLayer(it, folder = false) }
                 }
                 val visible = layers.filterNotNull()
@@ -262,14 +283,14 @@ internal class FolderCovers(
         for (level in 0 until CHILD_LOOKUPS) {
             if (generation != disk.generation || !visited.add(folder.id)) break
             val entries = try {
-                candidates(folder)
+                candidates(folder.id)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 retryable = true
                 break
             }
-            val files = entries.asSequence().filterNot(CloudFile::folder).take(CHILD_MEDIA_ATTEMPTS).toList()
+            val files = entries.asSequence().filter { !it.folder && it.thumbnail != null }.take(CHILD_MEDIA_ATTEMPTS).toList()
             for (file in files) {
                 val image = previews.thumbnail(PreviewFile(file, canRefreshLink = true), generation)
                 if (image != null) return CoverLayer(image, folder = true)
@@ -292,7 +313,7 @@ internal class FolderCovers(
     }
 }
 
-internal data class FolderCoverRequest(val folder: CloudFile, val selection: List<String>, val key: String)
+internal data class FolderCoverRequest(val folder: CloudFile, val selection: List<FolderCoverItem>, val key: String)
 
 private data class CoverLayer(val image: Bitmap?, val folder: Boolean, val retryable: Boolean = false)
 

@@ -275,6 +275,7 @@
     <string name="ui_saving_share">正在儲存分享</string>
     <string name="ui_search">搜尋</string>
     <string name="ui_select">選擇</string>
+    <string name="ui_select_named_item">選擇 %1$s</string>
     <string name="ui_select_device_files">從這部裝置選取一個或多個檔案</string>
     <string name="ui_selected">已選中</string>
     <string name="ui_selected_count">已選 %1$d 項</string>

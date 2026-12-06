@@ -884,6 +884,7 @@ internal data class WorkspaceRow(
     val thumbnailBitmap: Bitmap? = null,
     val fileId: String? = null,
     val revealed: Boolean = false,
+    val toggleSelection: (() -> Boolean)? = null,
     val action: (() -> Unit)? = null,
 )
 
@@ -904,7 +905,7 @@ internal class WorkspaceAdapter(
         return rows.subList(first, (first + 40).coerceAtMost(rows.size)).map {
             // Previews are inert and use the existing icons without requesting any new images.
             it.copy(onLongClick = null, overflow = null, thumbnail = null, previewThumbnail = null,
-                thumbnailBitmap = null, tile = it.tile?.copy(cover = null), action = null)
+                thumbnailBitmap = null, tile = it.tile?.copy(cover = null), toggleSelection = null, action = null)
         }
     }
 
@@ -964,8 +965,8 @@ internal class WorkspaceAdapter(
                 marginEnd = context.dp(11)
             })
             item.addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            item.addView(check, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            item.addView(more, LinearLayout.LayoutParams(context.dp(48), context.dp(48)))
+            item.addView(check, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
+            item.addView(more, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
             container.addFullWidth(item)
             container.addView(divider, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(1)).apply {
                 marginStart = context.dp(18)
@@ -1001,6 +1002,11 @@ internal class WorkspaceAdapter(
             if (preview != null) iconFrame.selectableBackground(true) else iconFrame.background = null
             check.isChecked = row.selected == true
             check.showWhen(row.selected != null)
+            val toggle = row.toggleSelection
+            check.contentDescription = toggle?.let { context.getString(R.string.ui_select_named_item, row.title) }
+            check.setOnClickListener(toggle?.let { View.OnClickListener { check.isChecked = toggle() } })
+            check.isClickable = toggle != null
+            check.isFocusable = toggle != null
             more.contentDescription = appString(R.string.ui_item_actions, row.title)
             more.showWhen(row.overflow != null)
             more.setOnClickListener(if (row.overflow != null) View.OnClickListener { row.overflow.invoke() } else null)

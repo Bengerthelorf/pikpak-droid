@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -12,20 +13,29 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Menu
+import android.view.MenuInflater
+import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
+import androidx.core.view.MenuProvider
+import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,10 +45,19 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.time.temporal.WeekFields
 
 class AboutActivity : MiniPlayerHostActivity() {
+    private lateinit var glassPanel: AboutGlassPanel
+    private val backdrop by lazy { AboutBackdropPhoto(applicationContext) }
+    private var hasCustomBackground = false
+    private var loadingBackground = false
+    private val chooseBackground = registerForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) updateBackground { backdrop.save(uri) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.workspace_about)
@@ -46,15 +65,36 @@ class AboutActivity : MiniPlayerHostActivity() {
             setTitle(getString(R.string.ui_about))
             showBackButton(onBackPressedDispatcher::onBackPressed)
         }
+        addMenuProvider(object : MenuProvider {
+            override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
+                menu.add(Menu.NONE, R.id.about_background_action, Menu.NONE, R.string.about_background_title).apply {
+                    icon = this@AboutActivity.icon(Symbol.Image, contentTextColors()?.defaultColor)
+                    setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                    isEnabled = !loadingBackground
+                    setOnMenuItemClickListener {
+                        showBackgroundOptions()
+                        true
+                    }
+                }
+            }
+
+            override fun onMenuItemSelected(menuItem: MenuItem) = false
+        })
         val content = findViewById<View>(R.id.about_content)
-        findViewById<View>(R.id.about_scroll).addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+        val scroll = findViewById<NestedScrollView>(R.id.about_scroll)
+        scroll.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
             val width = minOf(right - left, dp(596))
             if (width > 0 && content.layoutParams.width != width) {
                 content.layoutParams = content.layoutParams.apply { this.width = width }
             }
         }
-        findViewById<View>(R.id.about_hero).background = themedCardBackground(accented = true)
+        glassPanel = findViewById(R.id.about_glass_panel)
+        glassPanel.bindArtwork(findViewById(R.id.about_artwork), findViewById(R.id.about_glass_mark))
         findViewById<View>(R.id.about_details).background = themedCardBackground()
+        scroll.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { _, _, y, _, _ ->
+            glassPanel.onScrollOffsetChanged(y)
+        })
+        updateBackground { backdrop.load() }
         findViewById<ImageView>(R.id.about_author_avatar).apply {
             setImageDrawable(RoundedBitmapDrawableFactory.create(resources,
                 BitmapFactory.decodeResource(resources, R.drawable.about_author)).apply {
@@ -89,6 +129,16 @@ class AboutActivity : MiniPlayerHostActivity() {
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, context.icon(Symbol.ChevronEnd, currentTextColor), null)
             setOnClickListener { startActivity(Intent(this@AboutActivity, CoreSettingsActivity::class.java)) }
         }
+        findViewById<Button>(R.id.about_design).apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, context.icon(Symbol.Info, currentTextColor), null)
+            setOnClickListener {
+                AlertDialog.Builder(this@AboutActivity)
+                    .setTitle(R.string.about_design_title)
+                    .setMessage(R.string.about_design_description)
+                    .setPositiveButton(R.string.ui_ok, null)
+                    .show()
+            }
+        }
         val status = findViewById<TextView>(R.id.about_update_status)
         contentTextColors(secondary = true)?.let(status::setTextColor)
         findViewById<Button>(R.id.about_check_updates).apply {
@@ -108,10 +158,56 @@ class AboutActivity : MiniPlayerHostActivity() {
         setupDriveActivity()
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (::glassPanel.isInitialized) glassPanel.observeTouch(event)
+        return handled
+    }
+
+    private fun showBackgroundOptions() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.about_background_title)
+            .setMessage(R.string.about_background_description)
+            .setNegativeButton(R.string.ui_cancel, null)
+            .setPositiveButton(R.string.about_background_choose) { _, _ ->
+                chooseBackground.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+            }
+            .apply {
+                if (hasCustomBackground) {
+                    setNeutralButton(R.string.about_background_default) { _, _ ->
+                        updateBackground {
+                            backdrop.clear()
+                            null
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun updateBackground(load: suspend () -> Bitmap?) {
+        loadingBackground = true
+        invalidateOptionsMenu()
+        lifecycleScope.launch {
+            try {
+                val photo = withContext(Dispatchers.IO) { load() }
+                hasCustomBackground = photo != null
+                glassPanel.setPhoto(photo)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                Toast.makeText(this@AboutActivity, R.string.about_background_failed, Toast.LENGTH_SHORT).show()
+            } finally {
+                loadingBackground = false
+                invalidateOptionsMenu()
+            }
+        }
+    }
+
     private fun setupDriveActivity() {
         val card = findViewById<DriveActivityCard>(R.id.about_drive_activity)
         card.openDirectoryCache = {
-            startActivity(Intent(this, SettingsActivity::class.java).putExtra(OPEN_DIRECTORY_CACHE, true))
+            startActivity(settingsIntent(this, SettingsSection.Cache))
         }
         val model = (application as DroidApplication).activeCloudModel ?: return
         val firstDay = WeekFields.of(resources.configuration.locales[0]).firstDayOfWeek

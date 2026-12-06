@@ -1,4 +1,5 @@
 <resources>
+    <item type="id" name="about_background_action" />
     <item name="selection_file_actions" type="id" />
     <item name="selection_save_share" type="id" />
     <item name="incoming_link" type="id" />

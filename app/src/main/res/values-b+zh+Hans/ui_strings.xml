@@ -275,6 +275,7 @@
     <string name="ui_saving_share">正在转存分享</string>
     <string name="ui_search">搜索</string>
     <string name="ui_select">选择</string>
+    <string name="ui_select_named_item">选择 %1$s</string>
     <string name="ui_select_device_files">从此设备选取一个或多个文件</string>
     <string name="ui_selected">已选中</string>
     <string name="ui_selected_count">已选 %1$d 项</string>
