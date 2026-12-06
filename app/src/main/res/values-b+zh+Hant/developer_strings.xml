@@ -1,0 +1,18 @@
+<resources>
+    <string name="developer_options_title">開發人員選項</string>
+    <string name="developer_options_unlocked">已開啟開發人員選項</string>
+    <string name="developer_options_summary">播放器診斷</string>
+    <string name="developer_source_info">顯示片源資訊</string>
+    <string name="developer_source_info_summary">播放時顯示目前視訊軌的解析度、標稱影格率、編碼和位元率。</string>
+    <string name="developer_playback_stats">顯示播放統計</string>
+    <string name="developer_playback_stats_summary">顯示視訊表面提交影格率、補幀節奏、螢幕更新率和掉幀數。</string>
+    <string name="developer_unknown">—</string>
+    <string name="developer_source_video">片源 %1$s · 標稱 %2$s</string>
+    <string name="developer_source_bitrate">視訊位元率 %1$s</string>
+    <string name="developer_bitrate_average">平均 %1$s</string>
+    <string name="developer_bitrate_peak">峰值 %1$s</string>
+    <string name="developer_surface_fps">視訊輸出 %1$s · 螢幕 %2$s</string>
+    <string name="developer_playback_counters">掉幀 %1$s · %2$s× · 已緩衝 %3$s 秒</string>
+    <string name="developer_interpolation_off">補幀關閉</string>
+    <string name="developer_interpolation_status">補幀 %1$s · %2$s</string>
+</resources>

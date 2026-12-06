@@ -95,6 +95,46 @@ private fun renderQuad(program: GlProgram) {
 }
 
 @OptIn(UnstableApi::class)
+internal object VideoSharpen : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        if (useHdr) return FrameCache(1).toGlShaderProgram(context, true)
+        return try {
+            VideoSharpenProgram(context)
+        } catch (error: Exception) {
+            throw VideoFrameProcessingException.from(error)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class VideoSharpenProgram(context: Context) : BaseGlShaderProgram(false, 1) {
+    private val shader = GlProgram(context, R.raw.anime4k_vertex, R.raw.video_sharpen).also(::bindQuad)
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        shader.setFloatsUniform("uTexel", floatArrayOf(1f / inputWidth, 1f / inputHeight))
+        return Size(inputWidth, inputHeight)
+    }
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            shader.use()
+            shader.setSamplerTexIdUniform("uInput", inputTexId, 0)
+            renderQuad(shader)
+        } catch (error: GlUtil.GlException) {
+            throw VideoFrameProcessingException.from(error, presentationTimeUs)
+        }
+    }
+
+    override fun release() {
+        try {
+            shader.delete()
+        } finally {
+            super.release()
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 private class NaturalVideoProgram(context: Context, private val effect: Anime4kUpscale) : BaseGlShaderProgram(false, 1) {
     private val shader = GlProgram(context, R.raw.anime4k_vertex, R.raw.mulut)
     private val framebuffer = IntArray(1)

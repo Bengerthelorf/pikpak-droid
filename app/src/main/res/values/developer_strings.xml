@@ -1,0 +1,23 @@
+<resources>
+    <string name="developer_options_title">Developer options</string>
+    <string name="developer_options_unlocked">Developer options are enabled</string>
+    <string name="developer_options_summary">Playback diagnostics</string>
+    <string name="developer_source_info">Show source information</string>
+    <string name="developer_source_info_summary">Show the current video track’s resolution, nominal frame rate, codec and bitrate during playback.</string>
+    <string name="developer_playback_stats">Show playback statistics</string>
+    <string name="developer_playback_stats_summary">Show the video surface submission rate, frame interpolation, display refresh rate and dropped frames.</string>
+    <string name="developer_unknown">—</string>
+    <string name="developer_source_video">Source %1$s · nominal %2$s</string>
+    <string name="developer_source_bitrate">Video bitrate %1$s</string>
+    <string name="developer_bitrate_average">%1$s average</string>
+    <string name="developer_bitrate_peak">%1$s peak</string>
+    <string name="developer_surface_fps">Surface %1$s · display %2$s</string>
+    <string name="developer_playback_counters">Dropped %1$s · %2$s× · buffered %3$s s</string>
+    <string name="developer_interpolation_off">Frame interpolation off</string>
+    <string name="developer_interpolation_status">Frame interpolation %1$s · %2$s</string>
+    <string name="developer_fps">%1$s fps</string>
+    <string name="developer_hertz">%1$s Hz</string>
+    <string name="developer_megabits">%1$s Mb/s</string>
+    <string name="developer_kilobits">%1$s kb/s</string>
+    <item type="id" name="playback_diagnostics" />
+</resources>

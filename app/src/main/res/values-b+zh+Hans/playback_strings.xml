@@ -36,6 +36,7 @@
     <string name="video_processing_active">%1$s · %2$s\n%3$d×%4$d → %5$d×%6$d</string>
     <string name="video_processing_unsupported">HDR 和受保护的视频使用原生播放。</string>
     <string name="video_frame_interpolation">运动插帧</string>
+    <string name="video_sharpen">轻度锐化</string>
     <string name="video_frame_interpolation_detail">给最高 1080p 的 SDR 片源生成中间帧。有效倍数受屏幕刷新率限制。</string>
     <string name="video_frame_multiplier">%1$d 倍帧率</string>
     <string name="video_frame_unsupported">当前片源按原帧率播放。</string>

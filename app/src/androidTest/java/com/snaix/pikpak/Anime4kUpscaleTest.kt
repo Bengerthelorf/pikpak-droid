@@ -6,7 +6,10 @@ import android.net.Uri
 import android.opengl.GLES20
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.annotation.OptIn
+import androidx.appcompat.widget.SwitchCompat
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.allViews
 import androidx.media3.common.C
@@ -30,6 +33,75 @@ import java.nio.ByteBuffer
 class Anime4kUpscaleTest {
     @get:org.junit.Rule val qualityPreferences = IsolatedQualitySettings()
     private val instrument get() = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun sharpeningIncreasesLocalContrastAndKeepsFlatAreasAndFrameSize() {
+        val display = GlUtil.getDefaultEglDisplay()
+        val context = GlUtil.createEglContext(display)
+        val surface = GlUtil.createFocusedPlaceholderEglSurface(context, display)
+        try {
+            val columns = intArrayOf(48, 48, 48, 72, 128, 184, 208, 208, 208)
+            val width = columns.size
+            val height = 4
+            val bitmap = Bitmap.createBitmap(IntArray(width * height) { index ->
+                val luma = columns[index % width]
+                Color.rgb(luma, luma, luma)
+            }, width, height, Bitmap.Config.ARGB_8888)
+            val input = GlUtil.createTexture(bitmap)
+            bitmap.recycle()
+            val output = GlUtil.createTexture(width, height, false)
+            val fbo = GlUtil.createFboForTexture(output)
+            val shader = VideoSharpen.toGlShaderProgram(instrument.targetContext, false) as BaseGlShaderProgram
+            try {
+                assertEquals(Size(width, height), shader.configure(width, height))
+                GlUtil.focusFramebufferUsingCurrentContext(fbo, width, height)
+                shader.drawFrame(input, 0)
+                val pixels = ByteBuffer.allocateDirect(width * 4)
+                GLES20.glReadPixels(0, 1, width, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+                GlUtil.checkGlError()
+                fun luma(x: Int) = pixels[x * 4].toInt() and 255
+                assertEquals(columns[0], luma(0))
+                assertEquals(columns.last(), luma(columns.lastIndex))
+                assertTrue(luma(3) < columns[3])
+                assertTrue(luma(5) > columns[5])
+            } finally {
+                shader.release()
+                GlUtil.deleteFbo(fbo)
+                GlUtil.deleteTexture(output)
+                GlUtil.deleteTexture(input)
+            }
+        } finally {
+            GlUtil.destroyEglSurface(display, surface)
+            GlUtil.destroyEglContext(display, context)
+        }
+    }
+
+    @Test fun playerTogglePersistsSharpeningWithoutSelectingUpscaling() {
+        val context = instrument.targetContext
+        val quality = VideoQualitySettings(context.appearancePreferences())
+        val uri = Uri.parse("android.resource://${instrument.context.packageName}/raw/upscale_portrait")
+        val type = PlaybackActivity::class.java
+        launchFixtureActivity(type, PlaybackActivity.localIntent(context, uri, "Sharpening")).use { screen ->
+            fun menu(activity: PlaybackActivity) = activity.window.decorView.allViews.filterIsInstance<Toolbar>().first().menu
+            val deadline = SystemClock.elapsedRealtime() + 8_000
+            while (SystemClock.elapsedRealtime() < deadline && !screen.onActivity {
+                it.miniPlayer.playbackState == Player.STATE_READY && menu(it).findItem(R.id.playback_quality).isEnabled
+            }) SystemClock.sleep(40)
+            awaitFixtureActivity(type) {
+                screen.onActivity { activity ->
+                    assertTrue(menu(activity).performIdentifierAction(R.id.playback_quality, 0))
+                    val label = activity.getString(R.string.video_sharpen)
+                    val toggle = WindowInspector.getGlobalWindowViews().last().allViews.filterIsInstance<SwitchCompat>()
+                        .single { it.text == label }
+                    assertFalse(toggle.isChecked)
+                    toggle.performClick()
+                    assertTrue(toggle.rootView.findViewById<View>(android.R.id.button1).performClick())
+                }
+            }.use { processed ->
+                assertTrue(quality.sharpen)
+                processed.onActivity { assertNull(it.renderedEnhancement()) }
+            }
+        }
+    }
 
     @Test fun supportsSdrThrough4kIncludingPortrait() {
         val format = Format.Builder().setWidth(1280).setHeight(720).setColorInfo(ColorInfo.SDR_BT709_LIMITED).build()

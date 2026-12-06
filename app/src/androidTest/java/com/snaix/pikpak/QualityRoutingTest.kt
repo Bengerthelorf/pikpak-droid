@@ -28,13 +28,16 @@ class IsolatedQualitySettings : ExternalResource() {
     private fun isVideo(key: String) = key.startsWith("video_output.") || key == "video_processing_mode"
     private var saved = emptyMap<String, String>()
     private var frameMultiplier: Int? = null
+    private var sharpen: Boolean? = null
 
     override fun before() {
         saved = prefs.all.filterKeys(::isVideo).mapValues { it.value as String }
         frameMultiplier = prefs.all["video_frame_multiplier"] as? Int
+        sharpen = prefs.all["video_sharpen"] as? Boolean
         prefs.edit().apply {
             saved.keys.forEach(::remove)
             remove("video_frame_multiplier")
+            remove("video_sharpen")
         }.apply()
     }
 
@@ -43,6 +46,7 @@ class IsolatedQualitySettings : ExternalResource() {
             prefs.all.keys.filter(::isVideo).forEach(::remove)
             saved.forEach(::putString)
             frameMultiplier?.let { putInt("video_frame_multiplier", it) } ?: remove("video_frame_multiplier")
+            sharpen?.let { putBoolean("video_sharpen", it) } ?: remove("video_sharpen")
         }.apply()
     }
 }

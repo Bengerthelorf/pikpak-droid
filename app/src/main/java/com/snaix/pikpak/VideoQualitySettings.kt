@@ -21,6 +21,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.AppCompatRadioButton
+import androidx.appcompat.widget.SwitchCompat
 
 internal data class VideoTarget(val shortEdge: Int) {
     val name get() = shortEdge.toString()
@@ -67,12 +68,15 @@ internal class VideoQualitySettings(private val prefs: SharedPreferences) {
             else -> VideoPreset.entries.find { it.name == saved } ?: VideoPreset.Auto
         }
     val frameMultiplier get() = prefs.getInt("video_frame_multiplier", 1).coerceIn(1, 4)
+    val sharpen get() = prefs.getBoolean("video_sharpen", false)
 
     fun target(sourceKey: String): VideoTarget? = VideoTarget.read(prefs.getString("video_output.$sourceKey", null))
     fun save(sourceKey: String, target: VideoTarget) { prefs.edit().putString("video_output.$sourceKey", target.name).apply() }
 
-    fun saveProcessing(mode: VideoPreset, frameMultiplier: Int, targets: Map<String, VideoTarget> = emptyMap()) {
+    fun saveProcessing(mode: VideoPreset, frameMultiplier: Int, targets: Map<String, VideoTarget> = emptyMap(),
+        sharpen: Boolean = this.sharpen) {
         prefs.edit().putString("video_processing_mode", mode.name).putInt("video_frame_multiplier", frameMultiplier)
+            .putBoolean("video_sharpen", sharpen)
             .apply { targets.forEach { (key, target) -> putString("video_output.$key", target.name) } }.apply()
     }
 }
@@ -160,6 +164,8 @@ private class VideoProcessingControls(
         private set
     var frameMultiplier = settings.frameMultiplier
         private set
+    var sharpen = settings.sharpen
+        private set
     private val frameHint = context.label(size = 13f, secondary = true)
 
     private fun modeLabel() = context.getString(R.string.video_mode_button, context.getString(mode.label))
@@ -177,6 +183,12 @@ private class VideoProcessingControls(
             }
         }
         addView(modeButton, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addFullWidth(SwitchCompat(context).apply {
+            setText(R.string.video_sharpen)
+            minHeight = context.controlTouchSize
+            isChecked = sharpen
+            setOnCheckedChangeListener { _, checked -> sharpen = checked }
+        })
         addFullWidth(context.label(context.getString(R.string.video_frame_interpolation), 14f).apply {
             setPaddingRelative(0, context.dp(8), 0, 0)
         })
@@ -219,7 +231,7 @@ internal fun showVideoProcessingDefaults(context: Context, settings: VideoQualit
         .setView(ScrollView(context).apply { addView(form) })
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(android.R.string.ok) { _, _ ->
-            settings.saveProcessing(form.mode, form.frameMultiplier)
+            settings.saveProcessing(form.mode, form.frameMultiplier, sharpen = form.sharpen)
             changed()
         }.show()
 }
@@ -357,7 +369,7 @@ internal fun showQualityRouting(context: Context, inputs: List<QualityInput>, ac
     render()
     val dialog = AlertDialog.Builder(context).setTitle(R.string.video_processing_title).setView(ScrollView(context).apply { addView(form) })
         .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok) { _, _ ->
-            settings.saveProcessing(processing.mode, processing.frameMultiplier, changes)
+            settings.saveProcessing(processing.mode, processing.frameMultiplier, changes, processing.sharpen)
             apply(current, changes[current.key])
         }.show()
     val refresh = object : Runnable {

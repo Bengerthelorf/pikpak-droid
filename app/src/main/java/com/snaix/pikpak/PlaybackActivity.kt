@@ -178,11 +178,15 @@ class PlaybackActivity : AppCompatActivity() {
     private var videoPreset = VideoPreset.Native
     private var videoTarget = VideoTarget.Window
     private var frameMultiplier = 1
+    private var sharpen = false
+    private var appliedSharpen = false
     private var appliedEffect: Anime4kUpscale? = null
     private var appliedInterpolation: FrameInterpolation? = null
+    private var diagnostics: PlaybackDiagnostics? = null
+    private var diagnosticsForeground = false
     private var outputView: PlayerView? = null
     private val localUpscale get() = videoPreset != VideoPreset.Native
-    private val usesVideoEffects get() = localUpscale || frameMultiplier > 1
+    private val usesVideoEffects get() = localUpscale || frameMultiplier > 1 || sharpen
     private val compactVideo get() = isInPictureInPictureMode || (outputView != null && outputView !== view)
     private var autoLight = false
     private var droppedSinceCheck = 0
@@ -315,6 +319,7 @@ class PlaybackActivity : AppCompatActivity() {
         videoTarget = VideoTarget.read(restored?.getString("videoTarget")) ?: VideoTarget.Window
         frameMultiplier = if (audio) 1 else restored?.getInt("frameMultiplier", qualitySettings.frameMultiplier)
             ?: qualitySettings.frameMultiplier
+        sharpen = !audio && (restored?.getBoolean("sharpen", qualitySettings.sharpen) ?: qualitySettings.sharpen)
         skipSavedRoute = restored?.getBoolean("skipSavedRoute") == true
         if (usesVideoEffects) updateVideoEffect()
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
@@ -322,7 +327,7 @@ class PlaybackActivity : AppCompatActivity() {
                 format: androidx.media3.common.Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
                 if (usesVideoEffects && (format.drmInitData != null || androidx.media3.common.ColorInfo.isTransferHdr(format.colorInfo))) {
                     skipSavedRoute = true
-                    selectVideoProcessing(VideoPreset.Native, videoTarget, 1)
+                    selectVideoProcessing(VideoPreset.Native, videoTarget, 1, false)
                 }
             }
 
@@ -349,6 +354,10 @@ class PlaybackActivity : AppCompatActivity() {
                     scheduleVideoEffect()
                 }
                 if (events.contains(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED)) scheduleVideoEffect()
+                if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_TRACKS_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED)) {
+                    diagnostics?.resetMeasurement()
+                }
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     updateDurationVisibility()
                 }
@@ -379,7 +388,7 @@ class PlaybackActivity : AppCompatActivity() {
                     android.util.Log.w("Playback", "Retrying with direct video output", error)
                     Toast.makeText(this@PlaybackActivity, R.string.playback_upscale_fallback, Toast.LENGTH_LONG).show()
                     skipSavedRoute = true
-                    selectVideoProcessing(VideoPreset.Native, videoTarget, 1)
+                    selectVideoProcessing(VideoPreset.Native, videoTarget, 1, false)
                     return
                 }
                 val httpError = error.cause as? HttpDataSource.HttpDataSourceException
@@ -482,6 +491,7 @@ class PlaybackActivity : AppCompatActivity() {
             putBoolean("skipSavedRoute", skipSavedRoute)
             putString("videoPreset", videoPreset.name)
             putInt("frameMultiplier", frameMultiplier)
+            putBoolean("sharpen", sharpen)
             putString("videoTarget", videoTarget.name)
             putString("quality", source?.sourceLabel)
             putString("qualityId", source?.mediaId)
@@ -514,6 +524,24 @@ class PlaybackActivity : AppCompatActivity() {
             surface?.addOnLayoutChangeListener(outputLayout)
         }
         scheduleVideoEffect()
+        refreshDiagnostics()
+    }
+
+    private fun refreshDiagnostics() {
+        val panel = diagnostics ?: return
+        val prefs = appearancePreferences()
+        val enabled = diagnosticsForeground && !compactVideo && prefs.getBoolean(DeveloperOptions.ENABLED, false)
+        panel.showDiagnostics(
+            enabled && prefs.getBoolean(DeveloperOptions.SOURCE_INFO, false),
+            enabled && prefs.getBoolean(DeveloperOptions.PLAYBACK_STATS, false),
+        )
+    }
+
+    private fun diagnosticsProcessingStatus(): String {
+        if (frameMultiplier <= 1) return getString(R.string.developer_interpolation_off)
+        val status = source?.let { interpolationStatus(qualityInput(it), frameMultiplier) }
+            ?: getString(R.string.video_processing_waiting)
+        return getString(R.string.developer_interpolation_status, frameInterpolationLabel(frameMultiplier), status)
     }
 
     private fun scheduleVideoEffect() {
@@ -553,31 +581,36 @@ class PlaybackActivity : AppCompatActivity() {
             val limit = if (compactVideo) 0f else refreshRate / player.playbackParameters.speed
             FrameInterpolation(frameMultiplier, limit)
         } else null
-        if (effect == appliedEffect && interpolation == appliedInterpolation) return
+        if (effect == appliedEffect && interpolation == appliedInterpolation && sharpen == appliedSharpen) return
         try {
             // Estimate motion at source resolution before reconstructing detail at the target.
-            player.setVideoEffects(listOfNotNull(interpolation, effect))
+            player.setVideoEffects(listOfNotNull(interpolation, effect, VideoSharpen.takeIf { sharpen }))
             appliedEffect = effect
             appliedInterpolation = interpolation
+            appliedSharpen = sharpen
         } catch (e: RuntimeException) {
             android.util.Log.w("Playback", "Could not configure video processing", e)
             Toast.makeText(this, R.string.playback_upscale_fallback, Toast.LENGTH_LONG).show()
             skipSavedRoute = true
-            if (source != null) selectVideoProcessing(VideoPreset.Native, videoTarget, 1) else {
+            if (source != null) selectVideoProcessing(VideoPreset.Native, videoTarget, 1, false) else {
                 videoPreset = VideoPreset.Native
                 frameMultiplier = 1
+                sharpen = false
             }
         }
     }
 
-    internal fun selectVideoProcessing(preset: VideoPreset, target: VideoTarget, multiplier: Int = frameMultiplier) {
-        if ((preset == videoPreset && target == videoTarget && multiplier == frameMultiplier) ||
+    internal fun selectVideoProcessing(
+        preset: VideoPreset, target: VideoTarget, multiplier: Int = frameMultiplier, sharpen: Boolean = this.sharpen,
+    ) {
+        if ((preset == videoPreset && target == videoTarget && multiplier == frameMultiplier && sharpen == this.sharpen) ||
             rebuildingPlayback != null || isFinishing || isDestroyed) return
         val selected = source ?: return
         val wasActive = usesVideoEffects
         videoPreset = preset
         videoTarget = target
         frameMultiplier = multiplier
+        this.sharpen = sharpen
         autoLight = false
         droppedSinceCheck = 0
         if (usesVideoEffects == wasActive) {
@@ -597,6 +630,8 @@ class PlaybackActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        diagnosticsForeground = true
+        refreshDiagnostics()
         returnFromMini()
         if (InAppPlayback.mini.value !== this) resumeVisiblePlayback()
     }
@@ -619,6 +654,7 @@ class PlaybackActivity : AppCompatActivity() {
         exitingPip = false
         enteringPip = false
         inPip = isInPictureInPictureMode
+        refreshDiagnostics()
         updateChrome()
         launchingAnotherScreen = false
         updatePipParams()
@@ -651,6 +687,8 @@ class PlaybackActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        diagnosticsForeground = false
+        refreshDiagnostics()
         if (::player.isInitialized) {
             savePosition()
             if ((inPip || exitingPip) && !isChangingConfigurations &&
@@ -711,6 +749,8 @@ class PlaybackActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        diagnostics?.showDiagnostics(false, false)
+        diagnostics = null
         InAppPlayback.unpark(this)
         outputView?.removeCallbacks(refreshVideoEffect)
         videoOutput(null)
@@ -748,6 +788,7 @@ class PlaybackActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         scheduleVideoEffect()
+        refreshDiagnostics()
         enteringPip = false
         exitingPip = !isInPictureInPictureMode && inPip && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         inPip = isInPictureInPictureMode
@@ -1092,6 +1133,11 @@ class PlaybackActivity : AppCompatActivity() {
         }
         updateDurationVisibility()
         playerRoot.addView(playerSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (!audio) {
+            diagnostics = PlaybackDiagnostics(mediaContext, player, ::diagnosticsProcessingStatus).also { panel ->
+                playerRoot.addView(panel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
+            }
+        }
         playerRoot.addView(playerToolbar, FrameLayout.LayoutParams(MATCH_PARENT, dp(56), Gravity.TOP))
         playerErrorPanel = mediaContext.column().apply {
             setBackgroundResource(R.drawable.playback_transport_background)
@@ -1124,6 +1170,16 @@ class PlaybackActivity : AppCompatActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
             val margin = dp(12)
+            diagnostics?.let { panel ->
+                val params = panel.layoutParams as FrameLayout.LayoutParams
+                val top = dp(62) + safeControls.top
+                val left = safeControls.left + margin
+                val right = safeControls.right + margin
+                if (params.topMargin != top || params.leftMargin != left || params.rightMargin != right) {
+                    params.setMargins(left, top, right, 0)
+                    panel.layoutParams = params
+                }
+            }
             val errorMargin = maxOf(safeControls.left, safeControls.right) + margin
             val errorLayout = playerErrorPanel.layoutParams as FrameLayout.LayoutParams
             if (errorLayout.leftMargin != errorMargin || errorLayout.rightMargin != errorMargin) {
@@ -1262,14 +1318,17 @@ class PlaybackActivity : AppCompatActivity() {
         val pending = pendingRoute?.takeIf { it.first == current }
         if (pending != null) { qualitySettings.save(input.key, pending.second); pendingRoute = null }
         val requestedFrames = if (input.supported) qualitySettings.frameMultiplier else 1
+        val requestedSharpen = input.supported && qualitySettings.sharpen
         val saved = qualitySettings.target(input.key)
         if (saved == null && !routeOnNewSource) {
-            selectVideoProcessing(videoPreset, videoTarget, requestedFrames)
+            selectVideoProcessing(videoPreset, videoTarget, requestedFrames, requestedSharpen)
             return
         }
         routeOnNewSource = false
         val target = saved?.takeIf { it in VideoTarget.choices(input.edge, saved, input.supported) } ?: VideoTarget.None
-        selectVideoProcessing(if (target == VideoTarget.None) VideoPreset.Native else qualitySettings.mode, target, requestedFrames)
+        selectVideoProcessing(
+            if (target == VideoTarget.None) VideoPreset.Native else qualitySettings.mode, target, requestedFrames, requestedSharpen,
+        )
     }
 
     internal fun renderedEnhancement(): EnhancedFrame? = appliedEffect?.lastRenderedFrame
@@ -1287,6 +1346,7 @@ class PlaybackActivity : AppCompatActivity() {
         return getString(when {
             player.videoFormat?.let { !Anime4kUpscale.supports(it) } == true -> R.string.video_processing_unsupported
             localUpscale -> R.string.video_processing_waiting
+            appliedSharpen -> R.string.video_sharpen
             else -> R.string.video_choose_target_in_player
         })
     }

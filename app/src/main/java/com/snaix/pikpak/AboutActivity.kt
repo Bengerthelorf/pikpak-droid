@@ -13,6 +13,7 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
@@ -105,6 +106,8 @@ class AboutActivity : MiniPlayerHostActivity() {
 
         val version = installedAppVersion()
         val versionLabel = getString(R.string.about_version, version.name, version.build)
+        var versionTaps = 0
+        var lastVersionTap = 0L
         findViewById<Button>(R.id.about_version).apply {
             text = versionLabel
             contentDescription = getString(R.string.about_copy_version, versionLabel)
@@ -112,6 +115,18 @@ class AboutActivity : MiniPlayerHostActivity() {
             val copy = context.icon(Symbol.Copy, currentTextColor)?.apply { setBounds(0, 0, dp(16), dp(16)) }
             setCompoundDrawablesRelative(null, null, copy, null)
             setOnClickListener {
+                if (!DeveloperOptions.isEnabled(context)) {
+                    val now = SystemClock.uptimeMillis()
+                    versionTaps = if (now - lastVersionTap > DeveloperOptions.TAP_TIMEOUT_MS) 1 else versionTaps + 1
+                    lastVersionTap = now
+                    if (versionTaps == DeveloperOptions.UNLOCK_TAPS) {
+                        context.appearancePreferences().edit().putBoolean(DeveloperOptions.ENABLED, true).apply()
+                        versionTaps = 0
+                        Toast.makeText(context, R.string.developer_options_unlocked, Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    if (versionTaps > 1) return@setOnClickListener
+                }
                 val appName = getString(R.string.app_name)
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText(appName, "$appName ${version.name} (${version.build})"))

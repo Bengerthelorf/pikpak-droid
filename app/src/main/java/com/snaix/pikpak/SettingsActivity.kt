@@ -27,14 +27,16 @@ internal enum class SettingsSection(val title: Int, val summary: Int, val icon: 
     Playback(R.string.settings_playback, R.string.settings_playback_summary, Symbol.Play),
     Cache(R.string.settings_cache, R.string.settings_cache_summary, Symbol.Folder),
     Cleanup(R.string.settings_cleanup, R.string.settings_cleanup_summary, Symbol.Trash),
+    Developer(R.string.developer_options_title, R.string.developer_options_summary, Symbol.Settings),
 }
 
 internal fun settingsIntent(context: Context, section: SettingsSection): Intent =
     Intent(context, SettingsActivity::class.java).putExtra(SETTINGS_SECTION, section.name)
 
-private fun Intent.settingsSection(): SettingsSection? {
+private fun Intent.settingsSection(context: Context): SettingsSection? {
     val value = getStringExtra(SETTINGS_SECTION)
     return SettingsSection.entries.firstOrNull { it.name == value }
+        ?.takeUnless { it == SettingsSection.Developer && !DeveloperOptions.isEnabled(context) }
         ?: SettingsSection.Cache.takeIf { getBooleanExtra(OPEN_DIRECTORY_CACHE, false) }
 }
 
@@ -69,7 +71,7 @@ class SettingsActivity : MiniPlayerHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        section = intent.settingsSection()
+        section = intent.settingsSection(this)
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).showBackButton(onBackPressedDispatcher::onBackPressed)
         if (savedInstanceState == null) showSection() else updateTitle()
@@ -78,7 +80,7 @@ class SettingsActivity : MiniPlayerHostActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val next = intent.settingsSection()
+        val next = intent.settingsSection(this)
         if (section == next) return
         section = next
         showSection()
@@ -106,9 +108,10 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         preferenceManager.sharedPreferencesName = APPEARANCE_PREFERENCES
         val context = requireContext()
         preferenceScreen = preferenceManager.createPreferenceScreen(context).apply {
-            when (requireActivity().intent.settingsSection()) {
+            when (requireActivity().intent.settingsSection(context)) {
                 SettingsSection.Display -> addDisplaySettings()
                 SettingsSection.Playback -> addPlaybackSettings()
+                SettingsSection.Developer -> addDeveloperSettings()
                 else -> addOverview()
             }
             applySummaryColors()
@@ -117,6 +120,7 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
 
     private fun PreferenceGroup.addOverview() {
         SettingsSection.entries.forEach { settingsLink(it) }
+        findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(context)
         addPreference(Preference(context).apply {
             key = NOTIFICATIONS
             setTitle(R.string.ui_cache_progress_notification)
@@ -222,8 +226,11 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             isPersistent = false
             isIconSpaceReserved = false
             fun updateSummary() {
-                summary = getString(R.string.video_mode_button, getString(video.mode.label)) + "\n" +
-                    getString(R.string.video_frame_interpolation) + " · " + context.frameInterpolationLabel(video.frameMultiplier)
+                summary = buildList {
+                    add(getString(R.string.video_mode_button, getString(video.mode.label)))
+                    add(getString(R.string.video_frame_interpolation) + " · " + context.frameInterpolationLabel(video.frameMultiplier))
+                    if (video.sharpen) add(getString(R.string.video_sharpen))
+                }.joinToString("\n")
             }
             updateSummary()
             setOnPreferenceClickListener {
@@ -234,8 +241,35 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         addDanmakuSettings(this)
     }
 
+    private fun PreferenceScreen.addDeveloperSettings() {
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = DeveloperOptions.ENABLED
+            setTitle(R.string.developer_options_title)
+            isIconSpaceReserved = false
+            setOnPreferenceChangeListener { _, enabled ->
+                if (enabled == false) requireActivity().finish()
+                true
+            }
+        })
+        category(R.string.settings_playback).apply {
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = DeveloperOptions.SOURCE_INFO
+                setTitle(R.string.developer_source_info)
+                setSummary(R.string.developer_source_info_summary)
+                isIconSpaceReserved = false
+            })
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = DeveloperOptions.PLAYBACK_STATS
+                setTitle(R.string.developer_playback_stats)
+                setSummary(R.string.developer_playback_stats_summary)
+                isIconSpaceReserved = false
+            })
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(requireContext())
         val notifications = findPreference<Preference>(NOTIFICATIONS) ?: return
         val manager = requireContext().getSystemService(NotificationManager::class.java)
         notifications.summary = when {

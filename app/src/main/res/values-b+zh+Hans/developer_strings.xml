@@ -1,0 +1,18 @@
+<resources>
+    <string name="developer_options_title">开发者选项</string>
+    <string name="developer_options_unlocked">已开启开发者选项</string>
+    <string name="developer_options_summary">播放器诊断</string>
+    <string name="developer_source_info">显示片源信息</string>
+    <string name="developer_source_info_summary">播放时显示当前视频轨的分辨率、标称帧率、编码和码率。</string>
+    <string name="developer_playback_stats">显示播放统计</string>
+    <string name="developer_playback_stats_summary">显示视频表面提交帧率、补帧节奏、屏幕刷新率和掉帧数。</string>
+    <string name="developer_unknown">—</string>
+    <string name="developer_source_video">片源 %1$s · 标称 %2$s</string>
+    <string name="developer_source_bitrate">视频码率 %1$s</string>
+    <string name="developer_bitrate_average">平均 %1$s</string>
+    <string name="developer_bitrate_peak">峰值 %1$s</string>
+    <string name="developer_surface_fps">视频输出 %1$s · 屏幕 %2$s</string>
+    <string name="developer_playback_counters">掉帧 %1$s · %2$s× · 已缓冲 %3$s 秒</string>
+    <string name="developer_interpolation_off">补帧关闭</string>
+    <string name="developer_interpolation_status">补帧 %1$s · %2$s</string>
+</resources>

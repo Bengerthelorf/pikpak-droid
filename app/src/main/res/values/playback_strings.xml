@@ -39,6 +39,7 @@
     <string name="video_processing_active">%1$s · %2$s\n%3$d×%4$d → %5$d×%6$d</string>
     <string name="video_processing_unsupported">HDR and protected videos use direct playback.</string>
     <string name="video_frame_interpolation">Frame interpolation</string>
+    <string name="video_sharpen">Light sharpening</string>
     <string name="video_frame_interpolation_detail">Generates intermediate frames for SDR sources up to 1080p. The display refresh rate can limit the multiplier.</string>
     <string name="video_frame_multiplier">%1$d× frame rate</string>
     <string name="video_frame_multiplier_short" translatable="false">%1$d×</string>
