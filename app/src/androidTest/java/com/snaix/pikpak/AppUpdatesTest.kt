@@ -49,23 +49,32 @@ class AppUpdatesTest {
 
     @Test fun comparesDroidReleasesNumericallyAndRecognizesTestBuilds() {
         val metadata = JSONObject().put("tag_name", "v0.10.0").put("draft", false).put("prerelease", false)
-        val apk = JSONObject().put("name", "PikPak-Droid-0.10.0-arm64.apk").put("state", "uploaded").put("size", 123)
+        val name = "PikPak-Droid-0.10.0-arm64.apk"
+        val url = "${DroidReleases.REPOSITORY_URL}/releases/download/v0.10.0/$name"
+        val apk = JSONObject().put("name", name).put("state", "uploaded").put("size", 123)
+            .put("browser_download_url", url).put("digest", "sha256:${"a".repeat(64)}")
         metadata.put("assets", JSONArray().put(apk))
         val release = DroidReleases.parse(metadata)
         assertEquals("${DroidReleases.REPOSITORY_URL}/releases/tag/v0.10.0", release.page)
+        assertEquals(url, release.apkUrl)
+        assertEquals(123L, release.apkSize)
+        assertEquals("a".repeat(64), release.apkSha256)
         assertTrue(release.isNewerThan("0.9.99-test"))
         assertFalse(release.isNewerThan("0.10.0-test"))
         assertFalse(release.isNewerThan("0.10.1"))
         fun rejects(altered: JSONObject) = assertTrue(runCatching { DroidReleases.parse(altered) }.isFailure)
         rejects(JSONObject(metadata.toString()).put("prerelease", true))
         rejects(JSONObject(metadata.toString()).put("tag_name", "v0.10.0-rc1"))
+        rejects(JSONObject(metadata.toString()).put("assets", JSONArray().put(JSONObject(apk.toString())
+            .put("browser_download_url", "https://example.invalid/$name"))))
+        rejects(JSONObject(metadata.toString()).put("assets", JSONArray().put(apk).put(apk)))
         rejects(metadata.put("assets", JSONArray().put(apk.put("name", "pikpaktui-android-arm64-v8a-api1.so"))))
     }
 
     @Test fun automaticChecksRespectTheSwitchAndIntervalWhileManualChecksRemainAvailable() = runBlocking {
         val name = "app-updates-fixture-${UUID.randomUUID()}"
         val prefs = context.getSharedPreferences(name, 0)
-        val release = DroidRelease("v0.2.0")
+        val release = DroidRelease("v0.2.0", 123, null)
         var requests = 0
         val day = 24 * 60 * 60 * 1000L
         var now = day * 2

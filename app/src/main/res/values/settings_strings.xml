@@ -86,7 +86,15 @@
     <string name="app_update_latest">Latest GitHub release · %1$s</string>
     <string name="app_update_check_failed">Couldn’t check GitHub. Try again.</string>
     <string name="app_update_available">PikPak-Droid %1$s is available</string>
-    <string name="app_update_download_description">Release notes and the Android APK are available on GitHub.</string>
+    <string name="app_update_download_description">Download the update (%1$s). Android will ask you to confirm installation.</string>
+    <string name="app_update_test_description">This test build uses its own package and signature. The official version is available on GitHub.</string>
+    <string name="app_update_download">Download update</string>
+    <string name="app_update_downloading">Downloading update · %1$d%%</string>
+    <string name="app_update_ready">The update is ready to install.</string>
+    <string name="app_update_install">Install update</string>
+    <string name="app_update_download_failed">Couldn’t download or verify the update. Try again.</string>
+    <string name="app_update_allow_install">Allow installs from PikPak-Droid in Android settings, then return to install the update.</string>
+    <string name="app_update_install_failed">Couldn’t open Android’s installer. Try again.</string>
     <string name="app_update_view_release">View release</string>
     <string name="app_update_auto_check">Automatically check for updates</string>
     <string name="app_update_auto_check_summary">Check for a new PikPak-Droid release when you open the app, at most once every 24 hours.</string>

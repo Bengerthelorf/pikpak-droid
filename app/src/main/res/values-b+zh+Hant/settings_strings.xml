@@ -83,7 +83,15 @@
     <string name="app_update_latest">GitHub 最新正式版 · %1$s</string>
     <string name="app_update_check_failed">暫時無法檢查 GitHub，請重試。</string>
     <string name="app_update_available">PikPak-Droid %1$s 已發布</string>
-    <string name="app_update_download_description">可在 GitHub 查看更新說明並下載 Android 安裝檔。</string>
+    <string name="app_update_download_description">下載更新（%1$s）。下載完成後由 Android 確認安裝。</string>
+    <string name="app_update_test_description">測試版使用獨立的套件名稱和簽章，正式版可在 GitHub 查看。</string>
+    <string name="app_update_download">下載更新</string>
+    <string name="app_update_downloading">正在下載更新 · %1$d%%</string>
+    <string name="app_update_ready">更新已下載並驗證，可以安裝。</string>
+    <string name="app_update_install">安裝更新</string>
+    <string name="app_update_download_failed">更新下載或驗證失敗，請重試。</string>
+    <string name="app_update_allow_install">請在 Android 設定中允許 PikPak-Droid 安裝應用程式，再返回安裝更新。</string>
+    <string name="app_update_install_failed">無法開啟 Android 安裝程式，請重試。</string>
     <string name="app_update_view_release">查看發布</string>
     <string name="app_update_auto_check">自動檢查更新</string>
     <string name="app_update_auto_check_summary">開啟應用程式時檢查 PikPak-Droid 新版本，每 24 小時最多一次。</string>

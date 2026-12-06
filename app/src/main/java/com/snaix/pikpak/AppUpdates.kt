@@ -9,12 +9,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.IOException
 import java.net.URI
-import javax.net.ssl.HttpsURLConnection
 
 internal const val AUTO_APP_UPDATE_CHECK = "auto_app_update_check"
 internal const val AUTO_APP_UPDATE_DEFAULT = true
+internal const val DROID_RELEASE_PACKAGE = "com.snaix.pikpak"
+internal const val MAX_UPDATE_APK_BYTES = 256L * 1024 * 1024
 
 internal data class InstalledAppVersion(val name: String, val build: Long)
 
@@ -24,9 +24,11 @@ internal fun Context.installedAppVersion(): InstalledAppVersion {
     return InstalledAppVersion(app.versionName.orEmpty(), PackageInfoCompat.getLongVersionCode(app))
 }
 
-internal data class DroidRelease(val tag: String) {
+internal data class DroidRelease(val tag: String, val apkSize: Long, val apkSha256: String?) {
     val version get() = tag.removePrefix("v")
     val page get() = "${DroidReleases.REPOSITORY_URL}/releases/tag/$tag"
+    val apkName get() = "PikPak-Droid-$version-arm64.apk"
+    val apkUrl get() = "${DroidReleases.REPOSITORY_URL}/releases/download/$tag/$apkName"
 
     fun isNewerThan(installed: String): Boolean {
         val candidate = stableReleaseVersionParts(tag) ?: return false
@@ -40,21 +42,11 @@ internal object DroidReleases {
     private const val REPOSITORY = "Bengerthelorf/pikpak-droid"
     const val REPOSITORY_URL = "https://github.com/$REPOSITORY"
     private const val LATEST = "https://api.github.com/repos/$REPOSITORY/releases/latest"
+    private const val MAX_METADATA = 1024L * 1024
+    private val sha256Digest = Regex("sha256:([a-fA-F0-9]{64})")
 
-    fun latest(): DroidRelease {
-        val connection = URI(LATEST).toURL().openConnection() as HttpsURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 8_000
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("User-Agent", "PikPak-Droid")
-            val status = connection.responseCode
-            if (status != 200) throw IOException("GitHub HTTP $status")
-            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { parse(JSONObject(it.readText())) }
-        } finally {
-            connection.disconnect()
-        }
+    fun latest(): DroidRelease = GitHubReleaseHttp.get(URI(LATEST), asset = false, timeoutMs = 8_000) { input ->
+        parse(JSONObject(GitHubReleaseHttp.readBytes(input, MAX_METADATA).toString(Charsets.UTF_8)))
     }
 
     internal fun parse(metadata: JSONObject): DroidRelease {
@@ -62,12 +54,17 @@ internal object DroidReleases {
         val tag = metadata.getString("tag_name")
         require(stableReleaseVersionParts(tag) != null)
         val assets = metadata.getJSONArray("assets")
-        require((0 until assets.length()).any { index ->
-            val asset = assets.optJSONObject(index) ?: return@any false
-            asset.optString("name").endsWith(".apk", ignoreCase = true) &&
-                asset.optString("state") == "uploaded" && asset.optLong("size") > 0
-        })
-        return DroidRelease(tag)
+        val name = "PikPak-Droid-${tag.removePrefix("v")}-arm64.apk"
+        val apk = requireNotNull((0 until assets.length()).mapNotNull(assets::optJSONObject)
+            .filter { it.optString("name") == name }.singleOrNull())
+        require(apk.optString("state") == "uploaded")
+        val size = apk.opt("size")
+        require(size is Int || size is Long)
+        val bytes = (size as Number).toLong()
+        require(bytes in 1..MAX_UPDATE_APK_BYTES)
+        val digest = if (apk.isNull("digest")) null else requireNotNull(sha256Digest.matchEntire(apk.getString("digest")))
+            .groupValues[1].lowercase()
+        return DroidRelease(tag, bytes, digest).also { require(apk.optString("browser_download_url") == it.apkUrl) }
     }
 }
 

@@ -269,12 +269,19 @@ class AboutActivity : MiniPlayerHostActivity() {
 }
 
 internal fun AppCompatActivity.showDroidUpdate(release: DroidRelease) {
-    AlertDialog.Builder(this)
-        .setTitle(getString(R.string.app_update_available, release.version))
-        .setMessage(R.string.app_update_download_description)
-        .setNegativeButton(R.string.ui_cancel, null)
-        .setPositiveButton(R.string.app_update_view_release) { _, _ -> openGithub(release.page) }
-        .show()
+    if (packageName == DROID_RELEASE_PACKAGE) {
+        val fragments = supportFragmentManager
+        if (!fragments.isStateSaved && fragments.findFragmentByTag(DroidUpdateDialog.TAG) == null) {
+            DroidUpdateDialog.forRelease(release).show(fragments, DroidUpdateDialog.TAG)
+        }
+    } else {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.app_update_available, release.version))
+            .setMessage(R.string.app_update_test_description)
+            .setNegativeButton(R.string.ui_cancel, null)
+            .setPositiveButton(R.string.app_update_view_release) { _, _ -> openGithub(release.page) }
+            .show()
+    }
 }
 
 private fun AppCompatActivity.openGithub(url: String) {

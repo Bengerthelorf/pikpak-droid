@@ -87,7 +87,7 @@ class CoreReleasesTest {
     fun followsOnlyHttpsGithubReleaseCdnRedirects() {
         val origin = URI("$root/$binary")
         val good = "https://release-assets.githubusercontent.com/github-production-release-asset/1154991631/blob?sig=abc"
-        assertEquals(URI(good), CoreReleases.assetRedirect(origin, good))
+        assertEquals(URI(good), GitHubReleaseHttp.assetRedirect(origin, good))
         listOf(
             "http://release-assets.githubusercontent.com/file",
             "https://release-assets.githubusercontent.com.evil.example/file",
@@ -96,7 +96,7 @@ class CoreReleasesTest {
             "https://release-assets.githubusercontent.com:444/file",
             "https://github.com/other/project/releases/download/v2/core.so",
             "file:///local/file",
-        ).forEach { rejected { CoreReleases.assetRedirect(origin, it) } }
+        ).forEach { rejected { GitHubReleaseHttp.assetRedirect(origin, it) } }
     }
 
     @Test

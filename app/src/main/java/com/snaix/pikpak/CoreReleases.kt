@@ -1,16 +1,12 @@
 package com.snaix.pikpak
 
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import javax.net.ssl.HttpsURLConnection
 
 internal data class CoreRelease(val version: String, val sha256: String, val size: Long, val downloadUrl: String)
 
@@ -26,11 +22,11 @@ internal object CoreReleases {
     private val manifestEntry = Regex("""([0-9a-fA-F]{64}) [ *](.+)""")
 
     fun latest(): CoreRelease {
-        val metadata = get(URI(LATEST), asset = false) { input ->
-            JSONObject(readBytes(input, MAX_METADATA).toString(Charsets.UTF_8))
+        val metadata = GitHubReleaseHttp.get(URI(LATEST), asset = false) { input ->
+            JSONObject(GitHubReleaseHttp.readBytes(input, MAX_METADATA).toString(Charsets.UTF_8))
         }
         return parseRelease(metadata) { url, size ->
-            get(URI(url), asset = true) { input -> readBytes(input, size) }
+            GitHubReleaseHttp.get(URI(url), asset = true) { input -> GitHubReleaseHttp.readBytes(input, size) }
         }
     }
 
@@ -95,7 +91,7 @@ internal object CoreReleases {
             appString(R.string.model_core_address_mismatch)
         }
         require(release.size in 1..MAX_BINARY && hexDigest.matches(release.sha256)) { appString(R.string.model_core_invalid_checksum) }
-        get(URI(release.downloadUrl), asset = true) { input -> storeVerified(release, output, input) }
+        GitHubReleaseHttp.get(URI(release.downloadUrl), asset = true) { input -> storeVerified(release, output, input) }
     }
 
     internal fun storeVerified(release: CoreRelease, output: File, input: InputStream) {
@@ -103,7 +99,7 @@ internal object CoreReleases {
         val scratch = File.createTempFile("core-download-", ".part", output.absoluteFile.parentFile)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            val length = scratch.outputStream().use { copy(input, it, release.size, digest) }
+            val length = scratch.outputStream().use { GitHubReleaseHttp.copy(input, it, release.size, digest) }
             require(length == release.size && sha256Hex(digest.digest()).equals(release.sha256, ignoreCase = true)) {
                 appString(R.string.model_core_download_mismatch)
             }
@@ -113,58 +109,4 @@ internal object CoreReleases {
         }
     }
 
-    private fun sha256Hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
-
-    private fun copy(input: InputStream, output: OutputStream, limit: Long, digest: MessageDigest? = null): Long {
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var total = 0L
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) return total
-            total += count
-            require(total <= limit) { appString(R.string.model_core_too_much_data) }
-            output.write(buffer, 0, count)
-            digest?.update(buffer, 0, count)
-        }
-    }
-
-    private fun readBytes(input: InputStream, limit: Long): ByteArray =
-        ByteArrayOutputStream().apply { copy(input, this, limit) }.toByteArray()
-
-    internal fun assetRedirect(from: URI, location: String): URI {
-        val target = from.resolve(location)
-        // GitHub issues signed CDN URLs for release assets. Keep their query intact.
-        require(target.scheme == "https" && target.host == "release-assets.githubusercontent.com" &&
-            target.rawUserInfo == null && target.port == -1 && target.rawFragment == null
-        ) { appString(R.string.model_core_untrusted_redirect) }
-        return target
-    }
-
-    private fun <T> get(start: URI, asset: Boolean, read: (InputStream) -> T): T {
-        var url = start
-        repeat(5) {
-            val http = url.toURL().openConnection() as HttpsURLConnection
-            try {
-                http.instanceFollowRedirects = false
-                http.connectTimeout = 10_000
-                http.readTimeout = 30_000
-                http.setRequestProperty("User-Agent", "PikPak-Droid")
-                http.setRequestProperty("Accept-Encoding", "identity")
-                http.setRequestProperty("Accept", if (asset) "application/octet-stream" else "application/vnd.github+json")
-                when (val status = http.responseCode) {
-                    200 -> return http.inputStream.use(read)
-                    301, 302, 303, 307, 308 -> {
-                        require(asset) { appString(R.string.model_core_api_moved) }
-                        val location = requireNotNull(http.getHeaderField("Location")) { appString(R.string.model_core_missing_location) }
-                        url = assetRedirect(url, location)
-                    }
-                    403, 429 -> throw IOException(appString(R.string.model_github_rate_limit))
-                    else -> throw IOException(appString(R.string.model_github_http_error, status))
-                }
-            } finally {
-                http.disconnect()
-            }
-        }
-        throw IOException(appString(R.string.model_core_redirect_limit))
-    }
 }
