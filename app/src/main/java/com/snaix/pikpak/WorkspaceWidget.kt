@@ -76,15 +76,11 @@ class WorkspaceWidgetProvider : AppWidgetProvider() {
 
 internal object WorkspaceWidget {
     const val ACTION = "com.snaix.pikpak.OPEN_WIDGET"
-    const val PREFERENCE = "continue_watching_widget_enabled"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pending: Job? = null
     private const val EXPANDED_HEIGHT = 202f
     private const val MIN_WIDTH = 216f
-    private const val SETUP = "setup"
     private const val SAMSUNG_ROWS = "semAppWidgetRowSpan"
-
-    fun enabled(context: Context) = context.appearancePreferences().getBoolean(PREFERENCE, false)
 
     fun refresh(context: Context, screenOff: Boolean = false) {
         val app = context.applicationContext as? DroidApplication ?: return
@@ -113,10 +109,6 @@ internal object WorkspaceWidget {
                 publishEmpty(R.string.widget_unlock)
                 return@launch
             }
-            if (!enabled(app)) {
-                publishEmpty(R.string.widget_configure)
-                return@launch
-            }
             val model = app.activeCloudModel
             val access = model?.playbackAccess()
             // An app started by a widget click may be restoring the same account.
@@ -136,7 +128,7 @@ internal object WorkspaceWidget {
                 }
                 profile?.let { it to runCatching { library.cards(it) }.getOrDefault(emptyList()) }
             }
-            fun current() = epoch == app.appPrivacy.accessEpoch && !locked() && enabled(app) &&
+            fun current() = epoch == app.appPrivacy.accessEpoch && !locked() &&
                 app.activeCloudModel === model && model?.playbackAccess() == access && TmdbCatalog.revision.value == tmdbRevision
             if (!current()) return@launch
             if (loaded == null) {
@@ -199,7 +191,7 @@ internal object WorkspaceWidget {
         val layout = if (expanded) R.layout.workspace_widget_large else R.layout.workspace_widget
         return RemoteViews(context.packageName, layout).apply {
             val featured = cards.firstOrNull()
-            setOnClickPendingIntent(R.id.widget_placeholder, pending(context, id, SETUP.takeIf { placeholder == R.string.widget_configure }))
+            setOnClickPendingIntent(R.id.widget_placeholder, pending(context, id, null))
             setTextViewText(R.id.widget_placeholder, context.getText(placeholder))
             setViewVisibility(R.id.widget_placeholder, if (featured == null) View.VISIBLE else View.GONE)
             setViewVisibility(R.id.widget_content, if (featured != null) View.VISIBLE else View.GONE)
@@ -260,10 +252,8 @@ internal object WorkspaceWidget {
         return (route.pathSegments[0].toIntOrNull()?.takeIf { it > 0 } ?: return null) to route.pathSegments[1]
     }
 
-    fun opensSetup(context: Context, intent: Intent) = parts(context, intent)?.second == SETUP
-
     fun resolve(context: Context, intent: Intent, access: PlaybackAccess, locked: Boolean): String? {
-        if (locked || !enabled(context)) return null
+        if (locked) return null
         val (id, key) = parts(context, intent) ?: return null
         val profile = access.stamp?.account?.takeIf { it.dataScope == access.owner } ?: return null
         return key.takeIf { it.length == 36 }?.let { WidgetRoutes(context).verify(id, it, profile) }

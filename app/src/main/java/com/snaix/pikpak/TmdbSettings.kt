@@ -32,7 +32,7 @@ class TmdbSettingsFragment : PreferenceFragmentCompat() {
             }
             metadataAction("tmdb_test", R.string.tmdb_test) {
                 runAction(R.string.tmdb_connected) {
-                    val token = withContext(Dispatchers.IO) { store.token() } ?: throw TmdbFailure(401)
+                    val token = withContext(Dispatchers.IO) { store.token(includePaused = true) } ?: throw TmdbFailure(401)
                     client.check(token)
                 }
             }
@@ -76,7 +76,7 @@ class TmdbSettingsFragment : PreferenceFragmentCompat() {
     }
 
     private fun updateRows() {
-        val source = store.credentialSource()
+        val source = store.credentialSource(includePaused = true)
         status?.setSummary(when (source) {
             TmdbCredentialSource.Custom -> R.string.tmdb_configured
             TmdbCredentialSource.Application -> R.string.tmdb_online_title

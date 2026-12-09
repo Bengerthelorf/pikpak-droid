@@ -12,6 +12,8 @@ internal object CacheWarmupNotification {
     private const val CHANNEL = "cache_warmup"
 
     fun build(context: Context, state: CacheWarmupState): Notification {
+        val images = state.stage == CacheWarmupTarget.Previews
+        val appearance = if (images) ProgressAppearance.Images else ProgressAppearance.Cache
         val manager = context.getSystemService(NotificationManager::class.java)
         val channelName = appString(R.string.model_notification_cache_channel)
         val existing = manager.getNotificationChannel(CHANNEL)
@@ -29,7 +31,7 @@ internal object CacheWarmupNotification {
             settingsIntent(context, SettingsSection.Cache).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
         if (context.appPrivacy?.state?.value?.enabled == true) {
             return Notification.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.ic_cache_notification)
+                .setSmallIcon(appearance.icon)
                 .setContentTitle(context.getString(R.string.app_name))
                 .setContentText(context.getString(R.string.privacy_notification))
                 .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
@@ -40,7 +42,7 @@ internal object CacheWarmupNotification {
         val total = state.total?.takeIf { it > 0 }
         val done = if (total == null) 0 else state.completed.coerceIn(0, total)
         val builder = Notification.Builder(context, CHANNEL)
-            .setContentTitle(appString(R.string.model_notification_caching))
+            .setContentTitle(appString(if (images) R.string.model_notification_cache_previews else R.string.model_cache_building_directory))
             .setContentText(state.summary.ifBlank { appString(R.string.model_cache_preparing) })
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_PROGRESS)
@@ -48,7 +50,8 @@ internal object CacheWarmupNotification {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .addAction(Notification.Action.Builder(null, appString(R.string.model_cache_stop), stop).build())
-        val chip = if (total == null) appString(R.string.model_cache_short) else "${done * 100L / total}%"
-        return builder.buildLiveProgress(context, ProgressAppearance.Cache, done, total, chip)
+        val chip = if (total == null) appString(if (images) R.string.model_cache_images_short else R.string.model_cache_short)
+            else "${done * 100L / total}%"
+        return builder.buildLiveProgress(context, appearance, done, total, chip)
     }
 }

@@ -1,6 +1,10 @@
 <resources>
     <string name="settings_experience_category">使用體驗</string>
-    <string name="settings_privacy_system_category">隱私與系統</string>
+    <string name="settings_data_integration_category">資料與整合</string>
+    <string name="settings_privacy_notifications_category">隱私與通知</string>
+    <string name="settings_library_display_category">影視庫顯示</string>
+    <string name="settings_widget_pin_summary">將「繼續觀看」小工具加入主畫面</string>
+    <string name="settings_widget_pin_hint">請從主畫面的小工具列表加入「繼續觀看」。</string>
     <string name="settings_storage_backup_category">儲存與備份</string>
     <string name="settings_display">顯示與語言</string>
     <string name="settings_display_summary">主題、應用程式語言、縮圖和側欄</string>

@@ -267,7 +267,7 @@ class MainActivity : MiniPlayerHostActivity() {
         lifecycleScope.launch {
             PreviewWarmupService.indexCommits.collect {
                 if (!fixtureMode) {
-                    if (model.page == Page.Library && !appLocked) model.refresh()
+                    if (model.page == Page.Library && !appLocked) model.refreshLibraryAfterIndexCommit()
                     else model.reloadCachedFolderStats()
                 }
             }
@@ -525,10 +525,6 @@ class MainActivity : MiniPlayerHostActivity() {
             !appLocked && privacy.accessEpoch == privacyEpoch && model.playbackAccess() == access &&
             !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked && !isFinishing && !isDestroyed
         if (!allowed()) return
-        if (WorkspaceWidget.opensSetup(this, request)) {
-            startActivity(Intent(this, SettingsActivity::class.java))
-            return
-        }
         if (viewStage != 2 || access == null) return
         val fileId = WorkspaceWidget.resolve(this, request, access, locked = false) ?: return
         val profile = access.stamp?.account ?: return
@@ -536,7 +532,7 @@ class MainActivity : MiniPlayerHostActivity() {
             val entry = withContext(Dispatchers.IO) {
                 runCatching { WidgetLibrary(application).find(profile, fileId) }.getOrNull()
             }
-            if (!allowed() || model.busy != null || !WorkspaceWidget.enabled(this@MainActivity)) return@launch
+            if (!allowed() || model.busy != null) return@launch
             if (entry == null) WorkspaceWidget.refresh(this@MainActivity)
             else actions.resumeFromWidget(entry) {
                 allowed() && WorkspaceWidget.resolve(this@MainActivity, request, access, locked = false) == fileId

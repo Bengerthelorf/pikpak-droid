@@ -18,6 +18,12 @@ internal data class WidgetPlayback(
 internal class WidgetLibrary(private val context: Context) {
     private val history = WatchHistory(context)
 
+    private data class Catalog(
+        val bindings: Map<String, ScreenBinding>,
+        val tmdb: TmdbLibraryCache?,
+        val library: LibraryPresentation,
+    )
+
     private fun readLibrary(owner: String) = runCatching { MediaLibraryStore(context).read(owner) }.getOrNull()
 
     private fun candidates(profile: AccountProfile, saved: LibraryAccount?): List<WidgetPlayback> {
@@ -49,43 +55,56 @@ internal class WidgetLibrary(private val context: Context) {
             }.toList()
     }
 
-    fun find(profile: AccountProfile, id: String) =
-        candidates(profile, readLibrary(profile.dataScope)).firstOrNull { it.file.id == id }
+    fun find(profile: AccountProfile, id: String): WidgetPlayback? {
+        val owner = profile.dataScope
+        val saved = readLibrary(owner)
+        val candidate = candidates(profile, saved).firstOrNull { it.file.id == id } ?: return null
+        val metaTube = MetaTubeMatchStore(context).nsfwBinding(owner, id)
+        val thePornDb = ThePornDbMatchStore(context).nsfwBinding(owner, id)
+        return candidate.takeUnless {
+            matchesLibraryNsfwBindings(metaTube, thePornDb) { metaTubeNumberInFilename(it.file.name) }
+        }
+    }
+
+    private fun readCatalog(owner: String, saved: LibraryAccount?, candidates: List<WidgetPlayback>): Catalog {
+        val bindings = runCatching { ScreenBindings(context).read(owner) }.getOrDefault(emptyMap())
+        val tmdb = TmdbCatalog(context)
+        val matches = if (tmdb.hasToken()) {
+            runCatching { tmdb.library(owner, tmdbMetadataLanguage(context)) }.getOrNull()
+        } else null
+        val works = saved?.works(bindings, matches?.links.orEmpty()).orEmpty()
+        val candidateIds = candidates.mapTo(mutableSetOf()) { it.file.id }
+        val relevantIds = candidateIds + works.asSequence().filter { work -> work.media.any { it.file.id in candidateIds } }
+            .flatMap { it.media.asSequence() }.map { it.file.id }
+        val metaTubeNsfw = MetaTubeMatchStore(context).nsfwBindings(owner, relevantIds.asSequence())
+        val thePornDbNsfw = ThePornDbMatchStore(context).read(owner, relevantIds.asSequence(), includeMetadata = false).nsfwBindings
+        val presentation = LibraryPresentation(
+            owner, saved?.sources.orEmpty(), works, saved?.annotations.orEmpty(), emptyMap(), incomplete = false,
+            tmdb = matches?.works.orEmpty(), tmdbLinks = matches?.links.orEmpty(), tmdbArtwork = matches?.artwork.orEmpty(),
+            tmdbManualFiles = matches?.manualFiles.orEmpty(), nsfwBindings = metaTubeNsfw, thePornDbNsfwBindings = thePornDbNsfw,
+        )
+        return Catalog(bindings, matches, presentation)
+    }
 
     fun cards(profile: AccountProfile): List<WidgetPlayback> {
         val owner = profile.dataScope
         val saved = readLibrary(owner)
         val candidates = candidates(profile, saved)
         if (candidates.isEmpty()) return emptyList()
-        val bindings = runCatching { ScreenBindings(context).read(owner) }.getOrDefault(emptyMap())
-        val metaTube = if (adultMetadataEnabled(context)) {
-            runCatching {
-                val endpoint = MetaTubeConfigStore(context).read()?.endpoint ?: return@runCatching emptyMap()
-                MetaTubeMatchStore(context).library(owner, candidates.asSequence().map { it.file.id }, endpoint)
-            }.getOrDefault(emptyMap())
-        } else emptyMap()
-        val tmdb = TmdbCatalog(context)
-        val matches = if (tmdb.hasToken()) {
-            runCatching { tmdb.library(owner, tmdbMetadataLanguage(context)) }.getOrNull()
-        } else null
-        val works = saved?.works(bindings, matches?.links.orEmpty()).orEmpty()
-        val presentation = if (saved != null) LibraryPresentation(
-            owner, saved.sources, works, saved.annotations, emptyMap(), incomplete = false,
-            tmdb = matches?.works.orEmpty(), tmdbLinks = matches?.links.orEmpty(), tmdbArtwork = matches?.artwork.orEmpty(),
-            metaTube = metaTube, tmdbManualFiles = matches?.manualFiles.orEmpty(),
-        ) else null
+        val (bindings, matches, presentation) = readCatalog(owner, saved, candidates)
         val disk = PreviewDiskCache(context) { owner }
         val seen = mutableSetOf<String>()
         val result = mutableListOf<WidgetPlayback>()
         for (candidate in candidates) {
             val file = candidate.file
+            if (presentation.isNsfw(file)) continue
             val parsed = parseScreenTitle(file.name)
             val media = ScreenMedia(file, parsed, bindings[file.id])
-            val work = presentation?.workContaining(file.id)
-            val identity = if (presentation != null && work != null) presentation.tmdbIdentity(work) else matches?.links?.get(file.id)
+            val work = presentation.workContaining(file.id)
+            val identity = if (work != null) presentation.tmdbIdentity(work) else matches?.links?.get(file.id)
             val key = identity?.key ?: media.binding?.key?.work?.toString() ?: file.id
             if (!seen.add(key)) continue
-            val match = if (presentation != null && work != null) presentation.tmdbMatch(work) else matches?.works?.get(file.id)
+            val match = if (work != null) presentation.tmdbMatch(work) else matches?.works?.get(file.id)
             val part = media.manual?.part ?: parsed.part
             val subtitle = part?.takeIf { it.kind == ScreenKind.Episode }?.episode?.let { episode ->
                 val seasonTitle = context.getString(R.string.screen_season_value, part.season ?: 1)

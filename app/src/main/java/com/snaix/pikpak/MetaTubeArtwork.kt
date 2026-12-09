@@ -2,6 +2,7 @@ package com.snaix.pikpak
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.LruCache
 import android.widget.ImageView
@@ -15,12 +16,27 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-internal data class MetaTubePoster(val owner: String, val movie: MetaTubeCandidate, val configuration: Int)
+internal sealed interface AdultPoster {
+    val owner: String
+    val configuration: Int
+}
+
+internal data class MetaTubePoster(
+    override val owner: String,
+    val movie: MetaTubeCandidate,
+    override val configuration: Int,
+) : AdultPoster
 
 internal object MetaTubeArtwork {
+    fun clear() = AdultArtwork.clear()
+
+    suspend fun load(context: Context, poster: MetaTubePoster): Bitmap? = AdultArtwork.load(context, poster)
+}
+
+internal object AdultArtwork {
     private val network = Semaphore(2)
-    private val images = object : LruCache<MetaTubePoster, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: MetaTubePoster, value: Bitmap) = value.allocationByteCount
+    private val images = object : LruCache<AdultPoster, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: AdultPoster, value: Bitmap) = value.allocationByteCount
     }
     private var generation = 0
 
@@ -29,11 +45,21 @@ internal object MetaTubeArtwork {
         images.evictAll()
     }
 
-    suspend fun load(context: Context, poster: MetaTubePoster): Bitmap? {
+    fun current(context: Context, poster: AdultPoster): Boolean {
+        val configuration = when (poster) {
+            is MetaTubePoster -> MetaTubeConfigStore.revision.value
+            is ThePornDbPoster -> ThePornDbConfigStore.revision.value
+        }
+        val model = (context.applicationContext as? DroidApplication)?.activeCloudModel
+        return adultMetadataEnabled(context) && poster.configuration == configuration &&
+            context.appPrivacy?.state?.value?.locked != true &&
+            (model == null || model.driveActivityOwner() == poster.owner)
+    }
+
+    suspend fun load(context: Context, poster: AdultPoster): Bitmap? {
         val privacy = context.appPrivacy
         val epoch = privacy?.accessEpoch
-        fun current() = adultMetadataEnabled(context) && poster.configuration == MetaTubeConfigStore.revision.value &&
-            epoch == privacy?.accessEpoch && privacy?.state?.value?.locked != true
+        fun current() = epoch == privacy?.accessEpoch && AdultArtwork.current(context, poster)
         if (!current()) return null
         val start = synchronized(images) {
             images.get(poster)?.let { return it }
@@ -41,10 +67,15 @@ internal object MetaTubeArtwork {
         }
         val bitmap = network.withPermit {
             if (!current()) return@withPermit null
-            val connection = withContext(Dispatchers.IO) { MetaTubeConfigStore(context.applicationContext).read() }
-                ?: return@withPermit null
-            if (!current()) return@withPermit null
-            MetaTubeClient(connection).cover(poster.movie)
+            when (poster) {
+                is MetaTubePoster -> {
+                    val connection = withContext(Dispatchers.IO) { MetaTubeConfigStore(context.applicationContext).readActive() }
+                        ?: return@withPermit null
+                    if (!current()) return@withPermit null
+                    MetaTubeClient(connection).cover(poster.movie)
+                }
+                is ThePornDbPoster -> ThePornDbArtwork.download(poster)
+            }
         } ?: return null
         return synchronized(images) {
             bitmap.takeIf { start == generation && current() }?.also { images.put(poster, it) }
@@ -52,8 +83,16 @@ internal object MetaTubeArtwork {
     }
 }
 
-internal class MetaTubePosterView(context: Context, private val scope: CoroutineScope) : AppCompatImageView(context) {
-    private var source: MetaTubePoster? = null
+internal fun decodeAdultPoster(bytes: ByteArray): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outWidth !in 1..4096 || options.outHeight !in 1..6144) return null
+    val sample = Integer.highestOneBit(maxOf(options.outWidth, options.outHeight) / 1000).coerceAtLeast(1)
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+internal class AdultPosterView(context: Context, private val scope: CoroutineScope) : AppCompatImageView(context) {
+    private var source: AdultPoster? = null
     private var request: Job? = null
     private var privacyWatch: Job? = null
     private var failedAt: Long? = null
@@ -63,11 +102,13 @@ internal class MetaTubePosterView(context: Context, private val scope: Coroutine
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    fun bind(poster: MetaTubePoster?) {
+    fun bind(poster: AdultPoster?) {
         if (source != poster) {
             source = poster
             reset()
             watchPrivacy()
+        } else if (poster != null && !AdultArtwork.current(context, poster)) {
+            reset()
         }
         load()
     }
@@ -108,17 +149,19 @@ internal class MetaTubePosterView(context: Context, private val scope: Coroutine
     private fun load() {
         val poster = source ?: return
         if (!isAttachedToWindow || request?.isActive == true || drawable != null ||
-            context.appPrivacy?.state?.value?.locked == true ||
+            !AdultArtwork.current(context, poster) ||
             failedAt?.let { SystemClock.elapsedRealtime() - it < 30_000L } == true) return
+        val epoch = context.appPrivacy?.accessEpoch
         request = scope.launch {
             val bitmap = try {
-                MetaTubeArtwork.load(context, poster)
+                AdultArtwork.load(context, poster)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 null
             }
-            if (!isAttachedToWindow || source != poster) return@launch
+            if (!isAttachedToWindow || source != poster || epoch != context.appPrivacy?.accessEpoch ||
+                !AdultArtwork.current(context, poster)) return@launch
             if (bitmap == null) failedAt = SystemClock.elapsedRealtime() else setImageBitmap(bitmap)
         }
     }

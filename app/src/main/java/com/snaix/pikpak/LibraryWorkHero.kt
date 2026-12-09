@@ -38,7 +38,7 @@ internal data class LibraryHero(
     val seasons: List<Choice>,
     val formats: List<String> = emptyList(),
     val selectedHero: TmdbPoster? = null,
-    val metaTubeCover: Bitmap? = null,
+    val adultCover: Bitmap? = null,
 ) {
     fun primaryArtwork(landscape: Boolean) =
         selectedHero ?: if (landscape) backdrop ?: poster else poster ?: backdrop
@@ -192,7 +192,7 @@ internal class LibraryWorkHeroHolder(
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val primaryArt = info.primaryArtwork(landscape)
         val fallbackArt = listOfNotNull(info.poster, info.backdrop).firstOrNull { it != primaryArt }
-        val artworkType = primaryArt?.type ?: TmdbArt.Poster.takeIf { info.metaTubeCover != null }
+        val artworkType = primaryArt?.type ?: TmdbArt.Poster.takeIf { info.adultCover != null }
         if (headerArtworkType != artworkType) {
             headerArtworkType = artworkType
             frame.requestLayout()
@@ -200,8 +200,8 @@ internal class LibraryWorkHeroHolder(
         if (artworkType != null) frame.setBackgroundColor(shadeColor)
         else frame.background = context.libraryPosterBackground(info.title).apply { cornerRadius = 0f }
         artwork.bind(primaryArt, fallbackArt)
-        alternateArtwork.setImageBitmap(info.metaTubeCover)
-        alternateArtwork.showWhen(info.metaTubeCover != null)
+        alternateArtwork.setImageBitmap(info.adultCover)
+        alternateArtwork.showWhen(info.adultCover != null)
         play.text = info.playLabel
         play.setOnClickListener { info.play() }
         val position = info.resume?.resumeMs ?: 0L

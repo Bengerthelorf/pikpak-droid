@@ -1,6 +1,7 @@
 <resources>
     <string name="library_scan_files">Scanning library files</string>
     <string name="library_scan_metadata">Matching titles</string>
+    <string name="library_scan_short">Library</string>
     <string name="library_scan_detail">%1$s · %2$s</string>
     <plurals name="library_scan_files_checked">
         <item quantity="one">%d file scanned</item>

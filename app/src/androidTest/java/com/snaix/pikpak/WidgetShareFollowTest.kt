@@ -114,12 +114,23 @@ class WidgetShareFollowTest {
             val owner = AccountProfile("a", null, "scope-a")
             val video = QueueVideo("clip-a", "A Film (2024).mkv", "movies")
             val finished = QueueVideo("clip-b", "B Film (2024).mkv", "movies")
+            val classified = QueueVideo("clip-c", "QA-142.mkv", "private")
+            val onlyAdultSources = QueueVideo("clip-d", "Example.mkv", "private")
             val history = WatchHistory(fixture)
             assertTrue(history.checkpointDevice(owner.dataScope, video, 21_800, 54_000, ended = false))
             assertTrue(history.checkpointDevice(owner.dataScope, finished, 54_000, 54_000, ended = true))
+            assertTrue(history.checkpointDevice(owner.dataScope, classified, 21_800, 54_000, ended = false))
+            assertTrue(history.checkpointDevice(owner.dataScope, onlyAdultSources, 21_800, 54_000, ended = false))
+            val match = ThePornDbMatch("fixture", "QA-142", "Example", "", "", null, "", emptyList(), emptyList(), null)
+            assertTrue(ThePornDbMatchStore(fixture).bind(owner.dataScope, classified.id, match, ThePornDbConfigStore.revision.value))
+            MediaLibraryStore(fixture).edit(owner.dataScope) { data ->
+                data.copy(sources = listOf(LibrarySource(Folder("private", "Private"), files = listOf(onlyAdultSources.file()),
+                    metadata = LibraryMetadataPolicy(sourceIds = listOf(LibraryMetadataProvider.MetaTube.id)))))
+            }
             val cards = WidgetLibrary(fixture).cards(owner)
             assertEquals(listOf(video.id), cards.map { it.file.id })
             assertEquals(21_800L, WidgetLibrary(fixture).find(owner, video.id)?.record?.resumeMs)
+            assertNull(WidgetLibrary(fixture).find(owner, classified.id))
             assertNull(WidgetLibrary(fixture).find(owner.copy(dataScope = "scope-b"), video.id))
         }
     }

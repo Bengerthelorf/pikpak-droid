@@ -83,10 +83,11 @@
     <string name="model_device_login_failed">此裝置無法儲存自動登入資訊。</string>
     <string name="model_preview_clear_failed">部分預覽快取清理失敗</string>
     <string name="model_notification_cache_channel">快取進度</string>
-    <string name="model_notification_caching">正在快取雲端硬碟</string>
+    <string name="model_notification_cache_previews">正在預載圖片</string>
     <string name="model_cache_preparing">正在準備快取</string>
     <string name="model_cache_stop">停止快取</string>
-    <string name="model_cache_short">快取中</string>
+    <string name="model_cache_short">目錄快取</string>
+    <string name="model_cache_images_short">圖片快取</string>
     <string name="model_core_bad_version">核心版本號無效。</string>
     <string name="model_core_bad_digest">GitHub 資產的 SHA-256 格式無效。</string>
     <string name="model_core_not_stable">此版本不是上游穩定版。</string>

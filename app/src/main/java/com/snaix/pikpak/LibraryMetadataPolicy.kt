@@ -8,7 +8,8 @@ internal data class LibraryMetadataProvider(val id: String, @StringRes val title
     companion object {
         val Tmdb = LibraryMetadataProvider("tmdb", R.string.library_metadata_tmdb)
         val MetaTube = LibraryMetadataProvider("metatube", R.string.library_metadata_metatube)
-        val entries = listOf(Tmdb, MetaTube)
+        val ThePornDb = LibraryMetadataProvider("theporndb", R.string.metadata_theporndb)
+        val entries = listOf(Tmdb, MetaTube, ThePornDb)
         private val byId = entries.associateBy(LibraryMetadataProvider::id)
 
         fun fromId(id: String): LibraryMetadataProvider? = byId[id]

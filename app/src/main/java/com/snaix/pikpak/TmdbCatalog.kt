@@ -4,12 +4,16 @@ import android.content.Context
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.os.SystemClock
 import android.util.AtomicFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -149,11 +153,42 @@ internal enum class TmdbArt(val widths: List<Int>) {
     Profile(listOf(45, 185)),
 }
 
-internal class TmdbClient(
-    private val read: (URL, String?, Int) -> ByteArray = { url, token, maxBytes -> tmdbRead(url, token, maxBytes) },
-) {
-    private val metadata = Semaphore(3)
+private class TmdbRequestLimits(private val startIntervalMillis: Long) {
+    private val active = Semaphore(8)
+    private val pacing = Mutex()
     private val retryAt = AtomicLong()
+    private var nextStart = 0L
+
+    suspend fun <T> read(request: suspend () -> T): T = active.withPermit {
+        pacing.withLock {
+            if (SystemClock.elapsedRealtime() < retryAt.get()) throw TmdbFailure(429)
+            val wait = nextStart - SystemClock.elapsedRealtime()
+            if (wait > 0) delay(wait)
+            val now = SystemClock.elapsedRealtime()
+            if (now < retryAt.get()) throw TmdbFailure(429)
+            nextStart = now + startIntervalMillis
+        }
+        try {
+            request()
+        } catch (error: TmdbFailure) {
+            if (error.status == 429) {
+                val until = SystemClock.elapsedRealtime() +
+                    (error.retryAfterSeconds ?: 60L).coerceIn(1L, 3600L) * 1000L
+                retryAt.accumulateAndGet(until, ::maxOf)
+            }
+            throw error
+        }
+    }
+}
+
+private val sharedTmdbRequestLimits = TmdbRequestLimits(startIntervalMillis = 40)
+
+internal class TmdbClient private constructor(
+    private val limits: TmdbRequestLimits,
+    private val read: (URL, String?, Int) -> ByteArray,
+) {
+    constructor() : this(sharedTmdbRequestLimits, { url, token, maxBytes -> tmdbRead(url, token, maxBytes) })
+    constructor(read: (URL, String?, Int) -> ByteArray) : this(TmdbRequestLimits(startIntervalMillis = 0), read)
 
     fun artwork(path: String, size: Int, type: TmdbArt): ByteArray {
         require(tmdbImagePath(path) != null && size in type.widths)
@@ -364,21 +399,11 @@ internal class TmdbClient(
     }
 
     private suspend fun get(path: String, token: String, query: List<Pair<String, String>> = emptyList(),
-                            maxBytes: Int = 1024 * 1024): JSONObject = metadata.withPermit {
-        if (android.os.SystemClock.elapsedRealtime() < retryAt.get()) throw TmdbFailure(429)
+                            maxBytes: Int = 1024 * 1024): JSONObject = limits.read {
         require(validTmdbToken(token))
         val url = Uri.parse("https://api.themoviedb.org/3/$path").buildUpon()
         query.forEach { (key, value) -> url.appendQueryParameter(key, value) }
-        try {
-            runInterruptible(Dispatchers.IO) { JSONObject(read(URL(url.toString()), token, maxBytes).decodeToString()) }
-        } catch (error: TmdbFailure) {
-            if (error.status == 429) {
-                val until = android.os.SystemClock.elapsedRealtime() +
-                    (error.retryAfterSeconds ?: 60L).coerceIn(1L, 3600L) * 1000L
-                retryAt.accumulateAndGet(until, ::maxOf)
-            }
-            throw error
-        }
+        runInterruptible(Dispatchers.IO) { JSONObject(read(URL(url.toString()), token, maxBytes).decodeToString()) }
     }
 }
 
@@ -441,7 +466,8 @@ internal class TmdbCatalog(
     val hasApplicationToken get() = defaults.available
     val applicationTokenEnabled get() = synchronized(lock) { defaults.enabled }
 
-    fun credentialSource(): TmdbCredentialSource {
+    fun credentialSource(includePaused: Boolean = false): TmdbCredentialSource {
+        if (includePaused) return defaults.source(encrypted.baseFile.isFile, includePaused = true)
         val epoch = revision.value
         sourceSnapshot?.takeIf { it.first == epoch }?.let { return it.second }
         // Rendering needs only credential availability. Cache it separately from JSON and Keystore I/O.
@@ -453,8 +479,8 @@ internal class TmdbCatalog(
         if (defaults.setEnabled(enabled)) connectionChanged()
     }
 
-    fun token(): String? = synchronized(lock) {
-        defaults.resolve(encrypted.baseFile.isFile, ::readCustomToken)
+    fun token(includePaused: Boolean = false): String? = synchronized(lock) {
+        defaults.resolve(encrypted.baseFile.isFile, includePaused, ::readCustomToken)
     }
 
     private fun readCustomToken(): String? {

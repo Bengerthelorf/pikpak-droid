@@ -323,9 +323,8 @@ internal class WorkspaceView(
         libraryFormat = model.libraryFormat.takeIf { model.location.libraryFileId != null },
         tmdbDetails = model.libraryRichDetails.takeIf { model.location.libraryFileId != null },
         libraryMetadataLoading = model.location.libraryFileId != null && (model.libraryRichLoading || model.libraryMatchLoading),
-        metaTubeMatch = model.libraryMetaTubeMatch.takeIf { model.location.libraryFileId != null },
-        metaTubeCover = model.libraryMetaTubeCover.takeIf { model.location.libraryFileId != null },
-        metaTubeLoading = model.location.libraryFileId != null && model.libraryMetaTubeLoading,
+        adultCover = model.libraryAdultCover.takeIf { model.location.libraryFileId != null },
+        adultArtworkLoading = model.location.libraryFileId != null && model.libraryAdultArtworkLoading,
         driveOwner = model.driveActivityOwner(),
         localTransfers = if (model.page == Page.Tasks) model.localTransfers else emptyList(),
     )
@@ -458,10 +457,13 @@ internal class WorkspaceView(
         val items = items(data)
         if (location.libraryFileId != null) {
             val hasHero = items.firstOrNull()?.libraryHero != null
+            val adultMatch = data.library?.let { library ->
+                library.workContaining(location.libraryFileId)?.let(library::adultMetadata)
+            }
             libraryDetail.showArtworkBehindHeader(hasHero)
             libraryDetail.showLoading(data.busy ?: when {
-                data.metaTubeLoading -> activity.getText(R.string.metatube_loading)
-                data.libraryMetadataLoading && data.metaTubeMatch == null -> activity.getText(R.string.library_metadata_loading_match)
+                data.adultArtworkLoading -> activity.getText(R.string.library_adult_artwork_loading)
+                data.libraryMetadataLoading && adultMatch == null -> activity.getText(R.string.library_metadata_loading_match)
                 !hasHero && data.loading -> activity.getText(R.string.library_loading)
                 else -> null
             })
@@ -1113,7 +1115,7 @@ internal class WorkspaceView(
                     scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files))
                 else {
                     val detail = actions.library.detailRows(data.library, work, data.librarySeason, data.libraryEpisodes, data.libraryFormat,
-                        data.tmdbDetails, data.libraryMetadataLoading, data.loading, data.showThumbnails, data.metaTubeMatch, data.metaTubeCover)
+                        data.tmdbDetails, data.libraryMetadataLoading, data.loading, data.showThumbnails, data.adultCover)
                     if (errorRow == null) addAll(detail)
                     else if (detail.firstOrNull()?.libraryHero != null) {
                         add(detail.first())
@@ -1298,9 +1300,8 @@ private data class ScreenData(
     val libraryFormat: LibraryFormatResult?,
     val tmdbDetails: TmdbDetails?,
     val libraryMetadataLoading: Boolean,
-    val metaTubeMatch: MetaTubeMatch?,
-    val metaTubeCover: Bitmap?,
-    val metaTubeLoading: Boolean,
+    val adultCover: Bitmap?,
+    val adultArtworkLoading: Boolean,
 )
 
 internal data class WorkspaceRow(

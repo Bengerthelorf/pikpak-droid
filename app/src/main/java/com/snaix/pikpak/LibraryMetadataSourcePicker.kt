@@ -171,7 +171,7 @@ internal class LibraryMetadataSourceRows(
 
 internal class LibraryMetadataSourceSheet : SemBottomSheetDialogFragment(R.layout.library_metadata_source_sheet) {
     var selected: List<String> = emptyList()
-    var note: Int? = null
+    var notes: List<Int> = emptyList()
     var applyChanges: ((List<String>) -> Unit)? = null
 
     override fun getTheme() = R.style.CloudActionSheetDialog
@@ -201,8 +201,8 @@ internal class LibraryMetadataSourceSheet : SemBottomSheetDialogFragment(R.layou
             })
         }
         view.findViewById<TextView>(R.id.library_metadata_source_note).apply {
-            showWhen(note != null)
-            note?.let(::setText)
+            showWhen(notes.isNotEmpty())
+            text = notes.joinToString("\n", transform = context::getString)
         }
         view.findViewById<View>(R.id.library_metadata_source_done).setOnClickListener {
             val ordered = selected.filter { it in checked } + checked.filterNot { it in selected }

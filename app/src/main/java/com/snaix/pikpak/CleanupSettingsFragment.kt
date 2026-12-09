@@ -138,6 +138,7 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
                                 val currentOwner = stamp.account.dataScope
                                 TmdbCatalog(app).clearCache(currentOwner)
                                 MetaTubeMatchStore(app).clearCache(currentOwner)
+                                ThePornDbMatchStore(app).clearCache(currentOwner)
                             }
                         }
                         R.string.metadata_cache_cleared

@@ -1,7 +1,9 @@
 package com.snaix.pikpak
 
 import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -29,9 +31,13 @@ internal enum class SettingsSection(val title: Int, val summary: Int, val icon: 
     Display(R.string.settings_display, R.string.settings_display_summary, Symbol.Sun),
     Playback(R.string.settings_playback, playbackSettingsSummary, Symbol.Play),
     Metadata(R.string.metadata_settings, R.string.metadata_settings_summary, Symbol.Movie),
+    MetadataTmdb(R.string.metadata_tmdb, R.string.metadata_tmdb_language, Symbol.Movie),
+    MetadataMetaTube(R.string.metadata_metatube, R.string.metadata_metatube_setup_summary, Symbol.Link),
+    MetadataThePornDb(R.string.metadata_theporndb, R.string.metadata_theporndb_setup_summary, Symbol.Link),
     LibraryFolders(R.string.library_metadata_folders, R.string.library_metadata_folders_summary, Symbol.Folder),
     LibraryFolderPolicy(R.string.library_metadata_folder_policy, R.string.library_metadata_folders_summary, Symbol.Folder),
     Tmdb(R.string.tmdb_settings, R.string.tmdb_settings_summary, Symbol.Movie),
+    SystemIntegration(R.string.settings_system_integration, R.string.settings_system_integration_summary, Symbol.Document),
     Cache(R.string.settings_cache, R.string.settings_cache_summary, Symbol.Folder),
     Backup(R.string.backup_title, R.string.backup_settings_summary, Symbol.Clock),
     Cleanup(R.string.settings_cleanup, R.string.settings_cleanup_summary, Symbol.Trash),
@@ -131,6 +137,9 @@ class SettingsActivity : MiniPlayerHostActivity() {
             SettingsSection.Backup -> BackupSettingsFragment()
             SettingsSection.Cleanup -> CleanupSettingsFragment()
             SettingsSection.Metadata -> MediaMetadataSettingsFragment()
+            SettingsSection.MetadataTmdb -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.Tmdb)
+            SettingsSection.MetadataMetaTube -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.MetaTube)
+            SettingsSection.MetadataThePornDb -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.ThePornDb)
             SettingsSection.LibraryFolders -> LibraryFolderMetadataSettingsFragment()
             SettingsSection.LibraryFolderPolicy -> LibraryFolderMetadataSettingsFragment().apply {
                 arguments = Bundle().apply {
@@ -154,6 +163,7 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             when (requireActivity().intent.settingsSection(context)) {
                 SettingsSection.Display -> addDisplaySettings()
                 SettingsSection.Playback -> addPlaybackSettings()
+                SettingsSection.SystemIntegration -> addDocumentAccessSettings()
                 SettingsSection.Developer -> addDeveloperSettings()
                 else -> addOverview()
             }
@@ -165,37 +175,45 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         category(R.string.settings_experience_category).apply {
             settingsLink(SettingsSection.Display)
             settingsLink(SettingsSection.Playback)
-            addWidgetSettings()
+            addWidgetPinAction()
         }
-        category(R.string.metadata_settings_category).settingsLink(SettingsSection.Metadata)
-        category(R.string.settings_privacy_system_category).addPrivacyAndSystemSettings()
+        category(R.string.settings_data_integration_category).apply {
+            settingsLink(SettingsSection.Metadata)
+            settingsLink(SettingsSection.SystemIntegration)
+        }
         category(R.string.settings_storage_backup_category).apply {
             settingsLink(SettingsSection.Cache)
             settingsLink(SettingsSection.Backup)
             settingsLink(SettingsSection.Cleanup)
         }
+        category(R.string.settings_privacy_notifications_category).addPrivacyAndNotificationSettings()
         category(R.string.app_update_category).addAboutAndUpdateSettings()
         settingsLink(SettingsSection.Developer)
         findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(context)
     }
 
-    private fun PreferenceGroup.addWidgetSettings() {
-        addPreference(SwitchPreferenceCompat(context).apply {
-            key = WorkspaceWidget.PREFERENCE
+    private fun PreferenceGroup.addWidgetPinAction() {
+        addPreference(Preference(context).apply {
+            key = "pin_continue_watching_widget"
             setTitle(R.string.widget_sections_title)
-            setSummary(R.string.widget_sections_summary)
+            setSummary(R.string.settings_widget_pin_summary)
+            isPersistent = false
             icon = context.icon(Symbol.Play, context.accentColor())
-            setDefaultValue(false)
-            setOnPreferenceChangeListener { _, _ ->
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    WorkspaceWidget.refresh(context)
+            setOnPreferenceClickListener {
+                val manager = AppWidgetManager.getInstance(context)
+                val provider = ComponentName(context, WorkspaceWidgetProvider::class.java)
+                val requested = try {
+                    manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(provider, null, null)
+                } catch (_: IllegalStateException) {
+                    false
                 }
+                if (!requested) Toast.makeText(context, R.string.settings_widget_pin_hint, Toast.LENGTH_LONG).show()
                 true
             }
         })
     }
 
-    private fun PreferenceGroup.addPrivacyAndSystemSettings() {
+    private fun PreferenceGroup.addPrivacyAndNotificationSettings() {
         addPreference(SwitchPreferenceCompat(context).apply {
             key = "app_lock"
             setTitle(R.string.privacy_title)
@@ -210,16 +228,6 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 }
             }
         })
-        addPreference(SwitchPreferenceCompat(context).apply {
-            key = "drive_documents"
-            setTitle(R.string.drive_documents_title)
-            setSummary(R.string.drive_documents_summary)
-            icon = context.icon(Symbol.Folder, context.accentColor())
-            isPersistent = false
-            val documents = (requireActivity().application as DroidApplication).driveDocuments
-            isChecked = documents.enabled
-            setOnPreferenceChangeListener { _, value -> documents.setEnabled(value == true) }
-        })
         addPreference(Preference(context).apply {
             key = NOTIFICATIONS
             setTitle(R.string.ui_app_notifications)
@@ -229,6 +237,19 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 openNotificationSettings()
                 true
             }
+        })
+    }
+
+    private fun PreferenceGroup.addDocumentAccessSettings() {
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = "drive_documents"
+            setTitle(R.string.drive_documents_title)
+            setSummary(R.string.drive_documents_summary)
+            icon = context.icon(Symbol.Document, context.accentColor())
+            isPersistent = false
+            val documents = (requireActivity().application as DroidApplication).driveDocuments
+            isChecked = documents.enabled
+            setOnPreferenceChangeListener { _, value -> documents.setEnabled(value == true) }
         })
     }
 
@@ -302,6 +323,20 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             setDefaultValue(true)
             isIconSpaceReserved = false
         })
+        category(R.string.settings_library_display_category).apply {
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = LIBRARY_NSFW_IN_WATCHING
+                setTitle(R.string.library_nsfw_in_watching)
+                setDefaultValue(false)
+                isIconSpaceReserved = false
+            })
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = LIBRARY_NSFW_EXPANDED_DEFAULT
+                setTitle(R.string.library_nsfw_expanded_default)
+                setDefaultValue(false)
+                isIconSpaceReserved = false
+            })
+        }
         category(R.string.drawer_quota_category).apply {
             addPreference(MultiSelectListPreference(context).apply {
                 key = DrawerQuotaPreferences.VISIBLE_KEY

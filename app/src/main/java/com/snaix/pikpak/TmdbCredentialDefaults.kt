@@ -9,22 +9,24 @@ internal fun validTmdbToken(token: String) = token.length in 32..4096 &&
 
 internal class TmdbCredentialDefaults(directory: File, packagedToken: String) {
     private val token = packagedToken.takeIf(::validTmdbToken)
-    private val optOut = File(directory, "application-token-disabled")
+    private val optOut = File(directory, if (token == null) "custom-token-disabled" else "application-token-disabled")
 
     val available get() = token != null
     val enabled get() = !optOut.exists()
 
-    fun source(hasCustom: Boolean): TmdbCredentialSource = when {
-        available -> if (enabled) TmdbCredentialSource.Application else TmdbCredentialSource.Local
+    fun source(hasCustom: Boolean, includePaused: Boolean = false): TmdbCredentialSource = when {
+        !includePaused && !enabled -> TmdbCredentialSource.Local
+        available -> TmdbCredentialSource.Application
         hasCustom -> TmdbCredentialSource.Custom
         else -> TmdbCredentialSource.Local
     }
 
-    fun resolve(hasCustom: Boolean, readCustom: () -> String?): String? = when (source(hasCustom)) {
-        TmdbCredentialSource.Custom -> readCustom()
-        TmdbCredentialSource.Application -> token
-        TmdbCredentialSource.Local -> null
-    }
+    fun resolve(hasCustom: Boolean, includePaused: Boolean, readCustom: () -> String?): String? =
+        when (source(hasCustom, includePaused)) {
+            TmdbCredentialSource.Custom -> readCustom()
+            TmdbCredentialSource.Application -> token
+            TmdbCredentialSource.Local -> null
+        }
 
     fun setEnabled(enabled: Boolean): Boolean {
         if (enabled == this.enabled) return false

@@ -1,6 +1,7 @@
 <resources>
     <string name="library_scan_files">正在掃描影視庫</string>
     <string name="library_scan_metadata">正在配對影視資料</string>
+    <string name="library_scan_short">影視庫</string>
     <plurals name="library_scan_files_checked"><item quantity="other">已掃描 %d 個檔案</item></plurals>
     <plurals name="library_scan_files_total"><item quantity="other">已掃描 %1$d/%2$d 個檔案</item></plurals>
     <plurals name="library_scan_videos_found"><item quantity="other">找到 %d 部影片</item></plurals>

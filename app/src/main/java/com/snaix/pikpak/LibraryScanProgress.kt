@@ -1,6 +1,7 @@
 package com.snaix.pikpak
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Typeface
 import android.view.View
 import android.widget.LinearLayout
@@ -16,6 +17,27 @@ internal data class LibraryScanProgress(
     val phase: LibraryScanPhase = LibraryScanPhase.Files,
 ) {
     val knownTotal: Int? get() = totalFiles?.takeIf { it >= filesProcessed }
+
+    fun details(resources: Resources): String {
+        val metadata = phase == LibraryScanPhase.Metadata
+        val total = knownTotal
+        val checked = if (total == null) {
+            resources.getQuantityString(
+                if (metadata) R.plurals.library_scan_metadata_files_checked else R.plurals.library_scan_files_checked,
+                filesProcessed, filesProcessed,
+            )
+        } else {
+            resources.getQuantityString(
+                if (metadata) R.plurals.library_scan_metadata_files_total else R.plurals.library_scan_files_total,
+                total, filesProcessed, total,
+            )
+        }
+        val result = resources.getQuantityString(
+            if (metadata) R.plurals.library_scan_titles_matched else R.plurals.library_scan_videos_found,
+            resultsFound, resultsFound,
+        )
+        return resources.getString(R.string.library_scan_detail, checked, result)
+    }
 }
 
 /** Companion to the SESL progress track that leaves the listing's bounds alone. */
@@ -35,29 +57,9 @@ internal class LibraryScanStatusView(context: Context) : LinearLayout(context) {
     fun bind(progress: LibraryScanProgress?) {
         showWhen(progress != null)
         if (progress == null) return
-        val metadata = progress.phase == LibraryScanPhase.Metadata
-        val total = progress.knownTotal
-        val completed = progress.filesProcessed
-        val found = progress.resultsFound
-        val resources = context.resources
-        val checked = if (total == null) {
-            resources.getQuantityString(
-                if (metadata) R.plurals.library_scan_metadata_files_checked else R.plurals.library_scan_files_checked,
-                completed, completed,
-            )
-        } else {
-            resources.getQuantityString(
-                if (metadata) R.plurals.library_scan_metadata_files_total else R.plurals.library_scan_files_total,
-                total, completed, total,
-            )
-        }
-        val result = resources.getQuantityString(
-            if (metadata) R.plurals.library_scan_titles_matched else R.plurals.library_scan_videos_found,
-            found, found,
-        )
         val heading = context.getString(progress.phase.title)
         if (title.text != heading) title.text = heading
-        val details = context.getString(R.string.library_scan_detail, checked, result)
+        val details = progress.details(context.resources)
         if (stats.text != details) stats.text = details
     }
 }

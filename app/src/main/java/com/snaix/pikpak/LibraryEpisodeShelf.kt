@@ -32,7 +32,7 @@ internal data class LibraryEpisodeCard(
     val progress: Int?,
     val progressLabel: String?,
     val accessibilityLabel: String? = null,
-    val metaTubePoster: MetaTubePoster? = null,
+    val adultPoster: AdultPoster? = null,
 )
 
 internal data class LibraryEpisodeShelf(
@@ -260,7 +260,7 @@ internal class LibraryEpisodeShelfHolder(
             genreLabel.text = card.title
             genreLabel.showWhen(genre)
             local.showWhen(!genre)
-            posters = PosterLayers.bind(posters, art, genreLabel, scope, card.still, card.metaTubePoster)
+            posters = PosterLayers.bind(posters, art, genreLabel, scope, card.still, card.adultPoster)
             val icon = if (layout == LibraryShelfLayout.Landscape && card.still == null) Symbol.Play else Symbol.Image
             local.bind(card.preview, previews, scope, context.icon(icon, context.contentTextColors(true)?.defaultColor),
                 fillFrame = true)

@@ -1,7 +1,6 @@
 <resources>
-    <string name="widget_sections_title">Show Continue Watching on the home screen</string>
+    <string name="widget_sections_title">Continue Watching widget</string>
     <string name="widget_sections_summary">Show titles, artwork and playback progress in the Continue Watching widget.</string>
-    <string name="widget_configure">Allow viewing details in Settings</string>
     <string name="widget_no_resume">Nothing to continue watching</string>
     <string name="widget_resume_title">Resume %1$s</string>
     <string name="widget_open_app">Open PikPak Droid</string>

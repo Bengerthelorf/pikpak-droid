@@ -1611,7 +1611,7 @@ class PlaybackActivity : PrivacyActivity() {
                     }
                     val app = application as DroidApplication
                     val scope = verifiedPlaybackOwner()
-                    if (playbackStorage === app && scope != null && WorkspaceWidget.enabled(app) &&
+                    if (playbackStorage === app && scope != null &&
                         watchHistory.checkpointDevice(scope, QueueVideo(mediaId, mediaName, null), accepted, duration, ended)) {
                         WorkspaceWidget.refresh(app)
                     }

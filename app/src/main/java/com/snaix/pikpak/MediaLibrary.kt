@@ -218,8 +218,28 @@ internal data class LibraryBrowseSection(val key: String?, val label: String?, v
 
 internal data class LibraryNsfwBinding(val number: String, val automatic: Boolean)
 
+internal fun matchesLibraryNsfwBindings(metaTube: LibraryNsfwBinding?, thePornDb: LibraryNsfwBinding?,
+                                        number: () -> String?): Boolean {
+    if (metaTube?.automatic == false) return true
+    if (metaTube == null && thePornDb == null) return false
+    val code = number() ?: return false
+    return metaTube?.let { sameMetaTubeNumber(it.number, code) } == true ||
+        thePornDb?.let { sameMetaTubeNumber(it.number, code) } == true
+}
+
+internal interface AdultLibraryMetadata {
+    val number: String
+    val title: String
+    val summary: String
+    val release: String
+    val duration: Int?
+    val studio: String
+    val cast: List<String>
+    val genres: List<String>
+}
+
 internal data class LibraryNsfwFilter(val actor: String? = null, val tag: String? = null) {
-    fun matches(match: MetaTubeMatch?): Boolean =
+    fun matches(match: AdultLibraryMetadata?): Boolean =
         (actor == null || match?.cast?.any { actor.equals(it, ignoreCase = true) } == true) &&
             (tag == null || match?.genres?.any { tag.equals(it, ignoreCase = true) } == true)
 }
@@ -260,6 +280,9 @@ internal data class LibraryPresentation(
     val nsfwBindings: Map<String, LibraryNsfwBinding> = emptyMap(),
     val incompleteSourceIds: Set<String> = emptySet(),
     val tmdbCheckedSeriesFiles: Set<String> = emptySet(),
+    val thePornDb: Map<String, ThePornDbMatch> = emptyMap(),
+    val thePornDbConfiguration: Int = 0,
+    val thePornDbNsfwBindings: Map<String, LibraryNsfwBinding> = emptyMap(),
 ) {
     private val byFileId = buildMap {
         works.forEach { work -> work.media.forEach { item -> putIfAbsent(item.file.id, work) } }
@@ -270,17 +293,21 @@ internal data class LibraryPresentation(
     private fun fullWork(work: LibraryWork): LibraryWork =
         work.media.firstOrNull()?.let { workContaining(it.file.id) } ?: work
 
+    fun isNsfw(file: CloudFile): Boolean = workContaining(file.id)?.let(::isNsfw) ?: hasNsfwBinding(file)
+
     fun isNsfw(work: LibraryWork): Boolean {
         val full = fullWork(work)
-        if (full.metadata.sourceIds?.singleOrNull() == LibraryMetadataProvider.MetaTube.id) return true
-        return full.media.any { item ->
-            val file = item.file
-            val binding = nsfwBindings[file.id] ?: metaTube[file.id]?.let { LibraryNsfwBinding(it.movie.number, it.automatic) }
-                ?: return@any false
-            !binding.automatic || (metaTubeNumberInFilename(file.name) ?: full.metaTubeNumber())?.let {
-                sameMetaTubeNumber(binding.number, it)
-            } == true
-        }
+        val sourceIds = full.metadata.sourceIds
+        if (!sourceIds.isNullOrEmpty() && sourceIds.all {
+                it == LibraryMetadataProvider.MetaTube.id || it == LibraryMetadataProvider.ThePornDb.id
+            }) return true
+        return full.media.any { item -> hasNsfwBinding(item.file, full::metaTubeNumber) }
+    }
+
+    private fun hasNsfwBinding(file: CloudFile, sharedNumber: () -> String? = { null }): Boolean {
+        val meta = nsfwBindings[file.id] ?: metaTube[file.id]?.let { LibraryNsfwBinding(it.number, it.automatic) }
+        val tpdb = thePornDbNsfwBindings[file.id] ?: thePornDb[file.id]?.let { LibraryNsfwBinding(it.number, true) }
+        return matchesLibraryNsfwBindings(meta, tpdb) { metaTubeNumberInFilename(file.name) ?: sharedNumber() }
     }
 
     fun categoryOf(work: LibraryWork): LibraryCategory {
@@ -319,6 +346,13 @@ internal data class LibraryPresentation(
         return eligible.distinctBy { it.movie.provider to it.movie.id }.singleOrNull()
     }
 
+    fun thePornDbBinding(work: LibraryWork): ThePornDbMatch? {
+        if (!work.metaTubeEligible || LibraryMetadataProvider.ThePornDb.id !in work.metadata.effectiveSourceIds) return null
+        val number = work.metaTubeNumber() ?: return null
+        return work.media.mapNotNull { thePornDb[it.file.id] }.filter { sameMetaTubeNumber(it.number, number) }
+            .distinctBy(ThePornDbMatch::id).singleOrNull()
+    }
+
     private fun prefersMetaTube(work: LibraryWork, match: MetaTubeMatch): Boolean {
         if (tmdbBinding(work) == null) return true
         val tmdbManual = hasManualTmdb(work)
@@ -327,9 +361,26 @@ internal data class LibraryPresentation(
             (!match.automatic && work.metadata.usesDefaults)
     }
 
-    fun tmdbIdentity(work: LibraryWork): TmdbIdentity? = tmdbBinding(work)?.takeUnless {
-        metaTubeBinding(work)?.let { match -> prefersMetaTube(work, match) } == true
+    private fun preferredAdultMetadata(work: LibraryWork): AdultLibraryMetadata? {
+        val metaTube = metaTubeBinding(work)
+        val thePornDb = thePornDbBinding(work)
+        if (metaTube != null && (thePornDb == null || !metaTube.automatic ||
+            work.metadata.priority(LibraryMetadataProvider.MetaTube) < work.metadata.priority(LibraryMetadataProvider.ThePornDb))) {
+            return metaTube
+        }
+        return thePornDb
     }
+
+    fun adultMetadata(work: LibraryWork): AdultLibraryMetadata? = when (val match = preferredAdultMetadata(work)) {
+        is MetaTubeMatch -> match.takeIf { prefersMetaTube(work, it) }
+        is ThePornDbMatch -> match.takeIf {
+            tmdbBinding(work) == null || !hasManualTmdb(work) &&
+                work.metadata.priority(LibraryMetadataProvider.ThePornDb) < work.metadata.priority(LibraryMetadataProvider.Tmdb)
+        }
+        else -> null
+    }
+
+    fun tmdbIdentity(work: LibraryWork): TmdbIdentity? = tmdbBinding(work)?.takeIf { adultMetadata(work) == null }
 
     fun artwork(work: LibraryWork): TmdbWorkArtwork =
         tmdbIdentity(work)?.let { tmdbArtwork[it.key] } ?: TmdbWorkArtwork()
@@ -339,19 +390,25 @@ internal data class LibraryPresentation(
         return work.media.firstNotNullOfOrNull { tmdb[it.file.id]?.takeIf { data -> data.identity == confirmed } }
     }
 
-    fun metaTubeMatch(work: LibraryWork) = metaTubeBinding(work)?.takeIf { prefersMetaTube(work, it) }
+    fun metaTubeMatch(work: LibraryWork) = adultMetadata(work) as? MetaTubeMatch
+
+    fun thePornDbMatch(work: LibraryWork) = adultMetadata(work) as? ThePornDbMatch
 
     fun metaTubePoster(work: LibraryWork) = metaTubeMatch(work)?.let {
         MetaTubePoster(owner, it.movie, metaTubeConfiguration)
     }
 
-    fun displayTitle(work: LibraryWork) = metaTubeMatch(work)?.movie?.title
+    fun thePornDbPoster(work: LibraryWork) = thePornDbMatch(work)?.let { match ->
+        match.posterUrl?.let { ThePornDbPoster(owner, match.id, it, thePornDbConfiguration) }
+    }
+
+    fun displayTitle(work: LibraryWork) = adultMetadata(work)?.title
         ?: tmdbMatch(work)?.title?.takeUnless { work.media.any { item -> item.manual != null } } ?: work.title
 
-    fun nsfwMetadata(work: LibraryWork): MetaTubeMatch? = metaTubeBinding(fullWork(work))
+    fun nsfwMetadata(work: LibraryWork): AdultLibraryMetadata? = preferredAdultMetadata(fullWork(work))
 
     private fun releaseYear(work: LibraryWork): Int? =
-        tmdbMatch(work)?.year ?: metaTubeMatch(work)?.release?.take(4)?.toIntOrNull() ?: work.year
+        tmdbMatch(work)?.year ?: adultMetadata(work)?.release?.take(4)?.toIntOrNull() ?: work.year
 
     private fun latestAddedFile(work: LibraryWork): CloudFile = work.media.maxWith(
         compareBy<ScreenMedia, Instant?>(nullsFirst(naturalOrder())) { it.file.createdAt },
@@ -389,8 +446,8 @@ internal data class LibraryPresentation(
                     LibraryBrowseSection("released:$year", year?.toString() ?: appString(R.string.library_group_unknown_year), works)
                 }
             LibraryBrowseGrouping.Added -> addedSections(sorted)
-            LibraryBrowseGrouping.Actor -> namedSections(sorted, "actor", R.string.library_group_unknown_actor, MetaTubeMatch::cast)
-            LibraryBrowseGrouping.Tag -> namedSections(sorted, "tag", R.string.library_group_unknown_tag, MetaTubeMatch::genres)
+            LibraryBrowseGrouping.Actor -> namedSections(sorted, "actor", R.string.library_group_unknown_actor, AdultLibraryMetadata::cast)
+            LibraryBrowseGrouping.Tag -> namedSections(sorted, "tag", R.string.library_group_unknown_tag, AdultLibraryMetadata::genres)
         }
     }
 
@@ -402,7 +459,7 @@ internal data class LibraryPresentation(
     }
 
     private fun namedSections(
-        works: List<LibraryWork>, key: String, missingLabel: Int, field: (MetaTubeMatch) -> List<String>,
+        works: List<LibraryWork>, key: String, missingLabel: Int, field: (AdultLibraryMetadata) -> List<String>,
     ): List<LibraryBrowseSection> {
         val labels = mutableMapOf<String?, String>()
         val grouped = mutableMapOf<String?, MutableList<LibraryWork>>()

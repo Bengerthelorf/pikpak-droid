@@ -11,6 +11,8 @@ internal enum class ProgressAppearance(val icon: Int, val color: Int, val tracke
     Upload(R.drawable.ic_transfer_upload, R.color.progress_upload, R.drawable.tracker_upload),
     Cloud(R.drawable.ic_transfer_cloud, R.color.progress_cloud, R.drawable.tracker_cloud),
     Cache(R.drawable.ic_cache_notification, R.color.progress_cache, R.drawable.tracker_cache),
+    Images(R.drawable.ic_image_cache_notification, R.color.progress_upload, R.drawable.tracker_image_cache),
+    Library(R.drawable.ic_library_notification, R.color.progress_cloud, R.drawable.tracker_library),
 }
 
 internal fun Notification.Builder.buildLiveProgress(

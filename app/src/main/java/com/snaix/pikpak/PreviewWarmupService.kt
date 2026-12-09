@@ -92,11 +92,12 @@ class PreviewWarmupService : Service() {
                     withContext(Dispatchers.Main.immediate) {
                         if (stopping == null && accounts.isCurrent(stamp)) {
                             val previous = mutableState.value
-                            mutableState.value = next.copy(target = target)
+                            val update = next.copy(target = target)
+                            mutableState.value = update
                             val now = SystemClock.elapsedRealtime()
-                            if (previous.total != next.total || now - lastPosted >= 1000) {
+                            if (previous.stage != update.stage || previous.total != update.total || now - lastPosted >= 1000) {
                                 getSystemService(NotificationManager::class.java)
-                                    .notify(CacheWarmupNotification.ID, CacheWarmupNotification.build(this@PreviewWarmupService, next))
+                                    .notify(CacheWarmupNotification.ID, CacheWarmupNotification.build(this@PreviewWarmupService, update))
                                 lastPosted = now
                             }
                         }
@@ -123,7 +124,7 @@ class PreviewWarmupService : Service() {
     private fun requestStop(message: String) {
         if (work == null || stopping != null) return
         stopping = message
-        mutableState.value = CacheWarmupState(true, appString(R.string.model_cache_stopping), target = mutableState.value.target)
+        mutableState.value = mutableState.value.copy(summary = appString(R.string.model_cache_stopping))
         // The native index call blocks its IO thread. Signal its token on a different thread.
         warmup?.let { runner -> Dispatchers.IO.dispatch(EmptyCoroutineContext) { runner.cancel() } }
         work?.cancel()

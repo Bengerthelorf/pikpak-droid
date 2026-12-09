@@ -243,6 +243,8 @@ internal class CloudModel(
     internal val tmdbCatalog = TmdbCatalog(application)
     private val metaTubeConfig = MetaTubeConfigStore(application)
     private val metaTubeMatches = MetaTubeMatchStore(application)
+    private val thePornDbConfig = ThePornDbConfigStore(application)
+    private val thePornDbMatches = ThePornDbMatchStore(application)
     private val libraryCollections = LibraryCollectionStore(application)
     private val libraryScan = kotlinx.coroutines.sync.Mutex()
     private var libraryIncompleteSources: Set<String> = emptySet()
@@ -293,13 +295,18 @@ internal class CloudModel(
         private set
     var libraryMetaTubeLoading by state.property(false)
         private set
-    private var libraryMetaTubeLookup: Job? = null
-    private var libraryMetaTubeRevision = 0
+    private var libraryThePornDbCover by state.property<Bitmap?>(null)
+    private var libraryThePornDbLoading by state.property(false)
+    val libraryAdultCover get() = libraryThePornDbCover ?: libraryMetaTubeCover
+    val libraryAdultArtworkLoading get() = libraryThePornDbLoading || libraryMetaTubeLoading
+    private var libraryAdultArtworkLookup: Job? = null
+    private var libraryMatchRevision = 0
     @Volatile private var libraryMetadataPolicyRevision = 0
     private data class LibraryRichCacheKey(val owner: String, val language: String, val epoch: Int, val identity: TmdbIdentity)
     private val libraryRichCache = LruCache<LibraryRichCacheKey, Pair<Long, TmdbDetails>>(8)
     private val libraryTmdbMisses = android.util.LruCache<Triple<String, String, TmdbQuery>, Long>(256)
     private val libraryMetaTubeMisses = LruCache<Triple<String, Int, String>, Long>(256)
+    private val libraryThePornDbMisses = LruCache<Triple<String, Int, String>, Long>(256)
     private data class LibraryTmdbSeason(val owner: String, val language: String, val epoch: Int,
                                          val identity: TmdbIdentity, val season: Int)
     private val libraryTmdbSeasons = android.util.LruCache<LibraryTmdbSeason, Map<Int, TmdbEpisode>>(16)
@@ -396,7 +403,7 @@ internal class CloudModel(
                 reloadLibraryMetadata()
                 WorkspaceWidget.refresh(getApplication<Application>())
             }
-            ADULT_METADATA_ENABLED -> refreshMetaTubeConfiguration()
+            ADULT_METADATA_ENABLED -> refreshMetaTubeConfiguration(alsoThePornDb = true)
             DrawerQuotaPreferences.VISIBLE_KEY, DrawerQuotaPreferences.DENSITY_KEY -> drawerQuota = DrawerQuotaPreferences.read(prefs)
             DRIVE_FOLDER_STATS -> {
                 folderStatsEnabled = prefs.getBoolean(DRIVE_FOLDER_STATS, true)
@@ -468,7 +475,7 @@ internal class CloudModel(
             return
         }
         if (page != Page.Files || presentation.view != DriveView.Icons) {
-            refresh(freshStats = true)
+            refresh(freshStats = true, userInitiatedLibraryScan = page == Page.Library)
             return
         }
         val original = location
@@ -485,6 +492,7 @@ internal class CloudModel(
     init {
         prefs.registerOnSharedPreferenceChangeListener(appearanceChanges)
         viewModelScope.launch { MetaTubeConfigStore.revision.drop(1).collect { refreshMetaTubeConfiguration() } }
+        viewModelScope.launch { ThePornDbConfigStore.revision.drop(1).collect { refreshThePornDbConfiguration() } }
         (application as? DroidApplication)?.appPrivacy?.let { privacy ->
             viewModelScope.launch {
                 var wasLocked = privacy.state.value.locked
@@ -493,14 +501,15 @@ internal class CloudModel(
                         libraryMetadataLookup?.cancel()
                         libraryEpisodeLookup?.cancel()
                         clearRichLibraryDetails()
-                        clearLibraryMetaTube()
+                        clearLibraryAdultArtwork()
                         MetaTubeArtwork.clear()
+                        ThePornDbArtwork.clear()
                         libraryNsfwExpanded = prefs.getBoolean(LIBRARY_NSFW_EXPANDED_DEFAULT, false)
                         libraryNsfwFilter = LibraryNsfwFilter()
-                        library?.let { library = it.copy(metaTube = emptyMap()) }
+                        library?.let { library = it.copy(metaTube = emptyMap(), thePornDb = emptyMap()) }
                     } else if (wasLocked) {
                         if (location.libraryFileId != null) selectLibrarySeason(librarySeason)
-                        refreshMetaTubeConfiguration()
+                        refreshMetaTubeConfiguration(alsoThePornDb = true)
                     }
                     wasLocked = state.locked
                 }
@@ -838,6 +847,7 @@ internal class CloudModel(
                 libraryStore.clear(profile.dataScope)
                 tmdbCatalog.forget(profile.dataScope)
                 metaTubeMatches.forget(profile.dataScope)
+                thePornDbMatches.forget(profile.dataScope)
                 libraryCollections.forget(profile.dataScope)
                 runCatching { FollowedShares(getApplication()).clear(profile.dataScope) }
                 SubtitleMemory(getApplication()).forget(profile.dataScope)
@@ -908,6 +918,7 @@ internal class CloudModel(
                         libraryStore.clear(owner)
                         tmdbCatalog.forget(owner)
                         metaTubeMatches.forget(owner)
+                        thePornDbMatches.forget(owner)
                     }
                 }
                 if (owner != null) {
@@ -1130,7 +1141,7 @@ internal class CloudModel(
             if (app != null && (!include || follow == false)) LibraryFollowJob.clear(app, access.owner, folder.id)
             viewModelScope.launch {
                 if (page == Page.Library && access == playbackAccess()) {
-                    refresh(librarySourceId = folder.id.takeIf { include })
+                    refresh(librarySourceId = folder.id.takeIf { include }, userInitiatedLibraryScan = include)
                 }
                 rescheduleLibrary()
             }
@@ -1166,7 +1177,7 @@ internal class CloudModel(
             libraryScanPreviews = libraryScanPreviews - source.folder.id
             LibraryFollowJob.clear(getApplication(), access.owner, source.folder.id)
             WorkspaceWidget.refresh(getApplication<Application>())
-            if (page == Page.Library) refresh(librarySourceId = source.folder.id)
+            if (page == Page.Library) refresh(librarySourceId = source.folder.id, userInitiatedLibraryScan = true)
         }
     }
 
@@ -1220,9 +1231,10 @@ internal class CloudModel(
             libraryMetadataLookup?.cancel()
             libraryEpisodeLookup?.cancel()
             clearRichLibraryDetails()
-            clearLibraryMetaTube()
+            clearLibraryAdultArtwork()
             libraryTmdbMisses.evictAll()
             libraryMetaTubeMisses.evictAll()
+            libraryThePornDbMisses.evictAll()
             WorkspaceWidget.refresh(getApplication<Application>())
             refreshLibraryAfterProviderChange(access)
         }
@@ -1306,7 +1318,7 @@ internal class CloudModel(
     internal fun libraryMetaTubeCurrent(scope: LibraryMetaTubeScope): Boolean {
         val app = getApplication<Application>()
         val privacy = app.appPrivacy
-        return adultMetadataEnabled(app) && metaTubeConfig.configured && scope.route === location &&
+        return adultMetadataEnabled(app) && metaTubeConfig.active && scope.route === location &&
             scope.access == playbackAccess() && scope.configuration == MetaTubeConfigStore.revision.value &&
             scope.policyRevision == libraryMetadataPolicyRevision && scope.privacyEpoch == privacy?.accessEpoch &&
             privacy?.state?.value?.locked != true
@@ -1314,7 +1326,7 @@ internal class CloudModel(
 
     private suspend fun metaTubeConnection(scope: LibraryMetaTubeScope): MetaTubeConnection {
         if (!libraryMetaTubeCurrent(scope)) throw CancellationException()
-        val result = withContext(Dispatchers.IO) { metaTubeConfig.read() }
+        val result = withContext(Dispatchers.IO) { metaTubeConfig.readActive() }
         if (!libraryMetaTubeCurrent(scope)) throw CancellationException()
         return result ?: throw MetaTubeFailure(401)
     }
@@ -1333,11 +1345,12 @@ internal class CloudModel(
             if (!metaTubeMatches.bind(owner, scope.files.first(), connection.endpoint, match, scope.configuration))
                 throw CancellationException()
         }
-        libraryMetaTubeRevision++
+        libraryMatchRevision++
+        WorkspaceWidget.refresh(getApplication<Application>())
         if (libraryMetaTubeCurrent(scope)) {
             showLibrary(scope.access)
             selectLibrarySeason(librarySeason)
-            loadLibraryMetaTube()
+            loadLibraryAdultArtwork()
         }
     }
 
@@ -1346,11 +1359,12 @@ internal class CloudModel(
         writeMetaTube(scope) { owner ->
             if (!metaTubeMatches.unbind(owner, scope.files, endpoint, scope.configuration)) throw CancellationException()
         }
-        libraryMetaTubeRevision++
+        libraryMatchRevision++
+        WorkspaceWidget.refresh(getApplication<Application>())
         if (libraryMetaTubeCurrent(scope)) {
             showLibrary(scope.access)
             selectLibrarySeason(librarySeason)
-            loadLibraryMetaTube()
+            loadLibraryAdultArtwork()
         }
     }
 
@@ -1367,22 +1381,41 @@ internal class CloudModel(
         }
     }
 
-    private fun clearLibraryMetaTube() {
-        libraryMetaTubeLookup?.cancel()
-        libraryMetaTubeLookup = null
+    private fun clearLibraryAdultArtwork() {
+        libraryAdultArtworkLookup?.cancel()
+        libraryAdultArtworkLookup = null
         libraryMetaTubeMatch = null
         libraryMetaTubeCover = null
         libraryMetaTubeLoading = false
+        libraryThePornDbCover = null
+        libraryThePornDbLoading = false
     }
 
-    private fun refreshMetaTubeConfiguration() {
+    private fun refreshMetaTubeConfiguration(alsoThePornDb: Boolean = false) {
+        if (alsoThePornDb) invalidateThePornDbPresentation()
         MetaTubeArtwork.clear()
         libraryMetaTubeMisses.evictAll()
         libraryNsfwFilter = LibraryNsfwFilter()
         library?.let { library = it.copy(metaTube = emptyMap()) }
-        clearLibraryMetaTube()
+        clearLibraryAdultArtwork()
         val access = playbackAccess() ?: return
         refreshLibraryAfterProviderChange(access)
+        WorkspaceWidget.refresh(getApplication<Application>())
+    }
+
+    private fun invalidateThePornDbPresentation() {
+        ThePornDbArtwork.clear()
+        libraryThePornDbMisses.evictAll()
+        libraryNsfwFilter = LibraryNsfwFilter()
+        library?.let { library = it.copy(thePornDb = emptyMap()) }
+    }
+
+    private fun refreshThePornDbConfiguration() {
+        invalidateThePornDbPresentation()
+        clearLibraryAdultArtwork()
+        val access = playbackAccess() ?: return
+        refreshLibraryAfterProviderChange(access)
+        WorkspaceWidget.refresh(getApplication<Application>())
     }
 
     private fun refreshLibraryAfterProviderChange(access: PlaybackAccess) {
@@ -1391,22 +1424,49 @@ internal class CloudModel(
             if (page == Page.Library && access == playbackAccess()) {
                 if (location.libraryFileId != null) {
                     selectLibrarySeason(librarySeason)
-                    loadLibraryMetaTube()
+                    loadLibraryAdultArtwork()
                 }
                 fetchLibraryMetadata(access)
             }
         }
     }
 
-    private fun loadLibraryMetaTube() {
-        clearLibraryMetaTube()
-        val scope = libraryMetaTubeScope() ?: return
+    private fun loadLibraryAdultArtwork() {
+        clearLibraryAdultArtwork()
         val data = library ?: return
-        val work = scope.route.libraryFileId?.let(data::workContaining) ?: return
+        val route = location
+        val work = route.libraryFileId?.let(data::workContaining) ?: return
+        val thePornDbPoster = data.thePornDbPoster(work)
+        if (thePornDbPoster != null) {
+            val app = getApplication<Application>()
+            val access = playbackAccess() ?: return
+            val privacyEpoch = app.appPrivacy?.accessEpoch
+            val policy = libraryMetadataPolicyRevision
+            fun current() = location === route && playbackAccess() == access &&
+                app.appPrivacy?.accessEpoch == privacyEpoch && app.appPrivacy?.state?.value?.locked != true &&
+                adultMetadataEnabled(app) && policy == libraryMetadataPolicyRevision &&
+                ThePornDbConfigStore.revision.value == thePornDbPoster.configuration
+            if (!current()) return
+            libraryThePornDbLoading = true
+            libraryAdultArtworkLookup = viewModelScope.launch {
+                try {
+                    val cover = ThePornDbArtwork.load(app, thePornDbPoster)
+                    if (current()) libraryThePornDbCover = cover
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // The detail remains usable when the poster is unavailable.
+                } finally {
+                    if (currentCoroutineContext().isActive && current()) libraryThePornDbLoading = false
+                }
+            }
+            return
+        }
+        val scope = libraryMetaTubeScope() ?: return
         val match = data.metaTubeMatch(work) ?: return
         libraryMetaTubeMatch = match
         libraryMetaTubeLoading = true
-        libraryMetaTubeLookup = viewModelScope.launch {
+        libraryAdultArtworkLookup = viewModelScope.launch {
             try {
                 val cover = MetaTubeArtwork.load(getApplication<Application>(),
                     MetaTubePoster(scope.access.owner, match.movie, scope.configuration))
@@ -1509,7 +1569,7 @@ internal class CloudModel(
             libraryRichDetails = null
             showLibrary(scope.access)
             selectLibrarySeason(librarySeason)
-            loadLibraryMetaTube()
+            loadLibraryAdultArtwork()
         }
         return saved
     }
@@ -1576,7 +1636,7 @@ internal class CloudModel(
         }?.number
         navigate(location.copy(libraryFileId = fileId, parent = location))
         selectLibrarySeason(recentSeason)
-        loadLibraryMetaTube()
+        loadLibraryAdultArtwork()
         fetchLibraryMetadata(access)
     }
 
@@ -1678,15 +1738,15 @@ internal class CloudModel(
         fetchLibraryMetadata(access)
     }
 
-    private fun fetchLibraryMetadata(access: PlaybackAccess) {
-        if (location.libraryFileId == null && libraryScanProgress?.phase == LibraryScanPhase.Files) return
+    private fun fetchLibraryMetadata(access: PlaybackAccess): Job? {
+        if (location.libraryFileId == null && libraryScanProgress?.phase == LibraryScanPhase.Files) return null
         libraryMetadataLookup?.cancel()
         libraryMatchLoading = false
         if (libraryScanProgress?.phase == LibraryScanPhase.Metadata) libraryScanProgress = null
-        if (page != Page.Library) return
+        if (page != Page.Library) return null
         val initial = library?.takeIf {
             it.owner == access.owner && it.metadataPolicyRevision == libraryMetadataPolicyRevision
-        } ?: return
+        } ?: return null
         val route = location
         val activeFile = route.libraryFileId
         val works = if (activeFile == null) {
@@ -1698,41 +1758,47 @@ internal class CloudModel(
         val language = libraryLanguage()
         val tmdbEpoch = TmdbCatalog.revision.value
         val metaTubeEpoch = MetaTubeConfigStore.revision.value
+        val thePornDbEpoch = ThePornDbConfigStore.revision.value
         val policyRevision = libraryMetadataPolicyRevision
         val adult = adultMetadataEnabled(app)
         fun validEpoch() = libraryMetadataPolicyRevision == policyRevision && tmdbEpoch == TmdbCatalog.revision.value &&
-            metaTubeEpoch == MetaTubeConfigStore.revision.value && adult == adultMetadataEnabled(app) &&
+            metaTubeEpoch == MetaTubeConfigStore.revision.value && thePornDbEpoch == ThePornDbConfigStore.revision.value &&
+            adult == adultMetadataEnabled(app) &&
             privacy?.accessEpoch == privacyEpoch && privacy?.state?.value?.locked != true
         fun current() = location === route && access == playbackAccess() && language == libraryLanguage() && validEpoch()
 
         val canSearchTmdb = tmdbCatalog.hasToken() && works.any { work ->
             LibraryMetadataProvider.Tmdb in work.metadata.searchOrder && work.tmdbQuery() != null
         }
-        val canLoadMetaTube = adult && metaTubeConfig.configured && works.any { work ->
+        val canLoadMetaTube = adult && metaTubeConfig.active && works.any { work ->
             initial.metaTubeMatch(work)?.needsDetails == true ||
                 (LibraryMetadataProvider.MetaTube in work.metadata.searchOrder && work.metaTubeEligible && work.metaTubeNumber() != null)
         }
         val canEnrichTmdb = activeFile == null && tmdbCatalog.hasToken() &&
             works.any { work -> initial.tmdbIdentity(work) != null && initial.tmdbMatch(work)?.needsDetails != false }
-        if (!canSearchTmdb && !canLoadMetaTube && !canEnrichTmdb) return
+        val canLoadThePornDb = adult && thePornDbConfig.active && works.any { work ->
+            LibraryMetadataProvider.ThePornDb in work.metadata.searchOrder && work.metaTubeEligible && work.metaTubeNumber() != null
+        }
+        if (!canSearchTmdb && !canLoadMetaTube && !canEnrichTmdb && !canLoadThePornDb) return null
 
         val showProgress = activeFile == null && works.isNotEmpty() && libraryScanProgress?.phase != LibraryScanPhase.Files
         val videoCount = works.sumOf { it.media.size }
+        val metaTubeParallelism = metaTubeLibraryLookups(app)
         if (showProgress) libraryScanProgress = LibraryScanProgress(0, videoCount, phase = LibraryScanPhase.Metadata)
         libraryMatchLoading = activeFile != null
         libraryMetadataLookup = viewModelScope.launch {
             try {
                 val token = if (canSearchTmdb || canEnrichTmdb) metadataCredential(tmdbCatalog::token) else null
-                val metaTube = if (canLoadMetaTube) metadataCredential(metaTubeConfig::read) else null
+                val metaTube = if (canLoadMetaTube) metadataCredential(metaTubeConfig::readActive) else null
                 val metaTubeClient = metaTube?.let(::MetaTubeClient)
-                val unavailable = mutableSetOf<LibraryMetadataProvider>()
-                val detailed = mutableSetOf<TmdbIdentity>()
-                val resolved = mutableMapOf<TmdbQuery, TmdbWork>()
-                var requestsInBatch = 0
+                val thePornDbToken = if (canLoadThePornDb) metadataCredential(thePornDbConfig::readActive) else null
+                val thePornDbClient = thePornDbToken?.let { ThePornDbClient(it) }
+                val requests = LibraryMetadataRequests(metaTubeParallelism, ::current)
                 var unpublished = 0
                 var published = false
                 var matchedWorks = 0
                 var checkedVideos = 0
+                var adultClassificationChanged = false
                 var lastProgressAt = 0L
 
                 fun reportProgress(filesProcessed: Int, immediate: Boolean = false) {
@@ -1746,104 +1812,123 @@ internal class CloudModel(
 
                 suspend fun publish() {
                     if (unpublished == 0 || !current()) return
+                    if (adultClassificationChanged) {
+                        WorkspaceWidget.refresh(app)
+                        adultClassificationChanged = false
+                    }
                     showLibrary(access)
                     unpublished = 0
                     published = true
                 }
 
-                suspend fun requestSlot(): Boolean {
-                    if (requestsInBatch >= 8) {
-                        publish()
-                        delay(1_000L)
-                        requestsInBatch = 0
-                    }
-                    if (!current()) return false
-                    requestsInBatch++
-                    return true
-                }
-
                 suspend fun <T> store(change: (String) -> T): T? {
                     if (!current()) return null
                     val operation = currentCoroutineContext()
-                    return withVerifiedAccountData { owner ->
-                        operation.ensureActive()
-                        if (owner == access.owner && validEpoch()) change(owner) else null
+                    return try {
+                        withVerifiedAccountData { owner ->
+                            operation.ensureActive()
+                            if (owner == access.owner && validEpoch()) change(owner) else null
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        null
                     }
                 }
 
-                for (work in works) {
-                    if (!current()) break
-                    reportProgress(checkedVideos)
-                    checkedVideos += work.media.size
-                    val data = library ?: break
-                    val files = work.media.map { it.file.id }
-                    val priorMetaTube = data.metaTubeBinding(work)
-                    val priorTmdb = data.tmdbBinding(work)
-                    var changed = false
-                    if (priorMetaTube?.automatic != false && !data.hasManualTmdb(work)) {
+                coroutineScope {
+                    val tmdbResults = LibraryMetadataMemo<TmdbQuery, TmdbWork?>(this)
+                    val metaTubeResults = LibraryMetadataMemo<String, MetaTubeMatch?>(this)
+                    val thePornDbResults = LibraryMetadataMemo<String, ThePornDbMatch?>(this)
+                    suspend fun matchWork(work: LibraryWork): LibraryMetadataProvider? {
+                        val data = library ?: return null
+                        val files = work.media.map { it.file.id }
+                        val priorMetaTube = data.metaTubeBinding(work)
+                        val priorTmdb = data.tmdbBinding(work)
+                        val priorThePornDb = data.thePornDbBinding(work)
+                        if (priorMetaTube?.automatic == false || data.hasManualTmdb(work)) return null
                         for (provider in work.metadata.searchOrder) {
-                            if (!current()) break
+                            if (!current()) return null
                             val alreadyMatched = when (provider) {
                                 LibraryMetadataProvider.Tmdb -> priorTmdb != null
                                 LibraryMetadataProvider.MetaTube -> priorMetaTube != null
+                                LibraryMetadataProvider.ThePornDb -> priorThePornDb != null
                                 else -> false
                             }
-                            if (alreadyMatched) break
-                            if (provider in unavailable) continue
-                            try {
-                                changed = when (provider) {
-                                    LibraryMetadataProvider.Tmdb -> {
-                                        val query = work.tmdbQuery() ?: continue
-                                        if (token == null) continue
-                                        val key = Triple(access.owner, language, query)
-                                        if ((libraryTmdbMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
-                                        val match = resolved[query] ?: run {
-                                            if (!requestSlot()) break
-                                            tmdbClient.match(token, query, language)?.also { resolved[query] = it }
+                            if (alreadyMatched) return null
+                            val changed = when (provider) {
+                                LibraryMetadataProvider.Tmdb -> {
+                                    val query = work.tmdbQuery() ?: continue
+                                    if (token == null) continue
+                                    val key = Triple(access.owner, language, query)
+                                    if ((libraryTmdbMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
+                                    val match = tmdbResults.get(query) {
+                                        requests.read(provider) {
+                                            tmdbClient.match(token, query, language).also {
+                                                if (it == null && current()) libraryTmdbMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
+                                            }
                                         }
-                                        if (match == null) {
-                                            if (current()) libraryTmdbMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
-                                            continue
-                                        }
-                                        store { owner ->
-                                            tmdbCatalog.bindAutomatic(owner, language, files.toSet(), match, tmdbEpoch,
-                                                checkedSeries = query.seasonEpisodes.isNotEmpty())
-                                        } == true
-                                    }
-                                    LibraryMetadataProvider.MetaTube -> {
-                                        if (!work.metaTubeEligible || metaTube == null || metaTubeClient == null) continue
-                                        val number = work.metaTubeNumber() ?: continue
-                                        val key = Triple(access.owner, metaTubeEpoch, number)
-                                        if ((libraryMetaTubeMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
-                                        val allowed = store { owner -> metaTubeMatches.allowsAutomatic(owner, files, metaTube.endpoint, number) }
-                                        if (allowed != true || !current()) continue
-                                        if (!requestSlot()) break
-                                        val match = lookupMetaTubeMatch(metaTubeClient, number, ::current)
-                                        if (match == null) {
-                                            if (current()) libraryMetaTubeMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
-                                            continue
-                                        }
-                                        store { owner -> metaTubeMatches.bindAutomatic(owner, files, metaTube.endpoint, match, metaTubeEpoch) } == true
-                                    }
-                                    else -> continue
+                                    } ?: continue
+                                    store { owner ->
+                                        tmdbCatalog.bindAutomatic(owner, language, files.toSet(), match, tmdbEpoch,
+                                            checkedSeries = query.seasonEpisodes.isNotEmpty())
+                                    } == true
                                 }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (error: Exception) {
-                                if (metadataProviderUnavailable(error)) unavailable.add(provider)
+                                LibraryMetadataProvider.MetaTube -> {
+                                    if (!work.metaTubeEligible || metaTube == null || metaTubeClient == null) continue
+                                    val number = work.metaTubeNumber() ?: continue
+                                    val key = Triple(access.owner, metaTubeEpoch, number)
+                                    if ((libraryMetaTubeMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
+                                    val allowed = store { owner -> metaTubeMatches.allowsAutomatic(owner, files, metaTube.endpoint, number) }
+                                    if (allowed != true) continue
+                                    val match = metaTubeResults.get(number) {
+                                        requests.read(provider) {
+                                            lookupMetaTubeMatch(metaTubeClient, number, ::current).also {
+                                                if (it == null && current()) libraryMetaTubeMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
+                                            }
+                                        }
+                                    } ?: continue
+                                    store { owner -> metaTubeMatches.bindAutomatic(owner, files, metaTube.endpoint, match, metaTubeEpoch) } == true
+                                }
+                                LibraryMetadataProvider.ThePornDb -> {
+                                    if (!work.metaTubeEligible || thePornDbClient == null) continue
+                                    val number = work.metaTubeNumber() ?: continue
+                                    val key = Triple(access.owner, thePornDbEpoch, number)
+                                    if ((libraryThePornDbMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
+                                    val match = thePornDbResults.get(number) {
+                                        requests.read(provider) {
+                                            thePornDbClient.match(number).also {
+                                                if (it == null && current()) libraryThePornDbMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
+                                            }
+                                        }
+                                    } ?: continue
+                                    store { owner -> thePornDbMatches.bind(owner, files.first(), match, thePornDbEpoch) } == true
+                                }
+                                else -> continue
                             }
-                            if (changed) break
+                            if (changed) return provider
                         }
+                        return null
                     }
-                    if (!current()) break
-                    if (changed) {
-                        matchedWorks++
-                        libraryMetaTubeRevision++
-                        unpublished++
-                        if (activeFile != null || !published || unpublished >= 4) publish()
-                        if (activeFile != null && current()) {
-                            selectLibrarySeason(librarySeason)
-                            loadLibraryMetaTube()
+                    val parallelism = TMDB_LIBRARY_LOOKUPS + metaTubeParallelism + if (thePornDbClient == null) 0 else 1
+                    works.metadataResults(parallelism, ::current) { work ->
+                        work.media.size to matchWork(work)
+                    }.collect { (fileCount, matchedProvider) ->
+                        if (current()) {
+                            checkedVideos += fileCount
+                            if (matchedProvider != null) {
+                                if (matchedProvider == LibraryMetadataProvider.MetaTube ||
+                                    matchedProvider == LibraryMetadataProvider.ThePornDb) adultClassificationChanged = true
+                                matchedWorks++
+                                libraryMatchRevision++
+                                unpublished++
+                                if (activeFile != null || !published || unpublished >= 4) publish()
+                                if (activeFile != null && current()) {
+                                    selectLibrarySeason(librarySeason)
+                                    loadLibraryAdultArtwork()
+                                }
+                            }
+                            reportProgress(checkedVideos)
                         }
                     }
                 }
@@ -1851,37 +1936,34 @@ internal class CloudModel(
                 reportProgress(checkedVideos, immediate = true)
                 if (showProgress && libraryScanProgress?.phase == LibraryScanPhase.Metadata) libraryScanProgress = null
 
-                if (token != null && LibraryMetadataProvider.Tmdb !in unavailable) {
-                    for (work in works) {
-                        if (!current()) break
-                        val data = library ?: break
-                        val identity = data.tmdbIdentity(work)?.takeIf { it.kind == TmdbKind.Tv } ?: continue
-                        if (data.hasManualTmdb(work) || LibraryMetadataProvider.Tmdb !in work.metadata.searchOrder) continue
-                        val query = work.tmdbQuery()?.takeIf { it.year != null && it.seasonEpisodes.isNotEmpty() } ?: continue
+                if (token != null) {
+                    works.metadataResults(TMDB_LIBRARY_LOOKUPS, ::current) { work ->
+                        val data = library ?: return@metadataResults null
+                        val identity = data.tmdbIdentity(work)?.takeIf { it.kind == TmdbKind.Tv } ?: return@metadataResults null
+                        if (data.hasManualTmdb(work) || LibraryMetadataProvider.Tmdb !in work.metadata.searchOrder) return@metadataResults null
+                        val query = work.tmdbQuery()?.takeIf { it.year != null && it.seasonEpisodes.isNotEmpty() } ?: return@metadataResults null
                         val files = work.media.mapTo(mutableSetOf()) { it.file.id }
-                        if (files.none { data.tmdbLinks[it] == identity && it !in data.tmdbCheckedSeriesFiles }) continue
-                        if (!requestSlot()) break
-                        try {
-                            when (val check = tmdbClient.correctTvMatch(token, query, language, identity)) {
-                                TmdbSeriesCheck.Confirmed -> if (store { owner ->
-                                        tmdbCatalog.markAutomaticSeriesChecked(owner, files, identity, tmdbEpoch)
-                                    } == true) unpublished++
-                                is TmdbSeriesCheck.Replace -> if (store { owner ->
-                                        tmdbCatalog.bindAutomatic(owner, language, files, check.work, tmdbEpoch,
-                                            replacing = identity, checkedSeries = true)
-                                    } == true) {
-                                    unpublished++
-                                    publish()
-                                    if (activeFile != null && current()) selectLibrarySeason(librarySeason)
-                                }
-                                TmdbSeriesCheck.Unresolved -> Unit
-                            }
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (error: Exception) {
-                            if (metadataProviderUnavailable(error)) {
-                                unavailable.add(LibraryMetadataProvider.Tmdb)
-                                break
+                        if (files.none { data.tmdbLinks[it] == identity && it !in data.tmdbCheckedSeriesFiles }) return@metadataResults null
+                        val check = requests.read(LibraryMetadataProvider.Tmdb) {
+                            tmdbClient.correctTvMatch(token, query, language, identity)
+                        } ?: return@metadataResults null
+                        val changed = when (check) {
+                            TmdbSeriesCheck.Confirmed -> store { owner ->
+                                tmdbCatalog.markAutomaticSeriesChecked(owner, files, identity, tmdbEpoch)
+                            } == true
+                            is TmdbSeriesCheck.Replace -> store { owner ->
+                                tmdbCatalog.bindAutomatic(owner, language, files, check.work, tmdbEpoch,
+                                    replacing = identity, checkedSeries = true)
+                            } == true
+                            TmdbSeriesCheck.Unresolved -> false
+                        }
+                        check.takeIf { changed }
+                    }.collect { check ->
+                        if (check != null && current()) {
+                            unpublished++
+                            if (check is TmdbSeriesCheck.Replace) {
+                                publish()
+                                if (activeFile != null && current()) selectLibrarySeason(librarySeason)
                             }
                         }
                     }
@@ -1889,47 +1971,43 @@ internal class CloudModel(
                 }
 
                 // Match every discoverable title before spending requests on richer details.
-                if (metaTube != null && metaTubeClient != null && LibraryMetadataProvider.MetaTube !in unavailable) {
-                    for (work in works) {
-                        if (!current()) break
-                        val match = library?.metaTubeMatch(work)?.takeIf(MetaTubeMatch::needsDetails) ?: continue
-                        if (!requestSlot()) break
-                        try {
-                            val refreshed = metaTubeClient.details(match.movie)
+                if (metaTube != null && metaTubeClient != null) {
+                    coroutineScope {
+                        val details = LibraryMetadataMemo<Pair<String, String>, MetaTubeMatch?>(this)
+                        works.metadataResults(metaTubeParallelism, ::current) { work ->
+                            val match = library?.metaTubeMatch(work)?.takeIf(MetaTubeMatch::needsDetails) ?: return@metadataResults false
+                            val refreshed = details.get(match.movie.provider to match.movie.id) {
+                                requests.read(LibraryMetadataProvider.MetaTube) { metaTubeClient.details(match.movie) }
+                            } ?: return@metadataResults false
                             val files = work.media.map { it.file.id }
-                            if (store { owner ->
-                                    metaTubeMatches.refresh(owner, files, metaTube.endpoint, match, refreshed, metaTubeEpoch)
-                                } == true) {
-                                libraryMetaTubeRevision++
+                            store { owner ->
+                                metaTubeMatches.refresh(owner, files, metaTube.endpoint, match, refreshed, metaTubeEpoch)
+                            } == true
+                        }.collect { changed ->
+                            if (changed && current()) {
+                                libraryMatchRevision++
                                 unpublished++
                                 if (activeFile != null || !published || unpublished >= 4) publish()
-                                if (activeFile != null && current()) loadLibraryMetaTube()
+                                if (activeFile != null && current()) loadLibraryAdultArtwork()
                             }
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (error: Exception) {
-                            if (metadataProviderUnavailable(error)) break
                         }
                     }
                     publish()
                 }
-                if (activeFile != null || token == null || LibraryMetadataProvider.Tmdb in unavailable) return@launch
-                for (work in works) {
-                    if (!current()) break
-                    val updated = library ?: break
-                    val identity = updated.tmdbIdentity(work) ?: continue
-                    if (updated.tmdbMatch(work)?.needsDetails == false || !detailed.add(identity)) continue
-                    if (!requestSlot()) break
-                    try {
-                        val localized = tmdbClient.details(token, identity, language) ?: continue
-                        if (store { owner -> tmdbCatalog.refresh(owner, language, localized, tmdbEpoch) } == true) {
-                            unpublished++
-                            if (!published || unpublished >= 4) publish()
-                        }
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (error: Exception) {
-                        if (metadataProviderUnavailable(error)) break
+                if (activeFile != null || token == null) return@launch
+                val detailed = mutableSetOf<TmdbIdentity>()
+                works.metadataResults(TMDB_LIBRARY_LOOKUPS, ::current) { work ->
+                    val updated = library ?: return@metadataResults false
+                    val identity = updated.tmdbIdentity(work) ?: return@metadataResults false
+                    if (updated.tmdbMatch(work)?.needsDetails == false || !detailed.add(identity)) return@metadataResults false
+                    val localized = requests.read(LibraryMetadataProvider.Tmdb) {
+                        tmdbClient.details(token, identity, language)
+                    } ?: return@metadataResults false
+                    store { owner -> tmdbCatalog.refresh(owner, language, localized, tmdbEpoch) } == true
+                }.collect { changed ->
+                    if (changed && current()) {
+                        unpublished++
+                        if (!published || unpublished >= 4) publish()
                     }
                 }
                 publish()
@@ -1940,6 +2018,7 @@ internal class CloudModel(
                     access == playbackAccess() && policyRevision == libraryMetadataPolicyRevision) libraryMatchLoading = false
             }
         }
+        return libraryMetadataLookup
     }
 
     private suspend fun <T> metadataCredential(read: () -> T?): T? = try {
@@ -1968,12 +2047,6 @@ internal class CloudModel(
         return null
     }
 
-    private fun metadataProviderUnavailable(error: Exception): Boolean = when (error) {
-        is TmdbFailure -> error.status in setOf(401, 403, 429) || error.status >= 500
-        is MetaTubeFailure -> error.status in setOf(401, 403, 429) || error.status >= 500
-        else -> error is java.io.IOException
-    }
-
     private suspend fun showLibrary(access: PlaybackAccess) {
         if (access != playbackAccess() || page != Page.Library) return
         val language = libraryLanguage()
@@ -1981,7 +2054,8 @@ internal class CloudModel(
         val app = getApplication<Application>()
         val adultMetadata = adultMetadataEnabled(app)
         val metaTubeConfiguration = MetaTubeConfigStore.revision.value
-        val metaTubeRevision = libraryMetaTubeRevision
+        val thePornDbConfiguration = ThePornDbConfigStore.revision.value
+        val matchRevision = libraryMatchRevision
         val policyRevision = libraryMetadataPolicyRevision
         val privacyEpoch = app.appPrivacy?.accessEpoch
         val previews = libraryScanPreviews
@@ -2002,10 +2076,12 @@ internal class CloudModel(
             val queue = playbackQueues.read(owner)
             val (history, finishedLocally) = libraryWatchEvidence(watchHistory.cached(access.stamp?.account?.coreOwner),
                 watchHistory.legacyRecords(owner), queue)
-            val nsfw = metaTubeMatches.nsfwBindings(owner,
-                works.asSequence().flatMap { work -> work.media.asSequence().map { it.file.id } })
-            val metaTube = if (adultMetadata && app.appPrivacy?.state?.value?.locked != true) {
-                val endpoint = runCatching { metaTubeConfig.read()?.endpoint }.getOrNull()
+            val fileIds = works.asSequence().flatMap { work -> work.media.asSequence().map { it.file.id } }
+            val nsfw = metaTubeMatches.nsfwBindings(owner, fileIds)
+            val showAdultMetadata = adultMetadata && app.appPrivacy?.state?.value?.locked != true
+            val thePornDb = thePornDbMatches.read(owner, fileIds, showAdultMetadata && thePornDbConfig.active)
+            val metaTube = if (showAdultMetadata) {
+                val endpoint = runCatching { metaTubeConfig.readActive()?.endpoint }.getOrNull()
                 endpoint?.let { metaTubeMatches.library(owner, works.asSequence().filter { work ->
                     work.metaTubeEligible && work.metadata.allows(LibraryMetadataProvider.MetaTube)
                 }.flatMap { work ->
@@ -2018,26 +2094,63 @@ internal class CloudModel(
                 tmdb = tmdb.works, tmdbLinks = tmdb.links, currentQueueFile = queue?.current, tmdbArtwork = tmdb.artwork,
                 metaTube = metaTube, metaTubeConfiguration = metaTubeConfiguration, tmdbManualFiles = tmdb.manualFiles,
                 metadataPolicyRevision = policyRevision, nsfwBindings = nsfw, incompleteSourceIds = missing,
-                tmdbCheckedSeriesFiles = tmdb.checkedSeriesFiles)
+                tmdbCheckedSeriesFiles = tmdb.checkedSeriesFiles, thePornDb = thePornDb.matches,
+                thePornDbConfiguration = thePornDbConfiguration, thePornDbNsfwBindings = thePornDb.nsfwBindings)
         }
         if (access == playbackAccess() && page == Page.Library &&
             epoch == TmdbCatalog.revision.value && language == libraryLanguage() &&
-            MetaTubeConfigStore.revision.value == metaTubeConfiguration && adultMetadataEnabled(app) == adultMetadata &&
-            libraryMetaTubeRevision == metaTubeRevision && policyRevision == libraryMetadataPolicyRevision &&
+            MetaTubeConfigStore.revision.value == metaTubeConfiguration && ThePornDbConfigStore.revision.value == thePornDbConfiguration &&
+            adultMetadataEnabled(app) == adultMetadata &&
+            libraryMatchRevision == matchRevision && policyRevision == libraryMetadataPolicyRevision &&
             privacyEpoch == app.appPrivacy?.accessEpoch && previews === libraryScanPreviews &&
             incomplete == libraryIncompleteSources) library = data
     }
 
-    private suspend fun refreshLibrary(sourceId: String?) {
+    private suspend fun refreshLibrary(sourceId: String?, userInitiated: Boolean) {
         val access = playbackAccess() ?: return
         libraryMetadataLookup?.cancel()
-        showLibrary(access)
-        scanLibrary(access, followedOnly = false, sourceId = sourceId)
-        showLibrary(access)
-        clearRichLibraryDetails()
-        if (location.libraryFileId != null) selectLibrarySeason(librarySeason)
-        if (location.libraryFileId != null) loadLibraryMetaTube()
-        fetchLibraryMetadata(access)
+        suspend fun update(): Job? {
+            showLibrary(access)
+            scanLibrary(access, followedOnly = false, sourceId = sourceId)
+            showLibrary(access)
+            clearRichLibraryDetails()
+            if (location.libraryFileId != null) selectLibrarySeason(librarySeason)
+            if (location.libraryFileId != null) loadLibraryAdultArtwork()
+            return fetchLibraryMetadata(access)
+        }
+
+        val app = getApplication<Application>() as? DroidApplication
+        if (!userInitiated || location.libraryFileId != null || app == null || app.activeCloudModel !== this) {
+            update()
+            return
+        }
+        coroutineScope {
+            val notification = launch { LibraryScanNotification.watch(app, observe { libraryScanProgress }) }
+            try {
+                val matching = update()
+                currentCoroutineContext().ensureActive()
+                loading = false
+                matching?.join()
+            } finally {
+                notification.cancel()
+            }
+        }
+    }
+
+    internal suspend fun refreshLibraryAfterIndexCommit() {
+        val access = playbackAccess() ?: return
+        val privacy = getApplication<Application>().appPrivacy
+        val epoch = privacy?.accessEpoch
+        while (page == Page.Library && access == playbackAccess() && privacy?.accessEpoch == epoch &&
+            privacy?.state?.value?.locked != true) {
+            val running = loadJob?.takeIf(Job::isActive) ?: libraryMetadataLookup?.takeIf(Job::isActive)
+            if (running == null) {
+                refresh()
+                return
+            }
+            // A new cache is ready. Wait for the current scan to commit before reading it.
+            running.join()
+        }
     }
 
     internal suspend fun scanFollowedLibrary(owner: String) {
@@ -3063,7 +3176,7 @@ internal class CloudModel(
     private fun navigate(target: WorkspaceLocation) {
         if (location.libraryFileId != target.libraryFileId) {
             clearRichLibraryDetails()
-            clearLibraryMetaTube()
+            clearLibraryAdultArtwork()
             clearLibraryFormat()
             libraryEpisodeLookup?.cancel()
             librarySeason = null
@@ -3130,7 +3243,7 @@ internal class CloudModel(
 
     private fun clearContent() {
         clearRichLibraryDetails()
-        clearLibraryMetaTube()
+        clearLibraryAdultArtwork()
         libraryMetadataLookup?.cancel()
         library = null
         libraryCategory = LibraryCategory.All
@@ -3381,7 +3494,7 @@ internal class CloudModel(
     }
 
     fun refresh(freshStats: Boolean = false, debounceSearch: Boolean = false, forceSearch: Boolean = false,
-        moreHistory: Boolean = false, librarySourceId: String? = null): Job? {
+        moreHistory: Boolean = false, librarySourceId: String? = null, userInitiatedLibraryScan: Boolean = false): Job? {
         if (!signedIn) return null
         loadJob?.cancel()
         stopFolderStats()
@@ -3414,7 +3527,7 @@ internal class CloudModel(
                         records = events
                     }
                     Page.WatchHistory -> refreshWatchHistory(moreHistory)
-                    Page.Library -> refreshLibrary(librarySourceId)
+                    Page.Library -> refreshLibrary(librarySourceId, userInitiatedLibraryScan)
                     Page.SharedFiles -> if (share != null) {
                         entries = readWithRetry(
                             "share_folder", "share" to share.id, "token" to share.token,

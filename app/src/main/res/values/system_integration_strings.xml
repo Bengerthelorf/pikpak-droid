@@ -3,8 +3,10 @@
     <string name="launcher_resume">Continue watching</string>
     <string name="launcher_folder">PikPak folder</string>
     <string name="launcher_unavailable">This shortcut is unavailable for the current account</string>
-    <string name="drive_documents_title">System file picker access</string>
-    <string name="drive_documents_summary">Allow selecting cloud files up to 32 MiB for read-only access. App lock or account changes end existing access.</string>
+    <string name="settings_system_integration">System file picker</string>
+    <string name="settings_system_integration_summary">Let other apps select PikPak files</string>
+    <string name="drive_documents_title">Show in the system file picker</string>
+    <string name="drive_documents_summary">Select a PikPak file when another app opens the system file picker. Files up to 32 MiB can be opened read-only. Locking PikPak-Droid or switching accounts ends existing access.</string>
     <string name="drive_pane_folders">Folders</string>
     <string name="drive_pane_drag">Drag to move %1$s</string>
 </resources>

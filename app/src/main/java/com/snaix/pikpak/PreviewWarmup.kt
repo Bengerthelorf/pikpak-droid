@@ -22,6 +22,7 @@ internal data class CacheWarmupState(
     val completed: Int = 0,
     val total: Int? = null,
     val target: CacheWarmupTarget? = null,
+    val stage: CacheWarmupTarget = CacheWarmupTarget.Directory,
 )
 
 /** Fills the same account-scoped entries consumed by the file list and icon view. */
@@ -192,7 +193,8 @@ internal class PreviewWarmup(
                 previewCheckpoint()
                 if (disk.reachedCapacity) break
                 val label = if (total == null) appString(R.string.model_cache_processed, completed) else "$completed/$total"
-                progress(CacheWarmupState(true, appString(R.string.model_cache_previews_progress, label), completed, total))
+                progress(CacheWarmupState(true, appString(R.string.model_cache_previews_progress, label), completed, total,
+                    stage = CacheWarmupTarget.Previews))
                 if (!disk.contains(key, owner)) {
                     if (file.folder) {
                         val selection = covers.selection(file)
@@ -227,7 +229,8 @@ internal class PreviewWarmup(
 
         do {
             previewCheckpoint()
-            progress(CacheWarmupState(true, appString(R.string.model_cache_scan_progress, scanned)))
+            progress(CacheWarmupState(true, appString(R.string.model_cache_scan_progress, scanned),
+                stage = CacheWarmupTarget.Previews))
             val folder = current
             val entries = try {
                 children(folder?.id.orEmpty())

@@ -1,6 +1,10 @@
 <resources>
     <string name="settings_experience_category">使用体验</string>
-    <string name="settings_privacy_system_category">隐私与系统</string>
+    <string name="settings_data_integration_category">数据与集成</string>
+    <string name="settings_privacy_notifications_category">隐私与通知</string>
+    <string name="settings_library_display_category">影视库显示</string>
+    <string name="settings_widget_pin_summary">将「继续观看」小组件添加到桌面</string>
+    <string name="settings_widget_pin_hint">请在桌面的小组件列表中添加「继续观看」。</string>
     <string name="settings_storage_backup_category">存储与备份</string>
     <string name="settings_display">显示与语言</string>
     <string name="settings_display_summary">主题、应用语言、缩略图和侧栏</string>

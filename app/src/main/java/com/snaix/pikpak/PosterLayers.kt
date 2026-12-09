@@ -12,24 +12,24 @@ internal class PosterLayers private constructor(
     private val scope: CoroutineScope,
 ) {
     private var tmdb: TmdbPosterView? = null
-    private var metaTube: MetaTubePosterView? = null
+    private var adult: AdultPosterView? = null
 
     fun clear() = update(null, null)
 
-    private fun update(tmdbPoster: TmdbPoster?, metaTubePoster: MetaTubePoster?) {
+    private fun update(tmdbPoster: TmdbPoster?, adultPoster: AdultPoster?) {
         if (tmdbPoster != null && tmdb == null) {
-            tmdb = TmdbPosterView(container.context, scope).also { insert(it, metaTube ?: foreground) }
+            tmdb = TmdbPosterView(container.context, scope).also { insert(it, adult ?: foreground) }
         }
-        if (metaTubePoster != null && metaTube == null) {
-            metaTube = MetaTubePosterView(container.context, scope).also { insert(it, foreground) }
+        if (adultPoster != null && adult == null) {
+            adult = AdultPosterView(container.context, scope).also { insert(it, foreground) }
         }
         tmdb?.apply {
             showWhen(tmdbPoster != null)
             bind(tmdbPoster)
         }
-        metaTube?.apply {
-            showWhen(metaTubePoster != null)
-            bind(metaTubePoster)
+        adult?.apply {
+            showWhen(adultPoster != null)
+            bind(adultPoster)
         }
     }
 
@@ -40,10 +40,10 @@ internal class PosterLayers private constructor(
     companion object {
         fun bind(
             current: PosterLayers?, container: FrameLayout, foreground: View, scope: CoroutineScope,
-            tmdb: TmdbPoster?, metaTube: MetaTubePoster?,
+            tmdb: TmdbPoster?, adult: AdultPoster?,
         ): PosterLayers? {
-            if (current == null && tmdb == null && metaTube == null) return null
-            return (current ?: PosterLayers(container, foreground, scope)).also { it.update(tmdb, metaTube) }
+            if (current == null && tmdb == null && adult == null) return null
+            return (current ?: PosterLayers(container, foreground, scope)).also { it.update(tmdb, adult) }
         }
     }
 }

@@ -38,12 +38,13 @@ class AppLanguagesTest {
                     }
                     val expected = listOf(
                         activity.getString(R.string.settings_experience_category),
-                        SettingsSection.Display.name, SettingsSection.Playback.name, WorkspaceWidget.PREFERENCE,
-                        activity.getString(R.string.metadata_settings_category), SettingsSection.Metadata.name,
-                        activity.getString(R.string.settings_privacy_system_category),
-                        "app_lock", "drive_documents", "app_notifications",
+                        SettingsSection.Display.name, SettingsSection.Playback.name, "pin_continue_watching_widget",
+                        activity.getString(R.string.settings_data_integration_category),
+                        SettingsSection.Metadata.name, SettingsSection.SystemIntegration.name,
                         activity.getString(R.string.settings_storage_backup_category),
                         SettingsSection.Cache.name, SettingsSection.Backup.name, SettingsSection.Cleanup.name,
+                        activity.getString(R.string.settings_privacy_notifications_category),
+                        "app_lock", "app_notifications",
                         activity.getString(R.string.app_update_category),
                         "about_app", AUTO_APP_UPDATE_CHECK, "PikPak Core",
                     )
@@ -51,8 +52,6 @@ class AppLanguagesTest {
                     assertEquals(enabled, fragment.findPreference<Preference>(SettingsSection.Developer.name)?.isVisible)
                     assertEquals(app.appPrivacy.state.value.enabled,
                         fragment.findPreference<SwitchPreferenceCompat>("app_lock")?.isChecked)
-                    assertEquals(app.driveDocuments.enabled,
-                        fragment.findPreference<SwitchPreferenceCompat>("drive_documents")?.isChecked)
                     assertEquals(prefs.getBoolean(AUTO_APP_UPDATE_CHECK, AUTO_APP_UPDATE_DEFAULT),
                         fragment.findPreference<SwitchPreferenceCompat>(AUTO_APP_UPDATE_CHECK)?.isChecked)
                 }

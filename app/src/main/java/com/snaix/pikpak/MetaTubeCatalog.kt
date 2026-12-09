@@ -2,7 +2,6 @@ package com.snaix.pikpak
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -61,10 +60,21 @@ internal fun sameMetaTubeNumber(first: String, second: String): Boolean =
     first.replace("FC2-PPV-", "FC2-") == second.replace("FC2-PPV-", "FC2-")
 
 internal class MetaTubeConfigStore(context: Context) {
+    private val settings = context.appearancePreferences()
     private val directory = File(context.noBackupFilesDir, "metatube")
     private val file = AtomicFile(File(directory, "connection"))
     private val alias = "${context.packageName}.metatube.${digestKey(directory.absolutePath)}"
     val configured get() = file.baseFile.isFile
+    val active get() = configured && settings.getBoolean(ENABLED, true)
+
+    fun setEnabled(enabled: Boolean): Unit = synchronized(lock) {
+        if (settings.getBoolean(ENABLED, true) != enabled) {
+            check(settings.edit().putBoolean(ENABLED, enabled).commit())
+            revision.value++
+        }
+    }
+
+    fun readActive(): MetaTubeConnection? = synchronized(lock) { if (active) read() else null }
 
     fun read(): MetaTubeConnection? = synchronized(lock) {
         if (!configured) return@synchronized null
@@ -128,6 +138,7 @@ internal class MetaTubeConfigStore(context: Context) {
         val revision = MutableStateFlow(0)
         private val lock = Any()
         fun invalidateMetadata() = synchronized(lock) { revision.value++ }
+        private const val ENABLED = "metadata_metatube_enabled"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val CIPHER = "AES/GCM/NoPadding"
     }
@@ -147,15 +158,18 @@ internal data class MetaTubeCandidate(val provider: String, val id: String, val 
 
 internal data class MetaTubeMatch(
     val movie: MetaTubeCandidate,
-    val summary: String,
-    val release: String,
-    val duration: Int?,
-    val studio: String,
-    val cast: List<String>,
-    val genres: List<String>,
+    override val summary: String,
+    override val release: String,
+    override val duration: Int?,
+    override val studio: String,
+    override val cast: List<String>,
+    override val genres: List<String>,
     val automatic: Boolean = false,
     val needsDetails: Boolean = false,
-) {
+) : AdultLibraryMetadata {
+    override val number get() = movie.number
+    override val title get() = movie.title
+
     fun json() = JSONObject().put("provider", movie.provider).put("id", movie.id)
         .put("number", movie.number).put("title", movie.title).put("summary", summary)
         .put("release_date", release).put("runtime", duration).put("maker", studio)
@@ -210,11 +224,7 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
 
     suspend fun cover(movie: MetaTubeCandidate): Bitmap? = runInterruptible(Dispatchers.IO) {
         val bytes = request(listOf("v1", "images", "primary", movie.provider, movie.id), null, 3 * 1024 * 1024, "image/*")
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        if (options.outWidth !in 1..4096 || options.outHeight !in 1..6144) return@runInterruptible null
-        val sample = Integer.highestOneBit(maxOf(options.outWidth, options.outHeight) / 1000).coerceAtLeast(1)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        decodeAdultPoster(bytes)
     }
 
     private suspend fun json(path: List<String>, query: Pair<String, String>? = null): JSONObject =
@@ -269,11 +279,17 @@ internal class MetaTubeMatchStore(context: Context) {
     }
 
     fun nsfwBindings(owner: String, fileIds: Sequence<String>): Map<String, LibraryNsfwBinding> = synchronized(lock) {
-        libraryRecords(owner, fileIds) { path ->
-            val record = readRecord(path) ?: return@libraryRecords null
-            if (record.optString("server").isBlank() || record.optBoolean("skipAutomatic")) return@libraryRecords null
-            MetaTubeCandidate.from(record)?.let { LibraryNsfwBinding(it.number, record.optBoolean("automatic")) }
-        }
+        libraryRecords(owner, fileIds, ::readNsfwBinding)
+    }
+
+    fun nsfwBinding(owner: String, fileId: String): LibraryNsfwBinding? = synchronized(lock) {
+        readNsfwBinding(file(owner, fileId))
+    }
+
+    private fun readNsfwBinding(path: File): LibraryNsfwBinding? {
+        val record = readRecord(path) ?: return null
+        if (record.optString("server").isBlank() || record.optBoolean("skipAutomatic")) return null
+        return MetaTubeCandidate.from(record)?.let { LibraryNsfwBinding(it.number, record.optBoolean("automatic")) }
     }
 
     private fun <T> libraryRecords(owner: String, fileIds: Sequence<String>, read: (File) -> T?): Map<String, T> {

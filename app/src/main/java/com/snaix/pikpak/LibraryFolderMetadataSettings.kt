@@ -152,10 +152,13 @@ class LibraryFolderMetadataSettingsFragment : PreferenceFragmentCompat() {
         val context = requireContext()
         sourceSheet = LibraryMetadataSourceSheet().apply {
             selected = source.metadata.effectiveSourceIds
-            note = when {
-                !adultMetadataEnabled(context) -> R.string.library_metadata_metatube_disabled
-                !MetaTubeConfigStore(context).configured -> R.string.library_metadata_metatube_not_configured
-                else -> null
+            notes = if (adultMetadataEnabled(context)) {
+                listOfNotNull(
+                    R.string.library_metadata_metatube_not_configured.takeUnless { MetaTubeConfigStore(context).configured },
+                    R.string.library_metadata_theporndb_not_configured.takeUnless { ThePornDbConfigStore(context).configured },
+                )
+            } else {
+                listOf(R.string.library_metadata_adult_disabled)
             }
             applyChanges = { ids -> saveSources(scope, source, ids) }
             showNow(manager, tag)

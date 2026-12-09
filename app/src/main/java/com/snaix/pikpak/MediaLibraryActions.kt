@@ -83,6 +83,7 @@ internal class MediaLibraryActions(
         val works = if (includesNsfw) found else found.filterNot(data::isNsfw)
         fun poster(work: LibraryWork) = (data.artwork(work).poster?.path ?: data.tmdbMatch(work)?.poster)
             ?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient) }
+        fun adultPoster(work: LibraryWork): AdultPoster? = data.metaTubePoster(work) ?: data.thePornDbPoster(work)
         fun thumbnail(work: LibraryWork, id: String? = null) = if (thumbnails) {
             work.media.firstNotNullOfOrNull { version ->
                 version.file.takeIf { it.thumbnail != null && (id == null || it.id == id) }
@@ -90,7 +91,7 @@ internal class MediaLibraryActions(
             }
         } else null
         fun detail(work: LibraryWork) = listOfNotNull(
-            data.metaTubeMatch(work)?.release?.takeIf(String::isNotBlank)?.take(4)
+            data.adultMetadata(work)?.release?.takeIf(String::isNotBlank)?.take(4)
                 ?: (data.tmdbMatch(work)?.year ?: work.year)?.toString(),
             progress(work.media, data)?.takeUnless { it == text(R.string.library_watch_unknown) }).joinToString(" · ")
         val foldersWithNsfw by lazy {
@@ -107,7 +108,7 @@ internal class MediaLibraryActions(
             return WorkspaceRow(data.displayTitle(work), summary, Symbol.Movie, fileId = video.id,
                 thumbnail = if (cover == null) thumbnail(work) else null,
                 tile = DriveTile(cover != null, cover, model.coverRevision, poster = true, label = label,
-                    tmdbPoster = poster(work), metaTubePoster = data.metaTubePoster(work)),
+                    tmdbPoster = poster(work), adultPoster = adultPoster(work)),
                 action = { if (randomSeed == null || browse != null) show(work, data) else preview(video, data.owner) })
         }
         if (home || browse == LibraryBrowsePage.Watching) {
@@ -138,7 +139,7 @@ internal class MediaLibraryActions(
                         ?.let { libraryProgressValue(record.resumeMs, it) }
                     LibraryEpisodeCard(record.fileId, data.displayTitle(work), checkpoint, art, thumbnail(work, record.fileId),
                         progress, checkpoint, listOf(data.displayTitle(work), checkpoint).joinToString(", "),
-                        metaTubePoster = data.metaTubePoster(work))
+                        adultPoster = adultPoster(work))
                 }
                 add(WorkspaceRow(title, libraryShelf = LibraryEpisodeShelf(
                     key = "${data.owner}:watching", cards = cards, open = { id -> byId[id]?.let { show(it, data) } },
@@ -187,7 +188,7 @@ internal class MediaLibraryActions(
                     val summary = detail(work)
                     LibraryEpisodeCard(work.media.first().file.id, title, summary, poster(work), thumbnail(work), null, null,
                         listOf(title, summary).filter(String::isNotBlank).joinToString(", "),
-                        metaTubePoster = data.metaTubePoster(work))
+                        adultPoster = adultPoster(work))
                 }
                 add(WorkspaceRow(route.title, libraryShelf = LibraryEpisodeShelf(
                     key = "${data.owner}:category:${kind.name}", cards = cards, layout = LibraryShelfLayout.BrowsePoster,
@@ -586,8 +587,7 @@ internal class MediaLibraryActions(
 
     fun detailRows(data: LibraryPresentation?, fileId: String, season: Int?, metadata: Map<Int, TmdbEpisode>, format: LibraryFormatResult?,
                    tmdbDetails: TmdbDetails?, metadataLoading: Boolean,
-                   loading: Boolean, thumbnails: Boolean, metaTubeMatch: MetaTubeMatch?,
-                   metaTubeCover: Bitmap?): List<WorkspaceRow> = buildList {
+                   loading: Boolean, thumbnails: Boolean, adultCover: Bitmap?): List<WorkspaceRow> = buildList {
         val access = model.playbackAccess()?.takeIf { it.owner == data?.owner }
         val route = model.location
         val work = data?.workContaining(fileId)
@@ -596,13 +596,14 @@ internal class MediaLibraryActions(
             return@buildList
         }
         fun current() = currentDetail(access, route)
-        val match = data.tmdbMatch(work).takeIf { metaTubeMatch == null }
+        val adultMatch = data.adultMetadata(work)
+        val match = data.tmdbMatch(work)
         val identity = data.tmdbIdentity(work)
         val showTmdbImages = model.tmdbCatalog.hasToken()
-        val rich = tmdbDetails?.takeIf { it.identity == identity && showTmdbImages && metaTubeMatch == null }
-        val art = data.artwork(work).takeIf { metaTubeMatch == null }
+        val rich = tmdbDetails?.takeIf { it.identity == identity && showTmdbImages }
+        val art = data.artwork(work)
         val tmdbScope = model.libraryTmdbScope()
-        val title = metaTubeMatch?.movie?.title ?: data.displayTitle(work)
+        val title = data.displayTitle(work)
         val seasons = work.seasons
         val shownSeason = seasons.firstOrNull { (it.number ?: -1) == season } ?: seasons.first()
         val series = seasons.any { it.number != null } || work.category in setOf(LibraryCategory.Series, LibraryCategory.Anime)
@@ -620,13 +621,13 @@ internal class MediaLibraryActions(
             !series -> text(R.string.library_continue)
             else -> text(R.string.library_continue_part, partName(primarySlot.part, work))
         }
-        val subtitle = metaTubeMatch?.let { entry ->
-            listOfNotNull(entry.movie.number, entry.release.takeIf(String::isNotBlank),
+        val subtitle = adultMatch?.let { entry ->
+            listOfNotNull(entry.number, entry.release.takeIf(String::isNotBlank),
                 entry.duration?.let { context.getString(R.string.library_runtime_minutes, it) }).joinToString(" · ")
         } ?: tmdb.headline(rich, work, match)
         add(WorkspaceRow(title, libraryHero = LibraryHero(
             match?.backdrop?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient, TmdbArt.Backdrop) },
-            (art?.poster?.path ?: match?.poster)?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient) }, title,
+            (art.poster?.path ?: match?.poster)?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient) }, title,
             subtitle, playLabel, resume, { if (current()) openPlayback(primary.file, resume, ::current) },
             seasons.map { option ->
                 val label = when (val number = option.number) {
@@ -636,7 +637,8 @@ internal class MediaLibraryActions(
                 }
                 Choice(label,
                     Symbol.Movie, selected = option == shownSeason) { if (current()) model.selectLibrarySeason(option.number ?: -1) }
-            }, formats, art?.hero?.takeIf { showTmdbImages }?.poster(data.owner, model.tmdbClient), metaTubeCover)))
+            }, formats, art.hero?.takeIf { showTmdbImages }?.poster(data.owner, model.tmdbClient),
+            adultCover.takeIf { adultMatch != null })))
         if (!series) {
             val films = slots.flatMap { it.versions }
             val onlyFilm = films.singleOrNull()
@@ -712,27 +714,31 @@ internal class MediaLibraryActions(
                 }) },
             )))
         }
-        val overview = (metaTubeMatch?.summary ?: rich?.overview ?: match?.overview)?.takeIf(String::isNotBlank)
+        val overview = (adultMatch?.summary ?: rich?.overview ?: match?.overview)?.takeIf(String::isNotBlank)
         if (overview != null) {
             add(WorkspaceRow(text(R.string.library_synopsis), overview, Symbol.Info,
                 action = { if (current()) actions.result(title, overview) }))
-        } else if (metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && metaTubeMatch == null) {
+        } else if (metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && adultMatch == null) {
             add(WorkspaceRow(text(R.string.library_synopsis), libraryPlaceholder = true))
         }
-        if (metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && rich == null && metaTubeMatch == null) {
+        if (metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && rich == null && adultMatch == null) {
             add(WorkspaceRow(text(R.string.tmdb_crew), libraryPlaceholder = true))
             add(WorkspaceRow(text(R.string.tmdb_cast), libraryPlaceholder = true))
             add(WorkspaceRow(text(R.string.tmdb_backdrops), libraryPlaceholder = true))
         }
-        if (metaTubeMatch != null) {
-            if (metaTubeMatch.cast.isNotEmpty()) add(WorkspaceRow(text(R.string.tmdb_cast), metaTubeMatch.cast.joinToString(" · "), Symbol.Person))
-            if (metaTubeMatch.genres.isNotEmpty()) {
+        if (adultMatch != null) {
+            if (adultMatch.cast.isNotEmpty()) add(WorkspaceRow(text(R.string.tmdb_cast), adultMatch.cast.joinToString(" · "), Symbol.Person))
+            if (adultMatch.genres.isNotEmpty()) {
                 val tags = text(R.string.library_nsfw_tags_title)
-                add(WorkspaceRow(tags, metaTubeMatch.genres.joinToString(" · "), Symbol.Tag,
-                    action = { if (current()) actions.result(tags, metaTubeMatch.genres.joinToString("\n")) }))
+                add(WorkspaceRow(tags, adultMatch.genres.joinToString(" · "), Symbol.Tag,
+                    action = { if (current()) actions.result(tags, adultMatch.genres.joinToString("\n")) }))
             }
-            add(WorkspaceRow(context.getString(R.string.metatube_source, metaTubeMatch.movie.provider),
-                metaTubeMatch.studio.takeIf(String::isNotBlank), Symbol.Info))
+            val source = when (adultMatch) {
+                is MetaTubeMatch -> text(R.string.metatube_source, adultMatch.movie.provider)
+                is ThePornDbMatch -> text(R.string.theporndb_source, text(R.string.metadata_theporndb))
+                else -> null
+            }
+            source?.let { add(WorkspaceRow(it, adultMatch.studio.takeIf(String::isNotBlank), Symbol.Info)) }
         } else if (tmdbScope != null) addAll(tmdb.rows(tmdbScope, match, rich))
     }
 

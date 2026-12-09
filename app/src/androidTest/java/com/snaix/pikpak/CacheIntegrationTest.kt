@@ -77,6 +77,16 @@ class CacheIntegrationTest {
         assertNotNull(notification.contentIntent)
         assertNotNull(notification.actions.single().actionIntent)
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        val images = CacheWarmupNotification.build(context, working.copy(stage = CacheWarmupTarget.Previews))
+        val library = LibraryScanNotification.build(context, LibraryScanProgress(2, 5, phase = LibraryScanPhase.Metadata),
+            redact = false, promote = true)
+        assertEquals(appString(R.string.model_cache_building_directory), notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(appString(R.string.model_notification_cache_previews), images.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(appString(R.string.library_scan_metadata), library.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(R.drawable.ic_cache_notification, notification.smallIcon.resId)
+        assertEquals(R.drawable.ic_image_cache_notification, images.smallIcon.resId)
+        assertEquals(R.drawable.ic_library_notification, library.smallIcon.resId)
+        assertTrue(CacheWarmupNotification.ID != LibraryScanNotification.ID)
         if (Build.VERSION.SDK_INT >= 36) {
             val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
             assertTrue("android.permission.POST_PROMOTED_NOTIFICATIONS" in info.requestedPermissions.orEmpty())

@@ -83,10 +83,11 @@
     <string name="model_device_login_failed">Could not save automatic sign-in information on this device.</string>
     <string name="model_preview_clear_failed">Some cached previews could not be cleared.</string>
     <string name="model_notification_cache_channel">Cache progress</string>
-    <string name="model_notification_caching">Caching drive</string>
+    <string name="model_notification_cache_previews">Preloading images</string>
     <string name="model_cache_preparing">Preparing cache</string>
     <string name="model_cache_stop">Stop caching</string>
-    <string name="model_cache_short">Caching</string>
+    <string name="model_cache_short">Folders</string>
+    <string name="model_cache_images_short">Images</string>
     <string name="model_core_bad_version">Invalid core version.</string>
     <string name="model_core_bad_digest">The GitHub asset has an invalid SHA-256 digest.</string>
     <string name="model_core_not_stable">This release is not a stable upstream version.</string>

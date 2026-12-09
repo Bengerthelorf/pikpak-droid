@@ -3,9 +3,10 @@
     <string name="metatube_number">Title code</string>
     <string name="metatube_searching">Searching MetaTube…</string>
     <string name="metatube_applying">Updating film information…</string>
-    <string name="metatube_loading">Loading MetaTube artwork…</string>
+    <string name="library_adult_artwork_loading">Loading artwork…</string>
     <string name="metatube_no_match">MetaTube returned no exact match for this code.</string>
     <string name="metatube_remove_match">Remove MetaTube match</string>
     <string name="metatube_remove_message">Remove the movie information from MetaTube for this title? The video file will stay in your library.</string>
     <string name="metatube_source">Source · MetaTube / %1$s</string>
+    <string name="theporndb_source">Source · %1$s</string>
 </resources>

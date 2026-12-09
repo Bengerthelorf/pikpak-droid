@@ -21,7 +21,7 @@ internal data class DriveTile(
     val folder: Boolean, val cover: FolderCoverRequest?, val revision: Int,
     val poster: Boolean = false, val label: MediaLabel? = null,
     val tmdbPoster: TmdbPoster? = null,
-    val metaTubePoster: MetaTubePoster? = null,
+    val adultPoster: AdultPoster? = null,
 )
 
 internal class DriveTileHolder(
@@ -104,7 +104,7 @@ internal class DriveTileHolder(
             setColor(this@DriveTileHolder.background)
             cornerRadius = context.dp(16).toFloat()
         }
-        posters = PosterLayers.bind(posters, art, labelDot, scope, tile.tmdbPoster, tile.metaTubePoster)
+        posters = PosterLayers.bind(posters, art, labelDot, scope, tile.tmdbPoster, tile.adultPoster)
         labelDot.showWhen(tile.label != null)
         labelDot.background = tile.label?.let { label ->
             GradientDrawable().apply {

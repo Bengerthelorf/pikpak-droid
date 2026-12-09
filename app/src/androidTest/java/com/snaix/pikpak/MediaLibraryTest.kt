@@ -293,6 +293,51 @@ class MediaLibraryTest {
         }
     }
 
+    @Test fun thePornDbRespectsFolderPriorityAndRetainsNsfwClassificationAfterCleanup() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val file = CloudFile("file", "MOCK-123.mkv", false, parentId = "folder")
+            val meta = LibraryMetadataProvider.MetaTube
+            val tpdb = LibraryMetadataProvider.ThePornDb
+            val tmdb = LibraryMetadataProvider.Tmdb
+            val order = LibraryMetadataPolicy(sourceIds = listOf(tpdb.id, meta.id, tmdb.id))
+            assertEquals(listOf(tpdb, meta, tmdb), LibraryMetadataPolicy.from(order.json()).searchOrder)
+            val work = LibraryWork("Local title", null, LibraryCategory.Films,
+                listOf(ScreenMedia(file, parseScreenTitle(file.name), null)), order)
+            val match = ThePornDbMatch("tpdb-fixture", "MOCK-123", "ThePornDB title", "Summary", "2024-04-12",
+                120, "Studio", listOf("Actor"), listOf("Tag"), "https://cdn.theporndb.net/covers/example.jpg")
+            val metaMatch = MetaTubeMatch(MetaTubeCandidate("catalog", "fixture", "MOCK-123", "MetaTube title"),
+                "", "", null, "", emptyList(), emptyList(), automatic = true)
+            val identity = TmdbIdentity(TmdbKind.Movie, 1)
+            val store = ThePornDbMatchStore(fixture)
+            val revision = ThePornDbConfigStore.revision.value
+            assertTrue(store.bind("owner", file.id, match, revision))
+            val saved = store.read("owner", sequenceOf(file.id), includeMetadata = true)
+            val view = LibraryPresentation("owner", emptyList(), listOf(work), emptyMap(), emptyMap(), incomplete = false,
+                tmdbLinks = mapOf(file.id to identity), metaTube = mapOf(file.id to metaMatch),
+                thePornDb = saved.matches, thePornDbNsfwBindings = saved.nsfwBindings)
+            assertEquals(match, view.adultMetadata(work))
+            assertEquals(match.title, view.displayTitle(work))
+            assertEquals(match.posterUrl, view.thePornDbPoster(work)?.url)
+            assertTrue(LibraryNsfwFilter(actor = "Actor", tag = "Tag").matches(view.nsfwMetadata(work)))
+            assertNull(view.tmdbIdentity(work))
+            assertEquals(identity, view.copy(tmdbManualFiles = setOf(file.id)).tmdbIdentity(work))
+            val reordered = work.copy(metadata = LibraryMetadataPolicy(sourceIds = listOf(meta.id, tpdb.id)))
+            assertEquals(metaMatch, view.metaTubeMatch(reordered))
+            val removed = work.copy(metadata = LibraryMetadataPolicy(sourceIds = listOf(tmdb.id)))
+            assertEquals(identity, view.tmdbIdentity(removed))
+            assertTrue(store.read("other-owner", sequenceOf(file.id), true).matches.isEmpty())
+            assertTrue(store.read("owner", sequenceOf(file.id), false).matches.isEmpty())
+            store.clearCache("owner")
+            assertFalse(store.bind("owner", file.id, match, revision))
+            val cleared = store.read("owner", sequenceOf(file.id), true)
+            assertTrue(cleared.matches.isEmpty())
+            val afterCleanup = view.copy(thePornDb = cleared.matches, thePornDbNsfwBindings = cleared.nsfwBindings,
+                metaTube = emptyMap())
+            assertTrue(afterCleanup.isNsfw(work))
+            assertNull(afterCleanup.thePornDbPoster(work))
+        }
+    }
+
     @Test fun nsfwBrowseGroupsStayIndependentOfTheSortAndIncludeEveryActorAndTag() {
         val latest = CloudFile("new-version", "Alpha.mkv", false, created = "2024-03-03T06:00:00+08:00")
         val older = CloudFile("old-version", "Alpha.mkv", false, created = "2023-12-01T00:00:00Z")
