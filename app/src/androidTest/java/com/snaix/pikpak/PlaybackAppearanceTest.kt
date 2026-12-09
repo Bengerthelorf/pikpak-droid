@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.LayoutInflater
 import android.view.View
 import android.view.inspector.WindowInspector
 import android.widget.Button
@@ -22,6 +23,7 @@ import android.widget.ListView
 import android.widget.RadioButton
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.allViews
@@ -47,6 +49,40 @@ class PlaybackAppearanceTest {
     @get:org.junit.Rule val qualityPreferences = IsolatedQualitySettings()
     private val instrument get() = InstrumentationRegistry.getInstrumentation()
     private val sampleName = "示例影片 · 山间的云与风"
+
+    @Test
+    fun seekBoundsStayFixedWhenClocksChange() = instrument.runOnMainSync {
+        val context = ContextThemeWrapper(instrument.targetContext, R.style.AppTheme)
+        val transport = LayoutInflater.from(context).inflate(R.layout.playback_transport, null)
+        val seek = transport.findViewById<View>(androidx.media3.ui.R.id.exo_progress)
+        val timeline = seek.parent as View
+        val position = transport.findViewById<TextView>(androidx.media3.ui.R.id.exo_position)
+        val duration = transport.findViewById<TextView>(androidx.media3.ui.R.id.exo_duration)
+        val unknown = transport.findViewById<TextView>(R.id.playback_unknown_duration)
+        listOf(position, duration, unknown).forEach { it.textSize = 24f }
+
+        for (width in listOf(context.dp(240), context.dp(720))) {
+            fun seekBounds(): Pair<Int, Int> {
+                timeline.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0)
+                timeline.layout(0, 0, width, timeline.measuredHeight)
+                return seek.left to seek.right
+            }
+            position.text = "00:00"
+            duration.visibility = View.GONE
+            unknown.visibility = View.VISIBLE
+            val initial = seekBounds()
+            assertTrue(seek.width >= (width - timeline.paddingLeft - timeline.paddingRight) / 2)
+
+            duration.text = "1:59:03"
+            duration.visibility = View.VISIBLE
+            unknown.visibility = View.GONE
+            assertEquals(initial, seekBounds())
+
+            position.text = "120:01:01"
+            duration.text = "500:34:21"
+            assertEquals(initial, seekBounds())
+        }
+    }
 
     @Test
     fun bufferingIndicatorRepeatsUntilVideoIsReady() {

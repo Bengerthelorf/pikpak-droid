@@ -5,6 +5,13 @@
     <string name="metadata_settings_summary">TMDB language and your MetaTube server</string>
     <string name="metadata_tmdb">TMDB</string>
     <string name="metadata_tmdb_language">TMDB request language</string>
+    <string name="metadata_tmdb_automatic">Automatically fetch from TMDB</string>
+    <string name="metadata_tmdb_automatic_summary">Get artwork and descriptions for movies and shows.</string>
+    <string name="metadata_cache_clear">Clear media metadata cache</string>
+    <string name="metadata_cache_clear_question">Clear media metadata cache?</string>
+    <string name="metadata_cache_clear_summary">Clear cached artwork and details from TMDB and MetaTube for this account. Your matches and connections are kept.</string>
+    <string name="metadata_cache_cleared">Media metadata cache cleared</string>
+    <string name="metadata_cache_clear_failed">Could not clear the media metadata cache</string>
     <string name="metadata_language_follow_app">Follow app language</string>
     <string name="metadata_adult_category">Adult metadata</string>
     <string name="metadata_adult_enabled">Enable adult metadata</string>

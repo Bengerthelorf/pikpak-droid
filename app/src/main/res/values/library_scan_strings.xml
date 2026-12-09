@@ -1,0 +1,29 @@
+<resources>
+    <string name="library_scan_files">Scanning library files</string>
+    <string name="library_scan_metadata">Matching titles</string>
+    <string name="library_scan_detail">%1$s · %2$s</string>
+    <plurals name="library_scan_files_checked">
+        <item quantity="one">%d file scanned</item>
+        <item quantity="other">%d files scanned</item>
+    </plurals>
+    <plurals name="library_scan_files_total">
+        <item quantity="one">%1$d of %2$d file scanned</item>
+        <item quantity="other">%1$d of %2$d files scanned</item>
+    </plurals>
+    <plurals name="library_scan_videos_found">
+        <item quantity="one">%d video found</item>
+        <item quantity="other">%d videos found</item>
+    </plurals>
+    <plurals name="library_scan_metadata_files_checked">
+        <item quantity="one">%d video file checked</item>
+        <item quantity="other">%d video files checked</item>
+    </plurals>
+    <plurals name="library_scan_metadata_files_total">
+        <item quantity="one">%1$d of %2$d video file checked</item>
+        <item quantity="other">%1$d of %2$d video files checked</item>
+    </plurals>
+    <plurals name="library_scan_titles_matched">
+        <item quantity="one">%d new match</item>
+        <item quantity="other">%d new matches</item>
+    </plurals>
+</resources>

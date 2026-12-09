@@ -148,6 +148,8 @@ internal class PreviewWarmup(
             saved.forEach { if (it.folder && it.id.isNotBlank()) directories.enqueue(it.id) }
             progress(CacheWarmupState(true, appString(R.string.model_cache_directory_progress, ++completed), completed))
         }
+        checkpoint()
+        onIndexSynced()
     }
 
     private suspend fun syncIndex() {
@@ -160,7 +162,7 @@ internal class PreviewWarmup(
         try {
             checkpoint()
             // The native index coalesces concurrent syncs for the same account's SQLite path.
-            api.call("folder_index_sync", "scan" to scan, "force_full" to false, "report_unavailable" to true)
+            api.syncDriveIndex(listingCache, listingOwner(), scan, reportUnavailable = true)
             checkpoint()
         } finally {
             synchronized(scanLock) {

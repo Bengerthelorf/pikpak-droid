@@ -45,7 +45,6 @@
     <string name="library_blue">Blue</string>
     <string name="library_purple">Purple</string>
     <string name="library_empty">No videos match</string>
-    <string name="library_partial">Scan incomplete. Showing the last complete results.</string>
     <string name="library_updates">Media library updates</string>
     <plurals name="library_versions">
         <item quantity="one">%1$d version</item>

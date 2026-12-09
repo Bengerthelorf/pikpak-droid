@@ -2,7 +2,6 @@
 <resources>
     <string name="launcher_resume">继续观看</string>
     <string name="launcher_folder">PikPak 目录</string>
-    <string name="launcher_pin_folder">添加桌面快捷方式</string>
     <string name="launcher_unavailable">当前账号无法打开此快捷方式</string>
     <string name="drive_documents_title">系统文件选择器访问</string>
     <string name="drive_documents_summary">允许通过系统选择器只读访问不超过 32 MiB 的云端文件。应用锁或切换账号会终止已有访问。</string>

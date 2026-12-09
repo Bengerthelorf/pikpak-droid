@@ -1,5 +1,6 @@
 <resources>
-    <string name="library_collections">Smart collections</string>
+    <string name="library_collections">Applying filters…</string>
+    <string name="library_collection_all">No preset</string>
     <string name="library_collection_recent">Recently added</string>
     <string name="library_collection_unfinished">In progress</string>
     <string name="library_collection_unwatched">Unwatched</string>
@@ -14,11 +15,11 @@
     <string name="library_collection_days">Last %1$d days</string>
     <string name="library_collection_coverage">Indexed folders %1$d/%2$d</string>
     <string name="library_collection_empty">No matches in the indexed folders</string>
-    <string name="library_random">Random browse</string>
+    <string name="library_random">I\'m Feeling Lucky</string>
     <string name="library_random_one">Preview a random title</string>
     <string name="library_random_browse">Shuffle the poster grid</string>
     <string name="library_random_again">Shuffle again</string>
-    <string name="library_random_exit">Exit random browse</string>
+    <string name="library_random_exit">Exit shuffle</string>
     <string name="library_clip">Preview clip</string>
     <string name="library_clip_loading">Loading preview…</string>
     <string name="library_clip_playing">12-second preview · Muted</string>

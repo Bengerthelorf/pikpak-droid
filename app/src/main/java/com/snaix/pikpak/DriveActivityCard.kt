@@ -7,6 +7,7 @@ import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.FrameLayout
 
 internal class DriveActivityCard @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
     LinearLayout(context, attrs) {
@@ -46,13 +47,15 @@ internal class DriveActivityCard @JvmOverloads constructor(context: Context, att
         }, 0)
         addRow(summary, 10)
         addRow(range, 2)
-        addRow(heatmap, 12)
+        addRow(FrameLayout(context).apply {
+            addView(heatmap, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(cache, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        }, 12)
         addRow(legend, 9)
         addRow(selection, 5)
         addRow(source, 4)
-        addView(cache, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = context.dp(9)
-        })
+        listOf(summary, range, selection).forEach { it.reserveTextLines(1) }
+        source.reserveTextLines(2)
         heatmap.onDaySelected = { selection.text = it }
         showMessage(R.string.about_activity_sign_in)
     }
@@ -64,11 +67,7 @@ internal class DriveActivityCard @JvmOverloads constructor(context: Context, att
     }
 
     fun showMessage(message: Int, showCache: Boolean = false) {
-        summary.visibility = GONE
-        range.visibility = GONE
-        heatmap.visibility = GONE
-        legend.visibility = GONE
-        selection.visibility = GONE
+        listOf(summary, range, heatmap, legend, selection).forEach { it.visibility = INVISIBLE }
         source.setText(message)
         cache.showWhen(showCache)
     }

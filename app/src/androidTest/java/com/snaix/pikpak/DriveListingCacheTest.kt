@@ -59,4 +59,30 @@ class DriveListingCacheTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun aFreshEmptyVisitSupersedesTheIndexUntilAnIndexRefreshStarts() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val home = Files.createTempDirectory(app.cacheDir.toPath(), "index-freshness-").toFile()
+        val owner = "fixture-" + home.name
+        val context = object : ContextWrapper(app) { override fun getCacheDir(): File = home }
+        try {
+            val cache = DriveListingCache(context)
+            val old = cache.beginRead().copy(startedAt = 1_000)
+            val fresh = cache.beginRead().copy(startedAt = 3_000)
+            val files = listOf(CloudFile("one", "One", false))
+            cache.write(owner, "directory", files, old)
+            cache.indexRefreshed(owner, 2_000)
+            assertNull(cache.readAfterIndex(owner, "directory"))
+            assertEquals(files, cache.read(owner, "directory"))
+            cache.write(owner, "directory", emptyList(), fresh)
+            cache.write(owner, "directory", files, old)
+            assertEquals(emptyList<CloudFile>(), DriveListingCache(context).readAfterIndex(owner, "directory"))
+            cache.indexRefreshed(owner, 4_000)
+            assertNull(cache.readAfterIndex(owner, "directory"))
+            assertEquals(emptyList<CloudFile>(), cache.read(owner, "directory"))
+        } finally {
+            context.getSharedPreferences("drive-listing-index", 0).edit().remove(digestKey(owner)).apply()
+            home.deleteRecursively()
+        }
+    }
 }

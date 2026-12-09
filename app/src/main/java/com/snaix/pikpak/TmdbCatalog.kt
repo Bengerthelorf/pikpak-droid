@@ -18,7 +18,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
-import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
@@ -42,10 +41,17 @@ internal data class TmdbLibraryCache(
     val works: Map<String, TmdbWork>,
     val artwork: Map<String, TmdbWorkArtwork>,
     val manualFiles: Set<String>,
+    val checkedSeriesFiles: Set<String>,
 )
 
-private data class TmdbLink(val identity: TmdbIdentity, val automatic: Boolean = false) {
-    fun json() = identity.json().put("automatic", automatic)
+private data class TmdbLink(val identity: TmdbIdentity, val automatic: Boolean = false, val checkedSeries: Boolean = false) {
+    fun json() = identity.json().put("automatic", automatic).apply { if (checkedSeries) put("checkedSeries", true) }
+}
+
+internal sealed interface TmdbSeriesCheck {
+    data object Confirmed : TmdbSeriesCheck
+    data class Replace(val work: TmdbWork) : TmdbSeriesCheck
+    data object Unresolved : TmdbSeriesCheck
 }
 
 internal data class TmdbWork(
@@ -90,15 +96,20 @@ internal fun tmdbLanguage(locale: Locale): String = when {
 }
 
 internal fun normalizeTmdbTitle(value: String) =
-    Normalizer.normalize(value, Normalizer.Form.NFKC).trim().replace(Regex("\\s+"), " ").take(180).trimEnd()
+    normalizeScreenText(value).trim().replace(Regex("\\s+"), " ").take(180).trimEnd()
 
-internal data class TmdbQuery(val kind: TmdbKind, val title: String, val year: Int?) {
-    fun exactMatch(candidates: List<TmdbWork>): TmdbWork? {
+internal data class TmdbQuery(
+    val kind: TmdbKind,
+    val title: String,
+    val year: Int?,
+    val seasonEpisodes: Map<Int, Int> = emptyMap(),
+) {
+    fun exactMatches(candidates: List<TmdbWork>, compareYear: Boolean): List<TmdbWork> {
         val key = screenTitleKey(title)
         return candidates.filter { candidate ->
-            candidate.kind == kind && (year == null || candidate.year == year) &&
+            candidate.kind == kind && (!compareYear || year == null || candidate.year == year) &&
                 listOfNotNull(candidate.title, candidate.originalTitle).any { screenTitleKey(it) == key }
-        }.distinctBy(TmdbWork::identity).singleOrNull()
+        }.distinctBy(TmdbWork::identity)
     }
 }
 
@@ -111,8 +122,17 @@ internal fun LibraryWork.tmdbQuery(): TmdbQuery? {
     if (media.none { it.manual != null || it.parsed.confident }) return null
     val normalized = normalizeTmdbTitle(title)
     val key = screenTitleKey(normalized)
-    if (key.count(Char::isLetter) < 2) return null
-    return TmdbQuery(kind, normalized, year)
+    if (key.count(Char::isLetter) < 2 && !(kind == TmdbKind.Movie && year != null && isFractionTitle(normalized))) return null
+    val seasonEpisodes = mutableMapOf<Int, Int>()
+    if (kind == TmdbKind.Tv) {
+        for (item in media) {
+            val part = item.parsed.part ?: continue
+            val season = part.season ?: continue
+            val episode = (part.lastEpisode ?: part.episode)?.takeIf { it > 0 } ?: continue
+            seasonEpisodes.merge(season, episode, ::maxOf)
+        }
+    }
+    return TmdbQuery(kind, normalized, year, seasonEpisodes)
 }
 
 internal fun tmdbImagePath(path: String?) =
@@ -151,19 +171,119 @@ internal class TmdbClient(
     }
 
     suspend fun match(token: String, query: TmdbQuery, language: String): TmdbWork? {
-        val page = searchPage(token, query, language)
+        val localized = matchCandidates(token, query, language) ?: return null
+        if (localized.isNotEmpty()) return matchTitle(token, query, language, localized)
+        val year = query.year?.takeIf { query.kind == TmdbKind.Movie } ?: return null
+        // A filename can use the festival premiere year while TMDB's main date uses the theatrical release.
+        val releases = matchCandidates(token, query, language, anyReleaseYear = true) ?: return null
+        val match = matchTitle(token, query, language, releases, anyReleaseYear = true) ?: return null
+        val countries = get("movie/${match.id}/release_dates", token).optJSONArray("results")
+        val confirmed = countries?.objects()?.any { country ->
+            country.optJSONArray("release_dates")?.objects()?.any { release ->
+                release.optString("release_date").startsWith("$year-")
+            } == true
+        } == true
+        return match.takeIf { confirmed }
+    }
+
+    suspend fun correctTvMatch(token: String, query: TmdbQuery, language: String, previous: TmdbIdentity): TmdbSeriesCheck {
+        if (query.kind != TmdbKind.Tv || previous.kind != TmdbKind.Tv || query.year == null || query.seasonEpisodes.isEmpty()) {
+            return TmdbSeriesCheck.Unresolved
+        }
+        when (seriesCovers(token, language, previous.id, query.seasonEpisodes)) {
+            true -> return TmdbSeriesCheck.Confirmed
+            null -> return TmdbSeriesCheck.Unresolved
+            false -> Unit
+        }
+        val replacement = match(token, query, language)?.takeUnless { it.identity == previous }
+            ?: return TmdbSeriesCheck.Unresolved
+        return if (seriesCovers(token, language, replacement.id, query.seasonEpisodes) == true) {
+            TmdbSeriesCheck.Replace(replacement)
+        } else TmdbSeriesCheck.Unresolved
+    }
+
+    private suspend fun matchTitle(
+        token: String,
+        query: TmdbQuery,
+        language: String,
+        localized: List<TmdbWork>,
+        anyReleaseYear: Boolean = false,
+    ): TmdbWork? {
+        val exact = query.exactMatches(localized, compareYear = !anyReleaseYear)
+        val canCheckEnglish = language.substringBefore('-') != "en" &&
+            query.title.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN }
+        val checkSeriesCollision = query.kind == TmdbKind.Tv && query.year != null && query.seasonEpisodes.isNotEmpty() &&
+            localized.count { it.year == query.year } > exact.size
+        if (localized.isEmpty() || !canCheckEnglish || (exact.isNotEmpty() && !checkSeriesCollision)) {
+            return matchIdentity(token, query, language, exact)
+        }
+        // Search indexes aliases, but each result exposes only a localized name and the original name.
+        // The English response can confirm the file title or reveal a localized same-year collision.
+        val english = matchCandidates(token, query, "en-US", anyReleaseYear) ?: return null
+        val englishExact = query.exactMatches(english, compareYear = !anyReleaseYear)
+        val combined = (exact + englishExact).distinctBy(TmdbWork::identity)
+        val identity = matchIdentity(token, query, language, combined)?.identity ?: return null
+        return localized.singleOrNull { it.identity == identity && (anyReleaseYear || query.year == null || it.year == query.year) }
+    }
+
+    private suspend fun matchIdentity(
+        token: String,
+        query: TmdbQuery,
+        language: String,
+        candidates: List<TmdbWork>,
+    ): TmdbWork? {
+        if (candidates.size == 1) return candidates.single()
+        if (query.kind != TmdbKind.Tv || query.seasonEpisodes.isEmpty() || candidates.size !in 2..3) return null
+        val supported = mutableListOf<TmdbWork>()
+        for (candidate in candidates) {
+            val covers = seriesCovers(token, language, candidate.id, query.seasonEpisodes) ?: return null
+            if (covers) supported += candidate
+        }
+        return supported.singleOrNull()
+    }
+
+    private suspend fun seriesCovers(token: String, language: String, id: Int, episodes: Map<Int, Int>): Boolean? {
+        val seasons = get("tv/$id", token, listOf("language" to language))
+            .optJSONArray("seasons")?.objects()?.takeUnless { it.isEmpty() } ?: return null
+        val counts = seasons.associate { season ->
+            val number = season.optInt("season_number", -1).takeIf { it >= 0 } ?: return null
+            val count = season.optInt("episode_count", -1).takeIf { it >= 0 } ?: return null
+            number to count
+        }
+        return episodes.all { (season, episode) -> (counts[season] ?: 0) >= episode }
+    }
+
+    private suspend fun matchCandidates(
+        token: String,
+        query: TmdbQuery,
+        language: String,
+        anyReleaseYear: Boolean = false,
+    ): List<TmdbWork>? {
+        val page = searchPage(token, query, language, anyReleaseYear)
         val candidates = page.getJSONArray("results")
         // A first-page candidate cannot establish uniqueness when other results were omitted.
         if (page.optInt("total_pages", 1) > 1 || page.optInt("total_results", candidates.length()) > candidates.length()) return null
-        return query.exactMatch(candidates.objects().mapNotNull { work(it, query.kind) })
+        return candidates.objects().mapNotNull { work(it, query.kind) }
     }
 
-    private suspend fun searchPage(token: String, request: TmdbQuery, language: String): JSONObject {
+    private suspend fun searchPage(
+        token: String,
+        request: TmdbQuery,
+        language: String,
+        anyReleaseYear: Boolean = false,
+    ): JSONObject {
         val (kind, title, year) = request
         val query = normalizeTmdbTitle(title)
         require(query.isNotEmpty())
         val options = mutableListOf("query" to query, "language" to language, "include_adult" to "false")
-        year?.let { options += (if (kind == TmdbKind.Movie) "primary_release_year" else "first_air_date_year") to it.toString() }
+        year?.let {
+            val yearParameter = when {
+                anyReleaseYear -> "year"
+                kind == TmdbKind.Movie -> "primary_release_year"
+                else -> "first_air_date_year"
+            }
+            options += yearParameter to it.toString()
+        }
         return get("search/${kind.endpoint}", token, options)
     }
 
@@ -176,10 +296,8 @@ internal class TmdbClient(
                 .mapNotNull { it.stringOrNull("name")?.trim()?.take(80)?.takeIf(String::isNotBlank) }.distinct())
             ?: return null
         if (resolved.poster != null && resolved.backdrop != null) return resolved.copy(artworkChecked = true)
-        val locale = language.substringBefore('-')
-        val imageLanguages = listOf(locale, "en", "null").distinct().joinToString(",")
         val images = try {
-            get("$path/images", token, listOf("language" to language, "include_image_language" to imageLanguages))
+            get("$path/images", token, imageOptions(language))
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -389,7 +507,8 @@ internal class TmdbCatalog(
         val works = readCache(owner, language)
         TmdbLibraryCache(links, links.mapNotNull { (id, reference) ->
             works[reference.key]?.let { id to it }
-        }.toMap(), read(file(owner, "artwork"), TmdbWorkArtwork::from), records.filterValues { !it.automatic }.keys)
+        }.toMap(), read(file(owner, "artwork"), TmdbWorkArtwork::from), records.filterValues { !it.automatic }.keys,
+            records.filterValues(TmdbLink::checkedSeries).keys)
     }
 
     fun artwork(owner: String, identity: TmdbIdentity, choice: TmdbWorkArtwork, epoch: Int): Boolean = synchronized(lock) {
@@ -420,7 +539,10 @@ internal class TmdbCatalog(
 
     private fun readLinks(owner: String): Map<String, TmdbLink> =
         read(file(owner, "links")) { json ->
-            TmdbIdentity.from(json).takeIf { it.id > 0 }?.let { TmdbLink(it, json.optBoolean("automatic")) }
+            TmdbIdentity.from(json).takeIf { it.id > 0 }?.let { identity ->
+                val automatic = json.optBoolean("automatic")
+                TmdbLink(identity, automatic, automatic && identity.kind == TmdbKind.Tv && json.optBoolean("checkedSeries"))
+            }
         }
 
     private fun readCache(owner: String, language: String): Map<String, TmdbWork> {
@@ -444,13 +566,37 @@ internal class TmdbCatalog(
         true
     }
 
-    fun bindAutomatic(owner: String, language: String, ids: Set<String>, work: TmdbWork, epoch: Int): Boolean = synchronized(lock) {
+    fun bindAutomatic(
+        owner: String,
+        language: String,
+        ids: Set<String>,
+        work: TmdbWork,
+        epoch: Int,
+        replacing: TmdbIdentity? = null,
+        checkedSeries: Boolean = false,
+    ): Boolean = synchronized(lock) {
         if (revision.value != epoch || ids.isEmpty()) return@synchronized false
         val next = readLinks(owner).toMutableMap()
-        if (ids.any(next::containsKey)) return@synchronized false
+        val existing = ids.mapNotNull(next::get)
+        val expected = if (replacing == null) existing.isEmpty()
+            else existing.isNotEmpty() && existing.all { it.automatic && it.identity == replacing }
+        if (!expected) return@synchronized false
         saveCache(owner, language, work)
-        ids.forEach { next[it] = TmdbLink(work.identity, automatic = true) }
+        val link = TmdbLink(work.identity, automatic = true, checkedSeries = checkedSeries && work.kind == TmdbKind.Tv)
+        ids.forEach { next[it] = link }
         write(file(owner, "links"), next.mapValues { it.value.json() })
+        true
+    }
+
+    fun markAutomaticSeriesChecked(owner: String, ids: Set<String>, prior: TmdbIdentity, epoch: Int): Boolean = synchronized(lock) {
+        if (revision.value != epoch || ids.isEmpty() || prior.kind != TmdbKind.Tv) return@synchronized false
+        val records = readLinks(owner)
+        val existing = records.filterKeys { it in ids }
+        if (existing.isEmpty() || existing.values.any { !it.automatic || it.identity != prior }) return@synchronized false
+        if (existing.values.any { !it.checkedSeries }) {
+            val checked = existing.mapValues { it.value.copy(checkedSeries = true) }
+            write(file(owner, "links"), (records + checked).mapValues { it.value.json() })
+        }
         true
     }
 
@@ -494,15 +640,17 @@ internal class TmdbCatalog(
         }
     }
 
-    fun clearCache() = synchronized(lock) {
-        try { clearRecords(keepLinks = true) } finally { connectionChanged() }
+    fun clearCache(owner: String? = null) = synchronized(lock) {
+        try { clearRecords(keepLinks = true, owner = owner) } finally { connectionChanged() }
     }
 
-    private fun clearRecords(keepLinks: Boolean) {
+    private fun clearRecords(keepLinks: Boolean, owner: String? = null) {
+        val prefix = owner?.let { "${digestKey("tmdb", it)}-" }
         directory.listFiles()?.filter { entry ->
-            ".json" in entry.name && (!keepLinks || entry.name.substringBefore(".json").let {
-                !it.endsWith("-links") && !it.endsWith("-artwork")
-            })
+            (prefix == null || entry.name.startsWith(prefix)) && ".json" in entry.name &&
+                (!keepLinks || entry.name.substringBefore(".json").let { section ->
+                    !section.endsWith("-links") && !section.endsWith("-artwork")
+                })
         }?.forEach { check(it.delete()) }
     }
 

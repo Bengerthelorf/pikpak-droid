@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.InputType
+import android.text.TextUtils
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
@@ -265,7 +266,10 @@ class MainActivity : MiniPlayerHostActivity() {
         }
         lifecycleScope.launch {
             PreviewWarmupService.indexCommits.collect {
-                if (!fixtureMode) model.reloadCachedFolderStats()
+                if (!fixtureMode) {
+                    if (model.page == Page.Library && !appLocked) model.refresh()
+                    else model.reloadCachedFolderStats()
+                }
             }
         }
         lifecycleScope.launch {
@@ -670,7 +674,16 @@ private class LoginView(
         setExpanded(true, false)
     }
     private val content = activity.column().apply { setPadding(activity.dp(24), activity.dp(16), activity.dp(24), activity.dp(22)) }
-    private val message = activity.label("", 14f).apply { setTextColor(activity.themeColor(com.google.android.material.R.attr.colorError)) }
+    private val message = activity.label("", 14f).apply {
+        setTextColor(activity.themeColor(com.google.android.material.R.attr.colorError))
+        setLines(2)
+        ellipsize = TextUtils.TruncateAt.END
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = View.INVISIBLE
+        setOnClickListener {
+            AlertDialog.Builder(activity).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+        }
+    }
     private val email = field(activity, activity.getString(R.string.ui_email), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
     private val password = field(activity, activity.getString(R.string.ui_password), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, password = true)
     private val remember = AppCompatCheckBox(activity).apply {
@@ -686,9 +699,11 @@ private class LoginView(
                 password.editText?.text?.clear()
             }
         } else {
-            message.text = activity.getString(R.string.ui_missing_credentials)
-            message.showWhen(true)
+            showMessage(activity.getString(R.string.ui_missing_credentials))
         }
+    }.apply {
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
     }
     private val verification = activity.button(activity.getString(R.string.ui_verify_in_browser)) { model.challenge?.let(actions::openVerification) }
     private val retrySession = activity.button(activity.getString(R.string.ui_retry_session), model::restoreSession)
@@ -702,7 +717,7 @@ private class LoginView(
         content.addFullWidth(heading)
         val accounts = activity.button(activity.getString(R.string.account_switch)) { activity.chooseAccount(model) }
         val cancelAccount = activity.button(activity.getString(R.string.ui_cancel), model::cancelAccountLogin)
-        listOf(email, password, remember, message, verification, retrySession, manualLogin, signIn,
+        listOf(email, password, remember, message, retrySession, manualLogin, signIn,
             accounts, cancelAccount).forEach { view ->
             content.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).also { it.bottomMargin = activity.dp(10) })
         }
@@ -713,30 +728,44 @@ private class LoginView(
                 marginStart = activity.resources.getDimensionPixelSize(R.dimen.action_button_spacing)
             })
         content.addFullWidth(utility)
+        // A browser challenge is appended so it does not move the form's existing actions.
+        verification.visibility = View.GONE
+        content.addView(verification, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = activity.dp(10)
+        })
         root.addView(ScrollView(activity).apply { addView(content) }, ToolbarLayout.ToolbarLayoutParams(MATCH_PARENT, MATCH_PARENT))
         job = activity.lifecycleScope.launch {
             model.observe { LoginState(model.busy, model.authError, model.challenge, model.canRetrySession,
                 model.accountProfiles.isNotEmpty(), model.accountEmail, model.addingAccount, model.signedIn) }.collect {
                 (busy, error, challenge, canRetrySession, hasAccounts, accountEmail, adding, signedIn) ->
-                accounts.showWhen(hasAccounts && busy == null)
-                cancelAccount.showWhen(adding && signedIn && busy == null)
+                accounts.showWhen(hasAccounts)
+                accounts.isEnabled = busy == null
+                cancelAccount.showWhen(adding && signedIn)
+                cancelAccount.isEnabled = busy == null
                 if (email.editText?.text.isNullOrBlank() && accountEmail != null && !adding) {
                     email.editText?.setText(accountEmail)
                 }
                 heading.text = if (canRetrySession) activity.getString(R.string.ui_session_unavailable) else activity.getString(R.string.ui_sign_in_cloud_intro)
                 listOf(email, password, remember, signIn).forEach { it.showWhen(!canRetrySession) }
-                manualLogin.showWhen(canRetrySession && busy == null)
+                manualLogin.showWhen(canRetrySession)
+                manualLogin.isEnabled = busy == null
                 signIn.isEnabled = busy == null
                 signIn.text = busy ?: activity.getString(R.string.ui_sign_in)
                 email.isEnabled = busy == null
                 password.isEnabled = busy == null
                 remember.isEnabled = busy == null
-                message.text = error.orEmpty()
-                message.showWhen(error != null)
+                showMessage(error)
                 verification.showWhen(challenge != null)
-                retrySession.showWhen(canRetrySession && busy == null)
+                verification.isEnabled = busy == null
+                retrySession.showWhen(canRetrySession)
+                retrySession.isEnabled = busy == null
             }
         }
+    }
+
+    private fun showMessage(value: String?) {
+        message.text = value.orEmpty()
+        message.visibility = if (value.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
     }
 
     private data class LoginState(

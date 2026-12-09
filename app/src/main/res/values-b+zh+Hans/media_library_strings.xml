@@ -42,7 +42,6 @@
     <string name="library_blue">蓝色</string>
     <string name="library_purple">紫色</string>
     <string name="library_empty">没有符合条件的视频</string>
-    <string name="library_partial">扫描未完成，显示上次完整结果。</string>
     <string name="library_updates">影视库更新</string>
     <plurals name="library_versions">
         <item quantity="other">%1$d 个版本</item>

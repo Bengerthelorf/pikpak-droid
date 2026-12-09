@@ -1,5 +1,6 @@
 <resources>
-    <string name="library_collections">智慧合集</string>
+    <string name="library_collections">正在套用篩選…</string>
+    <string name="library_collection_all">不使用預設</string>
     <string name="library_collection_recent">最近新增</string>
     <string name="library_collection_unfinished">未看完</string>
     <string name="library_collection_unwatched">未觀看</string>
@@ -14,11 +15,11 @@
     <string name="library_collection_days">最近 %1$d 天</string>
     <string name="library_collection_coverage">已建立索引的目錄 %1$d/%2$d</string>
     <string name="library_collection_empty">已建立索引的目錄中沒有符合條件的檔案</string>
-    <string name="library_random">隨機瀏覽</string>
+    <string name="library_random">好手氣</string>
     <string name="library_random_one">隨機預覽一部</string>
     <string name="library_random_browse">打亂海報順序</string>
     <string name="library_random_again">重新隨機</string>
-    <string name="library_random_exit">退出隨機瀏覽</string>
+    <string name="library_random_exit">結束隨機排序</string>
     <string name="library_clip">預覽片段</string>
     <string name="library_clip_loading">正在載入片段…</string>
     <string name="library_clip_playing">12 秒片段 · 靜音</string>

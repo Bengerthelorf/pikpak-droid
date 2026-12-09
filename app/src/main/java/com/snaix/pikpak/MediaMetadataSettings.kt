@@ -25,7 +25,27 @@ import kotlinx.coroutines.withContext
 internal const val TMDB_METADATA_LANGUAGE = "tmdb_metadata_language"
 internal const val ADULT_METADATA_ENABLED = "adult_metadata_enabled"
 
+internal fun PreferenceGroup.metadataAction(id: String, label: Int, action: () -> Unit): Preference =
+    Preference(context).apply {
+        key = id
+        setTitle(label)
+        isPersistent = false
+        isIconSpaceReserved = false
+        setOnPreferenceClickListener { action(); true }
+    }.also { addPreference(it) }
+
+internal fun Context.metadataConnectionField(variation: Int, hint: Int) = AppCompatEditText(this).apply {
+    inputType = InputType.TYPE_CLASS_TEXT or variation
+    imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+    isSaveEnabled = false
+    setSingleLine()
+    setHint(hint)
+    filters = arrayOf(InputFilter.LengthFilter(4096))
+}
+
 private const val FOLLOW_APP = "app"
+private const val TMDB_AUTOMATIC = "metadata_tmdb_automatic"
 private const val METATUBE_SETUP = "metadata_metatube_setup"
 private const val METATUBE_TEST = "metadata_metatube_test"
 private const val METATUBE_DISCONNECT = "metadata_metatube_disconnect"
@@ -41,6 +61,7 @@ internal fun adultMetadataEnabled(context: Context): Boolean =
 
 class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     private val store by lazy { MetaTubeConfigStore(requireContext().applicationContext) }
+    private val tmdb by lazy { TmdbCatalog(requireContext().applicationContext) }
     private var connection: MetaTubeConnection? = null
     private var connectionDialog: AlertDialog? = null
     private var running = false
@@ -60,8 +81,22 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                     summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
                     isIconSpaceReserved = false
                 })
-                if (!context.hasBundledTmdb()) {
-                    entry(SettingsSection.Tmdb.name, R.string.tmdb_token) {
+                if (tmdb.hasApplicationToken) {
+                    addPreference(SwitchPreferenceCompat(context).apply {
+                        key = TMDB_AUTOMATIC
+                        setTitle(R.string.metadata_tmdb_automatic)
+                        setSummary(R.string.metadata_tmdb_automatic_summary)
+                        isPersistent = false
+                        isIconSpaceReserved = false
+                        setOnPreferenceChangeListener { _, enabled ->
+                            runAction(failure = ::tmdbFailureText) {
+                                withContext(Dispatchers.IO) { tmdb.setApplicationTokenEnabled(enabled == true) }
+                            }
+                            false
+                        }
+                    })
+                } else {
+                    metadataAction(SettingsSection.Tmdb.name, R.string.tmdb_token) {
                         context.startActivity(settingsIntent(context, SettingsSection.Tmdb))
                     }.setSummary(R.string.tmdb_settings_summary)
                 }
@@ -78,9 +113,9 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                         true
                     }
                 })
-                entry(METATUBE_SETUP, R.string.metadata_metatube_setup, ::editConnection)
-                entry(METATUBE_TEST, R.string.metadata_metatube_test, ::testConnection)
-                entry(METATUBE_DISCONNECT, R.string.metadata_metatube_disconnect, ::confirmDisconnect)
+                metadataAction(METATUBE_SETUP, R.string.metadata_metatube_setup, ::editConnection)
+                metadataAction(METATUBE_TEST, R.string.metadata_metatube_test, ::testConnection)
+                metadataAction(METATUBE_DISCONNECT, R.string.metadata_metatube_disconnect, ::confirmDisconnect)
                 addPreference(SwitchPreferenceCompat(context).apply {
                     key = LIBRARY_NSFW_IN_WATCHING
                     setTitle(R.string.library_nsfw_in_watching)
@@ -111,16 +146,11 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         super.onStop()
     }
 
-    private fun PreferenceGroup.entry(id: String, label: Int, action: () -> Unit): Preference =
-        Preference(context).apply {
-            key = id
-            setTitle(label)
-            isPersistent = false
-            isIconSpaceReserved = false
-            setOnPreferenceClickListener { action(); true }
-        }.also { addPreference(it) }
-
     private fun updateRows(enabled: Boolean = adultMetadataEnabled(requireContext())) {
+        findPreference<SwitchPreferenceCompat>(TMDB_AUTOMATIC)?.apply {
+            isChecked = tmdb.applicationTokenEnabled
+            isEnabled = !running
+        }
         findPreference<SwitchPreferenceCompat>(ADULT_METADATA_ENABLED)?.isEnabled = !running
         findPreference<Preference>(METATUBE_SETUP)?.apply {
             setSummary(if (connection == null) R.string.metadata_metatube_setup_summary else R.string.metadata_metatube_configured)
@@ -136,10 +166,10 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     private fun editConnection() {
         val context = requireContext()
         val existing = connection
-        val server = connectionField(InputType.TYPE_TEXT_VARIATION_URI, R.string.metadata_metatube_server).apply {
+        val server = context.metadataConnectionField(InputType.TYPE_TEXT_VARIATION_URI, R.string.metadata_metatube_server).apply {
             setText(existing?.endpoint?.toString().orEmpty())
         }
-        val token = connectionField(InputType.TYPE_TEXT_VARIATION_PASSWORD, R.string.metadata_metatube_token)
+        val token = context.metadataConnectionField(InputType.TYPE_TEXT_VARIATION_PASSWORD, R.string.metadata_metatube_token)
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.metadata_metatube_setup)
             .setMessage(R.string.metadata_metatube_dialog_help)
@@ -178,16 +208,6 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                 connection = saved
             }
         }
-    }
-
-    private fun connectionField(variation: Int, hint: Int) = AppCompatEditText(requireContext()).apply {
-        inputType = InputType.TYPE_CLASS_TEXT or variation
-        imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        isSaveEnabled = false
-        setSingleLine()
-        setHint(hint)
-        filters = arrayOf(InputFilter.LengthFilter(4096))
     }
 
     private fun testConnection() {

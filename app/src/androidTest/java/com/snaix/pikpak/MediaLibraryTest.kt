@@ -69,27 +69,27 @@ class MediaLibraryTest {
         }
     }
 
-    @Test fun recursiveSnapshotsRejectBrokenOrPartialTreesAndKeepOriginalIds() = runBlocking {
+    @Test fun recursiveSnapshotsFlagBrokenOrPartialTreesAndKeepOriginalIds() = runBlocking {
         val folder = Folder("root", "Test")
         val parents = mutableListOf<String>()
-        val scanned = snapshotLibraryFolder(folder) { parent ->
+        suspend fun snapshot(read: suspend (String) -> List<CloudFile>?) = scanLibraryFileTree(folder, readCached = read)
+        val scanned = snapshot { parent ->
             parents += parent
             when (parent) {
-                "root" -> JSONArray().put(entry("season", "Season One", "Folder")).put(entry("movie", "Sea (2024).mkv"))
-                else -> JSONArray().put(entry("episode", "Sea S01E01 1080p.mkv"))
+                "root" -> listOf(CloudFile("season", "Season One", true), CloudFile("movie", "Sea (2024).mkv", false))
+                else -> listOf(CloudFile("episode", "Sea S01E01 1080p.mkv", false))
             }
         }
         assertEquals(listOf("root", "season"), parents)
-        assertEquals(listOf("movie", "episode"), scanned?.files?.map { it.id })
-        assertEquals("season", scanned?.files?.last()?.parentId)
-        assertEquals(mapOf("season" to "root"), scanned?.folderParents)
-        assertNull(snapshotLibraryFolder(folder) {
-            JSONArray().put(entry("loop", "Loop", "Folder")).put(entry("loop", "Again", "Folder"))
-        })
-        assertNull(snapshotLibraryFolder(folder) { parent ->
-            if (parent == "root") JSONArray().put(entry("season", "Season", "Folder")) else JSONArray().put("invalid")
-        })
-        assertNull(snapshotLibraryFolder(folder) { JSONArray().put(entry("bad", "Movie.mkv").put("parent_id", "wrong")) })
+        assertEquals(listOf("movie", "episode"), scanned.snapshot.files.map { it.id })
+        assertEquals("season", scanned.snapshot.files.last().parentId)
+        assertEquals(mapOf("season" to "root"), scanned.snapshot.folderParents)
+        assertTrue(scanned.complete)
+        assertFalse(snapshot { listOf(CloudFile("loop", "Loop", true), CloudFile("loop", "Again", true)) }.complete)
+        assertFalse(snapshot { parent ->
+            if (parent == "root") listOf(CloudFile("season", "Season", true)) else null
+        }.complete)
+        assertFalse(snapshot { listOf(CloudFile("bad", "Movie.mkv", false, parentId = "wrong")) }.complete)
     }
 
     @Test fun nestedDirectoryRuleSurvivesStorageAndSeparatesIncompatibleGroups() {
@@ -113,6 +113,64 @@ class MediaLibraryTest {
                 mapOf("nested" to "inner"))))
             assertEquals(expected, metadataByFile())
         }
+    }
+
+    @Test fun siblingSeasonFoldersCombineWithoutDiscardingEpisodeVersions() {
+        val first = CloudFile("s1", "Harbor (2020) S01E01.mkv", false, parentId = "season-one")
+        val second = CloudFile("s2", "Harbor (2020) S02E01 1080p.mkv", false, parentId = "season-two")
+        val secondAlt = second.copy(id = "s2-alt", name = "Harbor (2020) S02E01 720p.mkv")
+        val source = LibrarySource(Folder("harbor", "Harbor (2020)"), files = listOf(first, second, secondAlt),
+            folderParents = mapOf("season-one" to "harbor", "season-two" to "harbor"))
+        val account = LibraryAccount(listOf(source))
+        val series = account.works(emptyMap()).single()
+        assertEquals(listOf(1, 2), series.seasons.map(LibrarySeason::number))
+        assertEquals(listOf("s2", "s2-alt"), series.seasons[1].slots.single().versions.map { it.file.id })
+
+        val conflicts = mapOf("s1" to TmdbIdentity(TmdbKind.Tv, 10), "s2" to TmdbIdentity(TmdbKind.Tv, 20))
+        assertEquals(2, account.works(emptyMap(), conflicts).size)
+        val withoutAncestry = LibraryAccount(listOf(source.copy(folderParents = emptyMap())))
+        assertEquals(2, withoutAncestry.works(emptyMap()).size)
+    }
+
+    @Test fun confirmedSeriesIdentityMergesSeparateSourcesButRespectsManualSplitsAndPolicies() {
+        val first = CloudFile("s1", "Harbor (2020) S01E01.mkv", false, parentId = "archive-a")
+        val second = CloudFile("s2", "港湾 (2022) S02E01.mkv", false, parentId = "archive-b")
+        val remake = CloudFile("remake", "Harbor (2024) S01E01.mkv", false, parentId = "archive-c")
+        val movie = CloudFile("movie", "Harbor (2020).mp4", false, parentId = "movies")
+        val sources = listOf(first, second, remake, movie).map {
+            LibrarySource(Folder(checkNotNull(it.parentId), it.name), files = listOf(it))
+        }
+        val identity = TmdbIdentity(TmdbKind.Tv, 10)
+        val links = mapOf(first.id to identity, second.id to identity, remake.id to TmdbIdentity(TmdbKind.Tv, 20),
+            movie.id to TmdbIdentity(TmdbKind.Movie, 10))
+        val account = LibraryAccount(sources)
+        val works = account.works(emptyMap(), links)
+        assertEquals(3, works.size)
+        val combined = works.single { it.seasons.size == 2 }
+        assertEquals(listOf(1, 2), combined.seasons.map(LibrarySeason::number))
+        assertEquals(setOf(first.id, second.id), combined.media.map { it.file.id }.toSet())
+
+        val split = ScreenBinding("港湾", 2022, ScreenPart(ScreenKind.Episode, 2, 1),
+            ScreenMedia.partition(null, second.id))
+        assertEquals(4, account.works(mapOf(second.id to split), links).size)
+        val distinctPolicies = account.copy(sources = sources.map {
+            if (it.folder.id == second.parentId) it.copy(metadata = LibraryMetadataPolicy(automatic = false)) else it
+        })
+        assertEquals(4, distinctPolicies.works(emptyMap(), links).size)
+    }
+
+    @Test fun explicitEpisodeRangesAndSameFolderSpecialsStayWithTheirSeries() {
+        val main = CloudFile("range", "Harbor (2020) - S01E01-E02.mkv", false, parentId = "season-one")
+        val special = CloudFile("special", "Harbor (2020) - S00E02.mkv", false, parentId = "extras")
+        val named = special.copy(id = "named", name = "Harbor (2020) - Special - The Reunion.mkv")
+        val source = LibrarySource(Folder("harbor", "Harbor (2020)"), files = listOf(main, special, named),
+            folderParents = mapOf("season-one" to "harbor", "extras" to "harbor"))
+
+        val series = LibraryAccount(listOf(source)).works(emptyMap()).single()
+        assertEquals(LibraryCategory.Series, series.category)
+        assertEquals(listOf(1, 0), series.seasons.map(LibrarySeason::number))
+        assertEquals(ScreenPart(ScreenKind.Collection, 1, 1, 2), series.seasons.first().slots.single().part)
+        assertEquals(setOf("special", "named"), series.seasons.last().slots.flatMap { slot -> slot.versions.map { it.file.id } }.toSet())
     }
 
     @Test fun legacyOverlapsDoNotAutomaticallySearchWhileRulesConflict() {
@@ -200,6 +258,38 @@ class MediaLibraryTest {
             assertNull(presentation.metaTubeBinding(filtered))
             assertTrue(LibraryNsfwFilter(actor = "example actor", tag = "Example genre").matches(match))
             assertFalse(LibraryNsfwFilter(tag = "Unknown genre").matches(match))
+        }
+    }
+
+    @Test fun metadataCacheClearKeepsMetaTubeLinksAndRejectsPreClearResults() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val store = MetaTubeMatchStore(fixture)
+            val endpoint = android.net.Uri.parse("https://metadata.example")
+            val match = MetaTubeMatch(MetaTubeCandidate("source", "movie", "MOV-123", "Example title"),
+                "Old summary", "", null, "", listOf("Example actor"), listOf("Example genre"))
+            val epoch = MetaTubeConfigStore.revision.value
+            assertTrue(store.bind("owner", "manual", endpoint, match, epoch))
+            assertTrue(store.bindAutomatic("owner", listOf("automatic"), endpoint, match, epoch))
+            assertTrue(store.unbind("owner", listOf("removed"), endpoint, epoch))
+            assertTrue(store.bind("other", "manual", endpoint, match, epoch))
+            store.clearCache("owner")
+
+            val cleared = checkNotNull(store.read("owner", listOf("manual"), endpoint))
+            assertEquals(match.movie, cleared.movie)
+            assertEquals("", cleared.summary)
+            assertTrue(cleared.cast.isEmpty())
+            assertTrue(cleared.needsDetails)
+            assertFalse(cleared.automatic)
+            assertEquals(match, store.read("other", listOf("manual"), endpoint))
+            assertFalse(store.allowsAutomatic("owner", listOf("removed"), endpoint, match.movie.number))
+            assertFalse(store.bind("owner", "manual", endpoint, match, epoch))
+            assertFalse(store.refresh("owner", listOf("manual"), endpoint, cleared, match, epoch))
+            val next = MetaTubeConfigStore.revision.value
+            assertTrue(store.refresh("owner", listOf("manual"), endpoint, cleared, match, next))
+            assertEquals(match, store.read("owner", listOf("manual"), endpoint))
+            val automatic = checkNotNull(store.read("owner", listOf("automatic"), endpoint))
+            assertTrue(store.refresh("owner", listOf("automatic"), endpoint, automatic, match, next))
+            assertTrue(store.read("owner", listOf("automatic"), endpoint)?.automatic == true)
         }
     }
 
@@ -301,17 +391,49 @@ class MediaLibraryTest {
         }
     }
 
+    @Test fun legacySourceSnapshotsMigrateAndShareIdenticalFileRecords() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val owner = "compact-library"
+            val movie = CloudFile("movie", "Example (2024).mkv", false,
+                fileSize = 1264u, parentId = "nested", created = "2024-02-03T00:00:00Z")
+            val file = File(fixture.noBackupFilesDir, "media-library/${digestKey("media-library", owner)}.json")
+            val rows = JSONArray(listOf("root", "nested").map { id ->
+                JSONObject().put("id", id).put("name", id).put("revision", id)
+                    .put("follow", true).put("baseline", true).put("files", JSONArray().put(movie.listingJson()))
+            })
+            writeAtomic(file, JSONObject().put("version", 1).put("owner", owner)
+                .put("sources", rows).put("annotations", JSONObject()).put("seen", JSONArray()))
+            val oldSize = file.length()
+            val store = MediaLibraryStore(fixture)
+            val legacy = store.read(owner)
+            assertEquals(listOf("movie", "movie"), legacy.sources.flatMap { it.files.orEmpty() }.map(CloudFile::id))
+            assertEquals(legacy, store.edit(owner) { it })
+            val compact = JSONObject(file.readText())
+            assertEquals(2, compact.getInt("version"))
+            assertEquals(1, compact.getJSONArray("videos").length())
+            assertEquals(legacy, store.read(owner))
+            assertTrue(file.length() < oldSize)
+        }
+    }
+
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun drawerLibraryRendersPosterShelvesAndKeepsCachedVersionsDuringAnInterruptedScan() {
         WorkspaceFixtureApplication(context).use { fixture ->
             fixture.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
-            val invalid = AtomicBoolean(false)
             val unsupportedRequests = ConcurrentLinkedQueue<String>()
             val history = TransferHistory(fixture).apply { activate("fixture-library") }
             val owner = checkNotNull(history.verifiedAccountScope())
             val catalog = MediaLibraryStore(fixture)
             val source = Folder("chosen", "Synthetic collection")
+            val listings = DriveListingCache(fixture)
+            fun cache(parent: String, rows: List<CloudFile>?) =
+                assertTrue(listings.write(owner, parent, rows, listings.beginRead()))
+            cache(source.id, listOf(CloudFile("nested", "Season", folder = true),
+                CloudFile("film", "North Shore (2024).mkv", folder = false)))
+            val episodes = listOf(CloudFile("one", "Bay S01E02 1080p.mkv", folder = false),
+                CloudFile("two", "Bay S01E02 720p.mkv", folder = false))
+            cache("nested", episodes)
             catalog.edit(owner) { it.copy(sources = listOf(LibrarySource(source))) }
             val gateway = object : Gateway {
                 override fun call(operation: String, vararg args: Pair<String, Any?>): Any = when (operation) {
@@ -319,13 +441,11 @@ class MediaLibraryTest {
                     "info" -> entry("chosen", source.name, "Folder")
                     "account" -> JSONObject()
                     "starred" -> JSONArray()
-                    "files" -> when (args.toMap()["parent"]) {
-                        "" -> JSONArray().put(entry("chosen", source.name, "Folder"))
-                        "chosen" -> JSONArray().put(entry("nested", "Season", "Folder")).put(entry("film", "North Shore (2024).mkv"))
-                        "nested" -> if (invalid.get()) JSONArray().put("partial") else JSONArray()
-                            .put(entry("one", "Bay S01E02 1080p.mkv")).put(entry("two", "Bay S01E02 720p.mkv"))
-                        else -> JSONArray()
-                    }
+                    "files" -> if (args.toMap()["parent"] == "") JSONArray().put(entry("chosen", source.name, "Folder"))
+                        else {
+                            unsupportedRequests.add("files:${args.toMap()["parent"]}")
+                            error("The library must use the shared directory cache")
+                        }
                     else -> {
                         unsupportedRequests.add(operation)
                         error("Unexpected fixture operation $operation")
@@ -394,11 +514,32 @@ class MediaLibraryTest {
                 toolbar(screen, R.string.library_filter)
                 tap(screen, context.getString(R.string.library_color))
                 tap(screen, context.getString(R.string.library_any_label))
+                fun changeSeasonExclusion() {
+                    toolbar(screen, R.string.library_sources)
+                    tap(screen, source.name)
+                    tap(screen, context.getString(R.string.library_excluded_folders))
+                    val checkbox = context.getString(R.string.library_exclusions_check, "Season")
+                    val save = context.getString(R.string.ui_save)
+                    fun seasonCheck() = WindowInspector.getGlobalWindowViews().asSequence()
+                        .flatMap { it.allViews }.firstOrNull { it.isShown && it.contentDescription?.toString() == checkbox }
+                    wait(screen, "cached Season folder checkbox") { seasonCheck() != null }
+                    screen.onActivity { assertTrue(checkNotNull(seasonCheck()).performClick()) }
+                    screen.onActivity { assertTrue(checkNotNull(control(save)).performClick()) }
+                }
+                changeSeasonExclusion()
+                wait(screen, "excluded child removed from library") {
+                    row(it, "Bay") == null && row(it, "North Shore") != null &&
+                        catalog.read(owner).sources.single().excludedFolderIds == setOf("nested")
+                }
+                changeSeasonExclusion()
+                wait(screen, "reincluded child restored from cache") {
+                    row(it, "Bay") != null && catalog.read(owner).sources.single().excludedFolderIds.isEmpty()
+                }
                 toolbar(screen, R.string.library_sources)
                 tap(screen, source.name)
                 tap(screen, context.getString(R.string.library_follow))
                 wait(screen, "first complete follow baseline") { model.library?.sources?.singleOrNull()?.baseline == true }
-                invalid.set(true)
+                cache("nested", null)
                 screen.onActivity { model.refreshFromUi() }
                 wait(screen, "failed scan keeps the last complete snapshot") {
                     model.library?.incomplete == true && row(it, "Bay") != null && row(it, "North Shore") != null

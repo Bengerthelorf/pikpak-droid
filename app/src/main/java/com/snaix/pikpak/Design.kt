@@ -8,12 +8,14 @@ import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.MimeTypeMap
 import android.widget.LinearLayout
 import androidx.annotation.DrawableRes
 import androidx.appcompat.R as SeslResources
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.AppCompatButton
+import androidx.appcompat.widget.AppCompatImageButton
 import dev.oneuiproject.oneui.R as OneUiIcons
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 
@@ -37,7 +39,7 @@ internal enum class Symbol(@DrawableRes val drawable: Int) {
     GridView(OneUiIcons.drawable.ic_oui_list_grid),
     GroupBy(OneUiIcons.drawable.ic_oui_list_extended),
     FileName(OneUiIcons.drawable.ic_oui_text),
-    FileKind(OneUiIcons.drawable.ic_oui_file_type_etc),
+    FileKind(OneUiIcons.drawable.ic_oui_list_filter),
     FileSize(OneUiIcons.drawable.ic_oui_analyze_storage),
     DateCreated(OneUiIcons.drawable.ic_oui_calendar),
     DateModified(OneUiIcons.drawable.ic_oui_calendar_period_time),
@@ -49,12 +51,14 @@ internal enum class Symbol(@DrawableRes val drawable: Int) {
     FolderFilled(OneUiIcons.drawable.ic_oui_folder),
     @SuppressLint("PrivateResource") // Use the SESL selection indicator.
     Check(SeslResources.drawable.sesl_spinner_icon_check),
-    Video(OneUiIcons.drawable.ic_oui_file_type_video),
+    Video(OneUiIcons.drawable.ic_oui_video_outline),
     Movie(OneUiIcons.drawable.ic_oui_movie),
     Image(OneUiIcons.drawable.ic_oui_image),
-    Audio(OneUiIcons.drawable.ic_oui_file_type_audio),
-    Text(OneUiIcons.drawable.ic_oui_document_outline),
+    Audio(OneUiIcons.drawable.ic_oui_audio_outline),
+    Text(OneUiIcons.drawable.ic_oui_text),
     Document(OneUiIcons.drawable.ic_oui_document_outline),
+    Archive(OneUiIcons.drawable.ic_oui_compressed_outline),
+    Subtitles(OneUiIcons.drawable.ic_oui_live_caption),
     External(OneUiIcons.drawable.ic_oui_open),
     Upload(OneUiIcons.drawable.ic_oui_upload),
     Move(OneUiIcons.drawable.ic_oui_move),
@@ -68,7 +72,7 @@ internal enum class Symbol(@DrawableRes val drawable: Int) {
     Settings(OneUiIcons.drawable.ic_oui_settings_outline),
     Lock(OneUiIcons.drawable.ic_oui_lock_outline),
     Exit(OneUiIcons.drawable.ic_oui_close),
-    Hash(OneUiIcons.drawable.ic_oui_info_outline),
+    Hash(R.drawable.ic_file_hash),
     Empty(OneUiIcons.drawable.ic_oui_folder_outline),
 }
 
@@ -81,6 +85,29 @@ internal val FileCategory.symbol: Symbol get() = when (this) {
     FileCategory.Document -> Symbol.Document
 }
 
+internal val CloudFile.typeSymbol: Symbol get() = when (val kind = category) {
+    FileCategory.Text, FileCategory.Document -> when {
+        subtitleMime(name) != null -> Symbol.Subtitles
+        extension in archiveExtensions -> Symbol.Archive
+        kind == FileCategory.Text -> Symbol.Text
+        // Also describe video containers that are not offered by the in-app player.
+        extension in additionalVideoExtensions -> Symbol.Video
+        else -> when (MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)?.substringBefore('/')) {
+            "audio" -> Symbol.Audio
+            "image" -> Symbol.Image
+            "text" -> Symbol.Text
+            "video" -> Symbol.Video
+            else -> Symbol.Document
+        }
+    }
+    else -> kind.symbol
+}
+
+private val archiveExtensions = setOf(
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
+)
+private val additionalVideoExtensions = setOf("mpeg", "mpg", "m2ts")
+
 internal fun Context.dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
 
 internal val Context.controlTouchSize: Int get() = resources.getDimensionPixelSize(R.dimen.control_touch_size)
@@ -92,6 +119,11 @@ internal fun View.confirmHapticFeedback() {
 
 internal fun Context.icon(symbol: Symbol, color: Int? = null): Drawable? =
     AppCompatResources.getDrawable(this, symbol.drawable)?.mutate()?.apply { if (color != null) setTint(color) }
+
+internal fun Context.borderlessIconButton(symbol: Symbol) = AppCompatImageButton(this).apply {
+    setImageDrawable(icon(symbol))
+    selectableBackground(borderless = true)
+}
 
 internal fun Context.label(value: CharSequence = "", size: Float = 16f, secondary: Boolean = false): AppCompatTextView =
     AppCompatTextView(this).apply {
@@ -130,6 +162,15 @@ internal fun ViewGroup.addFullWidth(child: View) = addView(
 )
 
 internal fun View.showWhen(show: Boolean) { visibility = if (show) View.VISIBLE else View.GONE }
+
+/** Keep the slot stable if the next string uses a taller script fallback. */
+internal fun android.widget.TextView.reserveTextLines(lines: Int) {
+    setLines(lines)
+    ellipsize = android.text.TextUtils.TruncateAt.END
+    val font = paint.fontMetricsInt
+    val height = maxOf(lineHeight, font.bottom - font.top) * lines + paddingTop + paddingBottom + context.dp(3)
+    layoutParams = layoutParams.apply { this.height = height }
+}
 
 internal fun ToolbarLayout.showBackButton(onBack: () -> Unit) {
     showNavigationButtonAsBack = true

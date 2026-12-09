@@ -58,7 +58,6 @@ internal class WidgetLibrary(private val context: Context) {
         val candidates = candidates(profile, saved)
         if (candidates.isEmpty()) return emptyList()
         val bindings = runCatching { ScreenBindings(context).read(owner) }.getOrDefault(emptyMap())
-        val works = saved?.works(bindings).orEmpty()
         val metaTube = if (adultMetadataEnabled(context)) {
             runCatching {
                 val endpoint = MetaTubeConfigStore(context).read()?.endpoint ?: return@runCatching emptyMap()
@@ -69,6 +68,7 @@ internal class WidgetLibrary(private val context: Context) {
         val matches = if (tmdb.hasToken()) {
             runCatching { tmdb.library(owner, tmdbMetadataLanguage(context)) }.getOrNull()
         } else null
+        val works = saved?.works(bindings, matches?.links.orEmpty()).orEmpty()
         val presentation = if (saved != null) LibraryPresentation(
             owner, saved.sources, works, saved.annotations, emptyMap(), incomplete = false,
             tmdb = matches?.works.orEmpty(), tmdbLinks = matches?.links.orEmpty(), tmdbArtwork = matches?.artwork.orEmpty(),

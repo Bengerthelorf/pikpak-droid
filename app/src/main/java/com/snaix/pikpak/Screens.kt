@@ -30,7 +30,6 @@ import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatCheckBox
-import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.SeslProgressBar
@@ -39,6 +38,7 @@ import androidx.core.view.MenuProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -74,6 +74,7 @@ internal class WorkspaceView(
     private val gridLayout get() = listing.grid
     private val layout get() = list.layoutManager as LinearLayoutManager
     private val refresh: SwipeRefreshLayout = root.findViewById(R.id.workspace_refresh)
+    private val workspaceContent: View = root.findViewById(R.id.workspace_content)
     private val paneHost: LinearLayout = root.findViewById(R.id.workspace_panes)
     private val normalRefreshLayout = refresh.layoutParams
     private var savedLightStatusBar: Boolean? = null
@@ -93,15 +94,16 @@ internal class WorkspaceView(
     private val drawer: DrawerNavigationView = root.findViewById(R.id.workspace_drawer)
     private val drawerGroups = DrawerGroups(activity, root, drawer, model)
     private val drawerAccount = DrawerAccountPanel(activity, root, model)
-    private val progress: TextView = root.findViewById(R.id.workspace_busy)
+    private val progress: TextView = root.findViewById<TextView>(R.id.workspace_busy).apply {
+        background = activity.themedCardBackground()
+    }
     private val pathScroll: HorizontalScrollView = root.findViewById(R.id.workspace_path_scroll)
     private val pathBar: LinearLayout = root.findViewById(R.id.workspace_path)
-    // The One UI content column follows the app bar. Its first row sits above the rounded list mask.
-    private val driveProgressRow = root.findViewById<LinearLayout>(dev.oneuiproject.oneui.design.R.id.tbl_main_content_parent)
-        .let { column ->
-            activity.layoutInflater.inflate(R.layout.workspace_drive_progress, column, false).also { column.addView(it, 0) }
-        }
-    private val driveProgress: SeslProgressBar = driveProgressRow.findViewById(R.id.workspace_drive_progress)
+    private val driveProgress: SeslProgressBar = root.findViewById(R.id.workspace_drive_progress)
+    private val libraryScanStatus = LibraryScanStatusView(activity).also {
+        root.findViewById<FrameLayout>(R.id.workspace_status).addView(it,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+    }
     private val scrollPositions = LinkedHashMap<WorkspaceLocation, WorkspaceScroll>(16, 0.75f, true)
     private data class PagePreview(val rows: List<WorkspaceRow>, val spans: Int?, val scrollOffset: Int)
     private val backPreviews = LruCache<WorkspaceLocation, PagePreview>(12)
@@ -305,6 +307,9 @@ internal class WorkspaceView(
         savedVideoQueue = model.savedVideoQueue, watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
         fileReveal = model.fileReveal,
         library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
+        libraryScanProgress = model.libraryScanProgress.takeIf {
+            model.page == Page.Library && model.location.libraryFileId == null
+        },
         libraryFilter = model.libraryCategory to model.libraryLabel,
         libraryRandomSeed = model.libraryRandomSeed.takeIf { model.page == Page.Library },
         libraryTerm = model.libraryTerm.takeIf { model.page == Page.Library }.orEmpty(),
@@ -328,6 +333,13 @@ internal class WorkspaceView(
     private fun render(data: ScreenData) {
         val previousData = latestScreen
         latestScreen = data
+        val scan = data.libraryScanProgress
+        val previousScan = previousData?.libraryScanProgress
+        if (previousData != null && scan != null && previousScan?.phase == scan.phase && scan != previousScan &&
+            previousData.copy(libraryScanProgress = scan) == data) {
+            renderWorkspaceProgress(data)
+            return
+        }
         val location = data.location
         val taskTab = data.taskTab
         val libraryHome = location.libraryBrowse == null && data.libraryFilter == (LibraryCategory.All to null) &&
@@ -414,7 +426,6 @@ internal class WorkspaceView(
         }
         activePresentation = model.presentation
         updateFolderPane(data)
-        val page = location.page
         val section = location.drawerDestination
         drawerGroups.orderPrimaryDestinations(data.startupPage)
         primaryDrawerPages.forEach { (id, destination) ->
@@ -425,23 +436,7 @@ internal class WorkspaceView(
         }
         drawerGroups.select(section)
         refresh.isEnabled = taskTab == null && location.libraryFileId == null
-        val drivePage = page == Page.Files || page == Page.Favorites
-        refresh.isRefreshing = !drivePage && taskTab == null && data.loading
-        if (drivePage && data.error == null && (data.loading || data.scanPending > 0 || data.syncingFolderIndex)) {
-            val completed = data.scanTotal - data.scanPending
-            driveProgress.isIndeterminate = data.loading || data.syncingFolderIndex || completed == 0
-            if (!driveProgress.isIndeterminate) {
-                driveProgress.max = data.scanTotal
-                driveProgress.progress = completed
-            }
-            driveProgress.contentDescription = if (data.searchStatus?.updating == true) activity.getString(R.string.search_index_updating)
-                else if (data.loading) appString(R.string.ui_loading_file_list)
-                else if (data.syncingFolderIndex) appString(R.string.ui_syncing_folder_stats)
-                else appString(R.string.ui_folder_scan_progress, completed, data.scanTotal)
-            driveProgressRow.showWhen(true)
-        } else driveProgressRow.showWhen(false)
-        progress.text = data.busy.orEmpty()
-        progress.showWhen(data.busy != null && data.localTransfers.none { it.status == TransferStatus.Running })
+        renderWorkspaceProgress(data)
         val inSelection = data.selected.isNotEmpty()
         if (inSelection && !root.isActionMode) beginSelection()
         if (!inSelection && root.isActionMode) root.endActionMode()
@@ -475,7 +470,11 @@ internal class WorkspaceView(
         if (location.libraryFileId != null) libraryDetail.updateHeader(list)
         if (lastReveal !== data.fileReveal) {
             lastReveal = data.fileReveal
-            data.fileReveal?.let { pendingScroll = RowAnchor(0, 0, it.id) }
+            data.fileReveal?.let {
+                // The expanded toolbar can cover a revealed row near the bottom of a short list.
+                if (root.isExpandable && root.isExpanded) root.setExpanded(false, false)
+                pendingScroll = RowAnchor(0, 0, it.id)
+            }
         }
         val anchor = pendingScroll ?: keepVisible ?: return
         // The restored route can render once before its directory refresh starts.
@@ -483,6 +482,7 @@ internal class WorkspaceView(
         val waitsForDirectory = location.page == Page.Files && location.search == null
         if (pendingScroll != null && !data.hasDriveListing && (waitsForDirectory || data.loading || data.error != null)) return
         val matchingPosition = when {
+            anchor.shelfKey != null -> items.indexOfFirst { it.libraryShelf?.key == anchor.shelfKey }
             anchor.fileId == null -> -1
             items.getOrNull(anchor.position)?.let { it.fileId == anchor.fileId && it.groupKey == anchor.groupKey } == true ->
                 anchor.position
@@ -490,18 +490,65 @@ internal class WorkspaceView(
             else -> items.indexOfFirst { it.fileId == anchor.fileId }
         }
         if (pendingScroll != null) {
-            if (matchingPosition < 0 && anchor.fileId != null && data.loading) return
+            if (matchingPosition < 0 && (anchor.fileId != null || anchor.shelfKey != null) && data.loading) return
             pendingScroll = null
             if (matchingPosition < 0 && data.fileReveal?.id == anchor.fileId && anchor.fileId != null && data.error == null) {
                 model.notice = activity.getString(R.string.search_item_no_longer_here)
             }
             if (items.isNotEmpty()) {
                 val position = if (matchingPosition >= 0) matchingPosition else anchor.position.coerceAtMost(items.lastIndex)
-                scrollTo(anchor.copy(position = position, fileId = items[position].fileId, groupKey = items[position].groupKey))
+                val row = items[position]
+                scrollTo(anchor.copy(position = position, fileId = row.fileId, groupKey = row.groupKey,
+                    shelfKey = row.libraryShelf?.key))
+            }
+            data.fileReveal?.takeIf { it.id == anchor.fileId }?.let { reveal ->
+                list.postDelayed({ model.clearFileReveal(reveal) }, 2_000L)
             }
         } else if (matchingPosition >= 0 && matchingPosition != anchor.position) {
             scrollTo(anchor.copy(position = matchingPosition))
         }
+    }
+
+    private fun renderWorkspaceProgress(data: ScreenData) {
+        val page = data.location.page
+        val drivePage = page == Page.Files || page == Page.Favorites
+        // Reserve the gap for the drive page so the list stays put when the progress changes.
+        val topSpacing = if (drivePage) activity.dp(6) else 0
+        if (workspaceContent.paddingTop != topSpacing) workspaceContent.updatePadding(top = topSpacing)
+        val scan = data.libraryScanProgress
+        libraryScanStatus.bind(scan)
+        val busy = data.busy
+        progress.showWhen(scan == null && busy != null && data.localTransfers.none { it.status == TransferStatus.Running })
+        if (progress.text != busy.orEmpty()) progress.text = busy.orEmpty()
+        refresh.isRefreshing = scan == null && !drivePage && data.taskTab == null && data.loading
+        if (scan != null) {
+            val total = scan.knownTotal
+            driveProgress.isIndeterminate = total == null
+            if (total != null) {
+                driveProgress.max = total.coerceAtLeast(1)
+                driveProgress.progress = if (total == 0) 1 else scan.filesProcessed.coerceIn(0, total)
+            }
+            driveProgress.contentDescription = activity.getString(scan.phase.title)
+            driveProgress.showWhen(true)
+            return
+        }
+        if (!drivePage || data.error != null || !(data.loading || data.scanPending > 0 || data.syncingFolderIndex)) {
+            driveProgress.showWhen(false)
+            return
+        }
+        val completed = data.scanTotal - data.scanPending
+        driveProgress.isIndeterminate = data.loading || data.syncingFolderIndex || completed == 0
+        if (!driveProgress.isIndeterminate) {
+            driveProgress.max = data.scanTotal
+            driveProgress.progress = completed
+        }
+        driveProgress.contentDescription = when {
+            data.searchStatus?.updating == true -> activity.getString(R.string.search_index_updating)
+            data.loading -> appString(R.string.ui_loading_file_list)
+            data.syncingFolderIndex -> appString(R.string.ui_syncing_folder_stats)
+            else -> appString(R.string.ui_folder_scan_progress, completed, data.scanTotal)
+        }
+        driveProgress.showWhen(true)
     }
 
     private fun taskPanel(): WorkspaceTasks = tasks ?: WorkspaceTasks(
@@ -525,12 +572,13 @@ internal class WorkspaceView(
         requestedAnchor?.takeIf { !onlyFiles || it.fileId != null }?.let { return it }
         val first = layout.findFirstVisibleItemPosition()
         if (first == RecyclerView.NO_POSITION) return null
+        val library = activeLocation?.page == Page.Library
         var fallback: RowAnchor? = null
         for (position in first..layout.findLastVisibleItemPosition()) {
             val view = layout.findViewByPosition(position) ?: continue
             val anchor = RowAnchor(position, layout.getDecoratedTop(view) - list.paddingTop,
-                view.getTag(R.id.workspace_list) as? String, rows.groupKey(position))
-            if ((!onlyFiles && first == 0) || anchor.fileId != null) return anchor
+                view.getTag(R.id.workspace_list) as? String, rows.groupKey(position), rows.shelfKey(position))
+            if ((!onlyFiles && (!library && first == 0 || anchor.shelfKey != null)) || anchor.fileId != null) return anchor
             if (!onlyFiles && fallback == null) fallback = anchor
         }
         return fallback
@@ -675,15 +723,13 @@ internal class WorkspaceView(
                     }
                     if (browse.isNsfwBrowse) {
                         menu.entry(appString(R.string.library_nsfw_actors), Symbol.Person, action = actions.library::filterNsfwActors)
-                        menu.entry(appString(R.string.library_nsfw_tags), Symbol.FileKind, action = actions.library::filterNsfwTags)
+                        menu.entry(appString(R.string.library_nsfw_tags), Symbol.Tag, action = actions.library::filterNsfwTags)
                     }
                     if (browse != null) return
                     menu.entry(appString(R.string.ui_search), Symbol.Search, icon = true, action = actions.library::searchWall)
                     menu.entry(appString(R.string.library_sources), Symbol.Folder, icon = true, action = actions.library::folders)
                     menu.entry(appString(R.string.library_filter), Symbol.ViewOptions, action = actions.library::filters)
-                    menu.entry(appString(R.string.library_collections), Symbol.ListView, action = actions.library::collections)
                     menu.entry(appString(R.string.library_random), Symbol.Video, action = actions.library::randomOptions)
-                    menu.entry(appString(R.string.tmdb_online_title), Symbol.Info, action = actions::libraryOnlineMetadata)
                 } else {
                     if (model.libraryTmdbScope() != null && model.libraryMetaTubeMatch?.automatic != false) {
                         menu.entry(appString(R.string.tmdb_correct_match), Symbol.Rename, action = actions.library::correctTmdbMatch)
@@ -713,6 +759,9 @@ internal class WorkspaceView(
             menu.entry(appString(R.string.batch_history), Symbol.Clock, action = actions.batch::history)
         }
         if (page == Page.Files) menu.entry(appString(R.string.workspace_tabs), Symbol.Folder, action = actions::workspaceTabs)
+        if (page == Page.Files && model.location.search == null) {
+            menu.entry(appString(R.string.drive_file_tree_menu), Symbol.GroupBy, action = actions::showDriveFileTree)
+        }
         if (page == Page.Files) menu.entry(appString(R.string.space_title), Symbol.FileSize, action = actions.driveSpace::open)
         if (page == Page.Files) menu.entry(appString(R.string.duplicate_title), Symbol.Copy, action = actions.duplicates::open)
         if (page != Page.Tasks || model.taskTab == TaskTab.Cloud) {
@@ -1018,7 +1067,7 @@ internal class WorkspaceView(
                             { actions.quickPreview(file) }
                         } else null
                         add(WorkspaceRow(
-                            file.name, icon = file.category.symbol,
+                            file.name, icon = file.typeSymbol,
                             fileId = file.id,
                             revealed = data.fileReveal?.id == file.id,
                             selected = if (data.selected.isEmpty()) null else file.id in data.selected,
@@ -1041,15 +1090,15 @@ internal class WorkspaceView(
                 }
                 if (data.entries.isEmpty() && (!filteredSearch || status?.complete == true) &&
                     (data.hasDriveListing || (data.error == null && !data.loading))) {
-                    val title = when {
+                    val (title, icon) = when {
                         data.searchScope == DriveSearchScope.EntireDrive && status?.complete == false ->
-                            activity.getString(R.string.search_partial_empty)
-                        filteredSearch || data.query.isNotBlank() -> appString(R.string.ui_no_matching_files)
-                        page == Page.Trash -> appString(R.string.ui_trash_empty)
-                        page == Page.Favorites -> appString(R.string.ui_no_favorites)
-                        else -> appString(R.string.ui_no_files)
+                            R.string.search_partial_empty to Symbol.Search
+                        filteredSearch || data.query.isNotBlank() -> R.string.ui_no_matching_files to Symbol.Search
+                        page == Page.Trash -> R.string.ui_trash_empty to Symbol.Trash
+                        page == Page.Favorites -> R.string.ui_no_favorites to Symbol.Star
+                        else -> R.string.ui_no_files to Symbol.Empty
                     }
-                    add(WorkspaceRow(title, icon = Symbol.Empty))
+                    add(WorkspaceRow(appString(title), icon = icon))
                     if (page == Page.Files && data.query.isBlank() && !filteredSearch) {
                         add(WorkspaceRow(appString(R.string.ui_add), icon = Symbol.Plus, action = actions::create))
                     }
@@ -1060,7 +1109,8 @@ internal class WorkspaceView(
                 val work = data.location.libraryFileId
                 if (work == null) addAll(actions.library.rows(data.library, data.libraryFilter, data.loading, data.error,
                     data.showThumbnails, data.libraryRandomSeed, data.libraryTerm, data.location.libraryBrowse, data.libraryBrowseSort,
-                    data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization))
+                    data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization,
+                    scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files))
                 else {
                     val detail = actions.library.detailRows(data.library, work, data.librarySeason, data.libraryEpisodes, data.libraryFormat,
                         data.tmdbDetails, data.libraryMetadataLoading, data.loading, data.showThumbnails, data.metaTubeMatch, data.metaTubeCover)
@@ -1197,7 +1247,10 @@ internal fun watchProgress(position: Long?, duration: Long?): String {
         android.text.format.DateUtils.formatElapsedTime(duration / 1_000))
 }
 
-private data class RowAnchor(val position: Int, val offset: Int, val fileId: String? = null, val groupKey: String? = null)
+private data class RowAnchor(
+    val position: Int, val offset: Int, val fileId: String? = null, val groupKey: String? = null,
+    val shelfKey: String? = null,
+)
 private data class WorkspaceScroll(val anchor: RowAnchor, val toolbarExpanded: Boolean, val grid: Boolean)
 
 private data class ScreenData(
@@ -1231,6 +1284,7 @@ private data class ScreenData(
     val cachedWatchRecords: Boolean,
     val nextWatchPage: String?,
     val library: LibraryPresentation?,
+    val libraryScanProgress: LibraryScanProgress?,
     val libraryFilter: Pair<LibraryCategory, MediaLabel?>,
     val libraryRandomSeed: Long?,
     val libraryTerm: String,
@@ -1332,6 +1386,8 @@ internal class WorkspaceAdapter(
 
     fun groupKey(position: Int) = rows.getOrNull(position)?.groupKey
 
+    fun shelfKey(position: Int) = rows.getOrNull(position)?.libraryShelf?.key
+
     override fun getItemViewType(position: Int) = when {
         isTile(position) -> 1
         rows[position].libraryHero != null -> 2
@@ -1391,14 +1447,8 @@ internal class WorkspaceAdapter(
         private val check = AppCompatCheckBox(context).apply { isClickable = false; isFocusable = false }
         private val checkDrawable = check.buttonDrawable
         private val partialCheckDrawable by lazy { AppCompatResources.getDrawable(context, R.drawable.workspace_check_partial) }
-        private val more = AppCompatImageButton(context).apply {
-            setImageDrawable(context.icon(Symbol.More))
-            selectableBackground(true)
-        }
-        private val drag = AppCompatImageButton(context).apply {
-            setImageDrawable(context.icon(Symbol.Move))
-            selectableBackground(true)
-        }
+        private val more = context.borderlessIconButton(Symbol.More)
+        private val drag = context.borderlessIconButton(Symbol.Move)
         private val divider = View(context).apply {
             setBackgroundColor(context.themeColor(com.google.android.material.R.attr.colorOutlineVariant, 0x14555555))
         }
@@ -1437,7 +1487,7 @@ internal class WorkspaceAdapter(
             title.textSize = if (row.section) 14f else 17f
             title.maxLines = if (row.section) 1 else 2
             title.ellipsize = TextUtils.TruncateAt.END
-            title.setTypeface(null, if (row.section || row.revealed) Typeface.BOLD else Typeface.NORMAL)
+            title.setTypeface(null, if (row.section) Typeface.BOLD else Typeface.NORMAL)
             val description = row.displayDetail()
             detail.text = description.orEmpty()
             detail.showWhen(!description.isNullOrBlank())
@@ -1474,6 +1524,7 @@ internal class WorkspaceAdapter(
             item.isFocusable = row.action != null
             item.setOnLongClickListener(if (row.onLongClick != null) View.OnLongClickListener { row.onLongClick.invoke(); true } else null)
             if (row.action != null) item.selectableBackground() else item.background = null
+            item.isPressed = row.revealed
         }
     }
 }

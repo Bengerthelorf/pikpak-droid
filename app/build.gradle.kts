@@ -73,8 +73,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 39
-        versionName = "0.1.6"
+        versionCode = 40
+        versionName = "0.1.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {
@@ -189,6 +189,10 @@ dependencies {
         // Optional picker modules share an Android namespace. This app uses the system picker.
         exclude(group = "sesl.androidx.picker", module = "picker-app")
         exclude(group = "sesl.androidx.picker", module = "picker-color")
+        // CameraX and ML Kit are only used by One UI's QR scanner, which the app does not expose.
+        exclude(group = "androidx.camera")
+        exclude(group = "com.google.android.gms", module = "play-services-mlkit-barcode-scanning")
+        exclude(group = "com.google.mlkit", module = "barcode-scanning-common")
     }
     implementation("io.github.oneuiproject:icons:1.1.0")
     implementation("androidx.activity:activity:1.13.0")

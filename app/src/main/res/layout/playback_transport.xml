@@ -22,7 +22,7 @@
         android:textColor="@android:color/white"
         android:visibility="gone" />
 
-    <LinearLayout
+    <com.snaix.pikpak.PlaybackTimeline
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -44,14 +44,16 @@
 
         <TextView
             android:id="@id/exo_duration"
-            style="@style/PlaybackTime" />
+            style="@style/PlaybackTime"
+            android:gravity="end|center_vertical" />
         <TextView
             android:id="@+id/playback_unknown_duration"
             style="@style/PlaybackTime"
             android:contentDescription="@string/playback_unknown_duration_description"
+            android:gravity="end|center_vertical"
             android:text="@string/playback_unknown_duration"
             android:visibility="gone" />
-    </LinearLayout>
+    </com.snaix.pikpak.PlaybackTimeline>
 
     <com.snaix.pikpak.PlaybackControlRows
         android:layout_width="match_parent"

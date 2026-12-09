@@ -2911,3 +2911,30 @@ internal class PlaybackControlRows(context: Context, attrs: AttributeSet?) : Lin
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
+
+internal class PlaybackTimeline(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
+    private lateinit var clocks: List<TextView>
+    private val longestClock = elapsedPlaybackTime(35_999_999_000L) // 9999:59:59
+
+    override fun onFinishInflate() {
+        super.onFinishInflate()
+        clocks = listOf(
+            findViewById(androidx.media3.ui.R.id.exo_position),
+            findViewById(androidx.media3.ui.R.id.exo_duration),
+            findViewById(R.id.playback_unknown_duration),
+        )
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val availableWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        // Leave at least half of a narrow timeline for seeking even at large text sizes.
+        val limit = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE
+            else availableWidth / 4
+        // Use font metrics and a multi-day clock, so an episode or source never determines the slot width.
+        val width = clocks.maxOf { clock ->
+            kotlin.math.ceil(clock.paint.measureText(longestClock)).toInt() + clock.compoundPaddingLeft + clock.compoundPaddingRight
+        }.coerceAtMost(limit)
+        clocks.forEach { it.layoutParams.width = width }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}

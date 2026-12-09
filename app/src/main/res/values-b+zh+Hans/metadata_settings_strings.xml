@@ -5,6 +5,13 @@
     <string name="metadata_settings_summary">TMDB 请求语言和自托管 MetaTube 服务</string>
     <string name="metadata_tmdb">TMDB</string>
     <string name="metadata_tmdb_language">TMDB 请求语言</string>
+    <string name="metadata_tmdb_automatic">自动从 TMDB 获取资料</string>
+    <string name="metadata_tmdb_automatic_summary">为电影和剧集获取海报及简介。</string>
+    <string name="metadata_cache_clear">清除影视资料缓存</string>
+    <string name="metadata_cache_clear_question">清除影视资料缓存？</string>
+    <string name="metadata_cache_clear_summary">清除当前账号在 TMDB 和 MetaTube 的海报与详情缓存。配对和连接设置会保留。</string>
+    <string name="metadata_cache_cleared">已清除影视资料缓存</string>
+    <string name="metadata_cache_clear_failed">无法清除影视资料缓存</string>
     <string name="metadata_language_follow_app">跟随应用语言</string>
     <string name="metadata_adult_category">成人影片资料</string>
     <string name="metadata_adult_enabled">启用成人影片资料</string>

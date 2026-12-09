@@ -3,14 +3,15 @@ package com.snaix.pikpak
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
@@ -120,19 +121,14 @@ class AppUpdatesTest {
                             it.findViewById<Button>(R.id.about_version).text.toString())
                         assertTrue(it.findViewById<Button>(R.id.about_check_updates).isShown)
                         assertTrue(it.findViewById<Button>(R.id.about_github).isShown)
+                        val attribution = it.findViewById<TextView>(R.id.about_tmdb_attribution)
+                        assertTrue(attribution.isShown)
+                        assertEquals(
+                            "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                            attribution.text.toString(),
+                        )
                         val toolbar = it.findViewById<ToolbarLayout>(R.id.about_toolbar).toolbar
-                        val action = toolbar.menu.findItem(R.id.about_background_action)
-                        assertEquals(it.getString(R.string.about_background_title), action?.title)
-                        assertTrue(toolbar.menu.performIdentifierAction(R.id.about_background_action, 0))
-                    }
-                    instrument.waitForIdleSync()
-                    page.onActivity {
-                        val choose = WindowInspector.getGlobalWindowViews().first { root ->
-                            root.allViews.filterIsInstance<Button>().any { button ->
-                                button.text.toString() == it.getString(R.string.about_background_choose)
-                            }
-                        }
-                        assertTrue(choose.findViewById<Button>(android.R.id.button2).performClick())
+                        assertEquals(0, toolbar.menu.size())
                     }
                     instrument.waitForIdleSync()
                     page.onActivity {
@@ -162,16 +158,38 @@ class AppUpdatesTest {
     @Test fun manualCheckShowsLiveGitHubResult() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("checkLiveDroidRelease") == "true")
         val intent = Intent(context, AboutActivity::class.java)
+        fun View.centerInWindow(): android.graphics.Point {
+            val location = IntArray(2).also(::getLocationInWindow)
+            return android.graphics.Point(location[0] + width / 2, location[1] + height / 2)
+        }
         launchFixtureActivity(AboutActivity::class.java, intent).use { about ->
-            about.onActivity { assertTrue(it.findViewById<Button>(R.id.about_check_updates).performClick()) }
+            val (entryTop, buttonCenter) = about.onActivity {
+                val button = it.findViewById<Button>(R.id.about_check_updates)
+                val center = button.centerInWindow()
+                assertTrue(button.performClick())
+                it.findViewById<View>(R.id.about_core).windowTop() to center
+            }
             val deadline = SystemClock.elapsedRealtime() + 18_000L
             do {
-                val status = about.onActivity {
-                    it.findViewById<TextView>(R.id.about_update_status).takeIf { view -> view.isShown }?.text?.toString()
+                val result = about.onActivity { activity ->
+                    val button = activity.findViewById<Button>(R.id.about_check_updates)
+                    if (!button.isEnabled || button.alpha < 1f) return@onActivity null
+                    val status = activity.findViewById<TextView>(R.id.about_update_status)
+                    if (status.isShown) return@onActivity status.text.toString()
+                    if (button.text == activity.getString(R.string.app_update_check)) return@onActivity null
+                    val version = activity.installedAppVersion().name.removeSuffix("-test")
+                    assertEquals(activity.getString(R.string.app_update_current, version), button.text.toString())
+                    val center = button.centerInWindow()
+                    assertTrue(kotlin.math.abs(center.x - buttonCenter.x) <= 1)
+                    assertTrue(kotlin.math.abs(center.y - buttonCenter.y) <= 1)
+                    val layout = checkNotNull(button.layout)
+                    assertTrue((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
+                    button.text.toString()
                 }
-                if (status != null) {
-                    assertTrue("Expected a GitHub release version, received: $status",
-                        Regex("""[0-9]+\.[0-9]+\.[0-9]+$""").containsMatchIn(status))
+                if (result != null) {
+                    assertTrue("Expected a GitHub release version, received: $result",
+                        Regex("""[0-9]+\.[0-9]+\.[0-9]+$""").containsMatchIn(result))
+                    assertEquals(entryTop, about.onActivity { it.findViewById<View>(R.id.about_core).windowTop() })
                     return
                 }
                 SystemClock.sleep(100)
@@ -205,9 +223,12 @@ class AppUpdatesTest {
                         val card = DriveActivityCard(live.context).apply { id = live.id }
                         parent.addView(card, index, live.layoutParams)
                         assertFalse(card.heatmap.isShown)
-                        card.showActivity(data)
                     }
                     instrument.waitForIdleSync()
+                    val pendingCoreTop = about.onActivity { it.findViewById<View>(R.id.about_core).windowTop() }
+                    about.onActivity { it.findViewById<DriveActivityCard>(R.id.about_drive_activity).showActivity(data) }
+                    instrument.waitForIdleSync()
+                    assertEquals(pendingCoreTop, about.onActivity { it.findViewById<View>(R.id.about_core).windowTop() })
                     about.onActivity { activity ->
                         val drive = activity.findViewById<DriveActivityCard>(R.id.about_drive_activity)
                         val panel = activity.findViewById<AboutGlassPanel>(R.id.about_glass_panel)
@@ -222,8 +243,14 @@ class AppUpdatesTest {
                         val accent = assertUsesOneUiAccent(heatmap.context)
                         assertEquals(accent, heatmap.tone(4))
                         val button = activity.findViewById<Button>(R.id.about_check_updates)
-                        val fill = (button.background as RippleDrawable).getDrawable(0) as GradientDrawable
-                        assertEquals(accent, fill.color?.getColorForState(button.drawableState, 0))
+                        assertTrue(button.background is RippleDrawable)
+                        val artwork = activity.findViewById<View>(R.id.about_artwork)
+                        val buttonBounds = android.graphics.Rect(0, 0, button.width, button.height)
+                        panel.offsetDescendantRectToMyCoords(button, buttonBounds)
+                        val centerX = if (panel.layoutDirection == View.LAYOUT_DIRECTION_RTL) panel.width / 4 else panel.width * 3 / 4
+                        assertTrue(kotlin.math.abs(buttonBounds.centerX() - centerX) <= 2)
+                        assertTrue(kotlin.math.abs(buttonBounds.centerY() - artwork.height / 2) <= 2)
+                        assertTrue(kotlin.math.abs(artwork.height * 4 - panel.height * 3) <= activity.dp(12))
                         for (linkId in listOf(R.id.about_core, R.id.about_design, R.id.about_github)) {
                             val link = activity.findViewById<Button>(linkId)
                             assertTrue("About link contrast in $mode", ColorUtils.calculateContrast(
@@ -263,31 +290,41 @@ class AppUpdatesTest {
         }
     }
 
-    @Test fun customAboutPhotoPersistsAndCanRestoreTheme() = runBlocking {
-        WorkspaceFixtureApplication(context).use { fixture ->
-            val input = File(fixture.cacheDir, "photo.png")
-            val bitmap = Bitmap.createBitmap(1800, 450, Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(Color.rgb(29, 67, 173))
-            try {
-                input.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            } finally {
-                bitmap.recycle()
-            }
-            val photo = AboutBackdropPhoto(fixture)
-            assertNull(photo.load())
-            photo.save(Uri.fromFile(input)).recycle()
-            val restored = checkNotNull(AboutBackdropPhoto(fixture).load())
-            try {
-                assertTrue(restored.width in 900..1440)
-                assertEquals(4f, restored.width.toFloat() / restored.height, .03f)
-                val pixel = restored.getPixel(10, 10)
-                assertTrue(Color.blue(pixel) > Color.red(pixel) * 4)
-            } finally {
-                restored.recycle()
-            }
-            photo.clear()
-            assertNull(AboutBackdropPhoto(fixture).load())
-            assertTrue(input.isFile)
+    @Test fun aboutButterflyPlaysTheReferenceFramesForwardAndBack() {
+        val frames = BitmapFactory.decodeResource(context.resources, R.drawable.about_butterfly_frames)
+        try {
+            assertEquals(1280, frames.width)
+            assertEquals(900, frames.height)
+            assertEquals(0, AboutButterflyBackdrop.frameAt(0))
+            assertEquals(39, AboutButterflyBackdrop.frameAt(2600))
+            assertEquals(78, AboutButterflyBackdrop.frameAt(5200))
+            assertEquals(39, AboutButterflyBackdrop.frameAt(7800))
+            assertEquals(0, AboutButterflyBackdrop.frameAt(10400))
+            val first = IntArray(160 * 90)
+            val open = IntArray(first.size)
+            frames.getPixels(first, 0, 160, 0, 0, 160, 90)
+            frames.getPixels(open, 0, 160, 7 * 160, 4 * 90, 160, 90)
+            assertTrue(first.indices.count { first[it] != open[it] } > first.size / 4)
+        } finally {
+            frames.recycle()
+        }
+    }
+
+    @Test fun aboutButterflyPosterUsesTheResolvedPalette() {
+        val themed = ContextThemeWrapper(context, R.style.AppTheme)
+        val accent = themed.getColor(R.color.app_accent)
+        val palette = AboutButterflyBackdrop.Palette.from(themed)
+        assertEquals(ColorUtils.blendARGB(Color.BLACK, accent, .38f), palette.shadow)
+        assertEquals(ColorUtils.blendARGB(accent, Color.WHITE, .97f), palette.paper)
+        val frames = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888)
+        frames.eraseColor(Color.WHITE)
+        val poster = AboutButterflyBackdrop(frames, palette).poster
+        try {
+            val expected = ColorUtils.blendARGB(palette.high, palette.paper, .86f - .12f * (.5f / 90) / .42f)
+            assertEquals(expected, poster.getPixel(0, 0))
+        } finally {
+            poster.recycle()
+            frames.recycle()
         }
     }
 
@@ -308,8 +345,6 @@ class AppUpdatesTest {
             (it.findViewById<AboutGlassPanel>(R.id.about_glass_panel).background as AboutGlassSurface).driftX
         }
         await("The hardware glass background did not move") { _, glass -> glass.driftX != initialDrift }
-        val flat = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(117, 122, 125)) }
-        val normalSpacing = fluteRidges(page, flat)
         val downTime = SystemClock.uptimeMillis()
         fun touch(action: Int, x: Float, y: Float) = page.onActivity { activity ->
             val artwork = activity.findViewById<View>(R.id.about_artwork)
@@ -325,18 +360,12 @@ class AppUpdatesTest {
             }
         }
         touch(MotionEvent.ACTION_DOWN, .22f, .55f)
-        await("A press did not activate flute compression") { _, glass -> glass.pressure > .96f }
+        await("A press did not activate the liquid-glass highlight") { _, glass -> glass.pressure > .96f }
         touch(MotionEvent.ACTION_MOVE, .78f, .55f)
         assertTrue(sample { activity, glass ->
             glass.touchX > activity.findViewById<View>(R.id.about_glass_panel).width * .7f
         })
         if (captureEnabled) captureAbout(page, "qa-about-glass-pressed.png")
-        val compressed = fluteRidges(page, flat)
-        assertTrue("Press should increase the ridge count from ${normalSpacing.first.size} to ${compressed.first.size}",
-            compressed.first.size > normalSpacing.first.size)
-        assertEquals("Pressed ridges must line up at different heights", compressed.first.size, compressed.second.size)
-        assertTrue("Pressed ridges shifted laterally between rows: $compressed", compressed.first.zip(compressed.second)
-            .all { (top, bottom) -> kotlin.math.abs(top - bottom) <= 2 })
         touch(MotionEvent.ACTION_MOVE, .78f, .12f)
         assertTrue(page.onActivity { it.findViewById<NestedScrollView>(R.id.about_scroll).scrollY > 0 })
         touch(MotionEvent.ACTION_UP, .78f, .12f)
@@ -344,35 +373,7 @@ class AppUpdatesTest {
         await("The glass did not settle") { _, glass -> glass.pressure == 0f }
     }
 
-    private fun fluteRidges(page: FixtureActivity<AboutActivity>, flat: Bitmap): Pair<List<Int>, List<Int>> {
-        page.onActivity { it.findViewById<AboutGlassPanel>(R.id.about_glass_panel).setPhoto(flat) }
-        try {
-            val window = copyAbout(page)
-            try {
-                val rows = page.onActivity {
-                    val art = it.findViewById<View>(R.id.about_artwork)
-                    val location = IntArray(2).also(art::getLocationInWindow)
-                    val region = (location[0] + (art.width * .67f).toInt())..(location[0] + (art.width * .93f).toInt())
-                    val upper = location[1] + (art.height * .22f).toInt()
-                    val lower = location[1] + (art.height * .74f).toInt()
-                    region to (upper to lower)
-                }
-                fun peaks(y: Int): List<Int> {
-                    fun luminance(x: Int) = Color.red(window.getPixel(x, y))
-                    return rows.first.filter { x ->
-                        val value = luminance(x)
-                        value >= luminance(x - 1) && value > luminance(x + 1) &&
-                            value - minOf(luminance(x - 4), luminance(x + 4)) >= 5
-                    }
-                }
-                return peaks(rows.second.first) to peaks(rows.second.second)
-            } finally {
-                window.recycle()
-            }
-        } finally {
-            page.onActivity { it.findViewById<AboutGlassPanel>(R.id.about_glass_panel).setPhoto(null) }
-        }
-    }
+    private fun View.windowTop(): Int = IntArray(2).also(::getLocationInWindow)[1]
 
     private val captureEnabled get() = InstrumentationRegistry.getArguments().getString("captureAboutHeatmap") == "true"
 

@@ -3,14 +3,17 @@ package com.snaix.pikpak
 import android.annotation.SuppressLint
 import android.content.Context
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.R as Sesl
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -31,6 +34,11 @@ internal sealed interface CloudFolderSelection {
         val confirm: (Folder) -> Unit,
     ) : CloudFolderSelection
     class Subtitle(val choose: (CloudFile) -> Unit) : CloudFolderSelection
+    class Exclusions(
+        val root: Folder,
+        val excluded: Set<String>,
+        val save: (Set<String>) -> Unit,
+    ) : CloudFolderSelection
 }
 
 internal class CloudFolderPicker(
@@ -45,12 +53,29 @@ internal class CloudFolderPicker(
     private val builder = AlertDialog.Builder(activity)
     private val context = builder.context
     private val destination = selection as? CloudFolderSelection.Destination
-    private val path = mutableListOf(Folder("", context.getString(R.string.ui_cloud_drive))).apply {
-        addAll(initialPath.filter { it.id.isNotEmpty() }.distinctBy(Folder::id))
+    private val exclusions = selection as? CloudFolderSelection.Exclusions
+    private val root = exclusions?.root ?: Folder("", context.getString(R.string.ui_cloud_drive))
+    private val initialExclusions = exclusions?.excluded.orEmpty().filter { it.isNotBlank() && it != root.id }.toSet()
+    private val excluded = initialExclusions.toMutableSet()
+    private val path = mutableListOf(root).apply {
+        if (exclusions == null) addAll(initialPath.filter { it.id.isNotEmpty() }.distinctBy(Folder::id))
     }
     private val navigation = FolderPathBar(context, ::goUp)
     private val status = LoadingMessage(context)
-    private val rows = CloudFolderRows(context, selection is CloudFolderSelection.Subtitle)
+    private val exclusionSummary = exclusions?.let {
+        context.label(size = 14f, secondary = true).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+    }
+    private val exclusionRetry = exclusions?.let {
+        context.button(context.getString(R.string.ui_retry)) { showDirectory() }.apply { showWhen(false) }
+    }
+    private val rows = CloudFolderRows(
+        context, selection is CloudFolderSelection.Subtitle,
+        exclusion = exclusions?.let { { id -> inheritedExclusion() || id in excluded } },
+        exclusionEditable = { !inheritedExclusion() },
+        toggleExclusion = ::toggleExclusion,
+    )
     private data class FolderPosition(val index: Int, val top: Int, val fileId: String?)
 
     private val positions = mutableMapOf<String, FolderPosition>()
@@ -67,14 +92,17 @@ internal class CloudFolderPicker(
         override fun onDestroy(owner: LifecycleOwner) = dialog.dismiss()
     }
 
-    val dialog: AlertDialog = builder.setTitle(title)
+    val dialog: AlertDialog = builder.apply {
+        if (exclusions != null) setNeutralButton(R.string.library_exclusions_clear, null)
+    }.setTitle(title)
         .setAdapter(rows, null)
         .setNegativeButton(R.string.ui_cancel, null)
-        .setPositiveButton(R.string.ui_retry, null)
+        .setPositiveButton(if (exclusions == null) R.string.ui_retry else R.string.ui_save, null)
         .create().apply {
             setOnShowListener {
                 val header = buildList {
                     add(navigation)
+                    exclusionSummary?.let { add(it) }
                     destination?.search?.let { find ->
                         add(context.button(context.getString(R.string.folder_target_search)) {
                             if (accountMatches()) find(path.drop(1))
@@ -86,6 +114,7 @@ internal class CloudFolderPicker(
                         })
                     }
                     add(status)
+                    exclusionRetry?.let { add(it) }
                 }
                 listView.addHeaderView(context.dialogForm(header), null, false)
                 listView.setOnItemClickListener { parent, _, position, _ ->
@@ -93,6 +122,13 @@ internal class CloudFolderPicker(
                     if (accountMatches()) openItem(file)
                 }
                 onBackPressedDispatcher.addCallback(this, back)
+                if (exclusions != null) getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    if (accountMatches()) {
+                        excluded.clear()
+                        rows.notifyDataSetChanged()
+                        showExclusionActions()
+                    }
+                }
                 activity.lifecycle.addObserver(lifecycleObserver)
                 showDirectory()
             }
@@ -124,6 +160,33 @@ internal class CloudFolderPicker(
         }
     }
 
+    private fun inheritedExclusion() = exclusions != null && path.any { it.id in excluded }
+
+    private fun toggleExclusion(id: String) {
+        if (!accountMatches() || inheritedExclusion()) return
+        if (!excluded.add(id)) excluded.remove(id)
+        rows.notifyDataSetChanged()
+        showExclusionActions()
+    }
+
+    private fun showExclusionActions() {
+        val selection = exclusions ?: return
+        val count = context.resources.getQuantityString(R.plurals.library_excluded_folder_count, excluded.size, excluded.size)
+        exclusionSummary?.text = if (inheritedExclusion()) context.getString(R.string.library_exclusions_inherited)
+            else context.getString(R.string.library_exclusions_summary, count)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = excluded.isNotEmpty()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+            isEnabled = excluded != initialExclusions
+            setOnClickListener {
+                if (accountMatches() && excluded != initialExclusions) {
+                    val result = excluded.toSet()
+                    dialog.dismiss()
+                    selection.save(result)
+                }
+            }
+        }
+    }
+
     private fun showDirectory() {
         load?.cancel()
         if (!accountMatches()) return
@@ -139,9 +202,11 @@ internal class CloudFolderPicker(
             visibleFolder = id
         }
         status.display(context.getString(R.string.ui_loading_folder), loading = true)
+        exclusionRetry?.showWhen(false)
         updateAction(ready = false)
         fun List<CloudFile>.visibleEntries() = filter {
-            it.id.isNotBlank() && it.id !in ignored && (it.folder || destination == null && subtitleMime(it.name) != null)
+            it.id.isNotBlank() && it.id !in ignored &&
+                (it.folder || selection is CloudFolderSelection.Subtitle && subtitleMime(it.name) != null)
         }.sortedWith(compareByDescending<CloudFile> { it.folder }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         load = activity.lifecycleScope.launch {
             val cached = launch {
@@ -159,7 +224,8 @@ internal class CloudFolderPicker(
                 cached.cancel()
                 if (!accountMatches()) return@launch
                 replaceRows(files)
-                val emptyText = if (destination == null) R.string.subtitle_picker_empty else R.string.ui_no_child_folders
+                val emptyText = if (selection is CloudFolderSelection.Subtitle) R.string.subtitle_picker_empty
+                    else R.string.ui_no_child_folders
                 status.display(if (files.isEmpty()) context.getString(emptyText) else null)
                 updateAction(ready = true)
             } catch (cancel: CancellationException) {
@@ -167,6 +233,7 @@ internal class CloudFolderPicker(
             } catch (error: Exception) {
                 if (!accountMatches()) return@launch
                 status.display(error.localizedMessage?.takeIf(String::isNotBlank) ?: context.getString(R.string.ui_load_failed))
+                exclusionRetry?.showWhen(true)
                 updateAction(ready = false, retry = true)
             }
         }
@@ -193,6 +260,10 @@ internal class CloudFolderPicker(
     }
 
     private fun updateAction(ready: Boolean, retry: Boolean = false) {
+        if (exclusions != null) {
+            showExclusionActions()
+            return
+        }
         val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         button.showWhen(retry || destination != null)
         button.isEnabled = retry || ready
@@ -220,9 +291,16 @@ internal fun showCloudSubtitlePicker(
     readFolder, readCachedFolder, isCurrentAccount, initialPath,
 ).dialog.also(AlertDialog::show)
 
-private class CloudFolderRows(private val context: Context, private val disambiguate: Boolean) : BaseAdapter() {
+private class CloudFolderRows(
+    private val context: Context,
+    private val disambiguate: Boolean,
+    private val exclusion: ((String) -> Boolean)? = null,
+    private val exclusionEditable: () -> Boolean = { true },
+    private val toggleExclusion: (String) -> Unit = {},
+) : BaseAdapter() {
     private var files: List<CloudFile> = emptyList()
     private var labels = emptyArray<String>()
+    private class ExclusionRow(val label: TextView, val check: AppCompatCheckBox)
 
     fun replace(items: List<CloudFile>) {
         files = items
@@ -237,21 +315,39 @@ private class CloudFolderRows(private val context: Context, private val disambig
 
     @SuppressLint("PrivateResource") // Use the row supplied by SESL for dialog lists.
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-        val row = convertView as? TextView ?: LayoutInflater.from(context)
-            .inflate(Sesl.layout.sesl_select_dialog_item, parent, false) as TextView
+        fun newLabel() = LayoutInflater.from(context).inflate(Sesl.layout.sesl_select_dialog_item, parent, false) as TextView
+        val view = convertView ?: if (exclusion == null) newLabel() else context.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val label = newLabel()
+            val check = AppCompatCheckBox(context).apply {
+                isFocusable = false
+                isFocusableInTouchMode = false
+            }
+            addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(check, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
+            tag = ExclusionRow(label, check)
+        }
+        val holder = view.tag as? ExclusionRow
+        val row = holder?.label ?: view as TextView
         val file = files[position]
+        if (holder != null && exclusion != null) holder.check.apply {
+            isChecked = exclusion(file.id)
+            isEnabled = exclusionEditable()
+            contentDescription = context.getString(R.string.library_exclusions_check, file.name)
+            setOnClickListener { toggleExclusion(file.id) }
+        }
         row.text = labels[position]
         row.setSingleLine(false)
         row.maxLines = 2
         row.ellipsize = TextUtils.TruncateAt.END
         row.compoundDrawablePadding = context.dp(12)
-        val leading = context.icon(if (file.folder) Symbol.Folder else Symbol.Text, row.currentTextColor)
+        val leading = context.icon(file.typeSymbol, row.currentTextColor)
             ?.apply { setBounds(0, 0, context.dp(22), context.dp(22)) }
         val trailing = if (file.folder) context.icon(Symbol.ChevronEnd, row.currentTextColor)?.apply {
             isAutoMirrored = true
             setBounds(0, 0, context.dp(20), context.dp(20))
         } else null
         row.setCompoundDrawablesRelative(leading, null, trailing, null)
-        return row
+        return view
     }
 }

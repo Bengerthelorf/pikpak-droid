@@ -1,5 +1,6 @@
 package com.snaix.pikpak
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -13,6 +14,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -81,6 +83,8 @@ internal class LibraryWorkHeroHolder(
         addFullWidth(subtitle)
     }
     private val frame = object : FrameLayout(context) {
+        private val heightMotion = HeroHeightMotion(this)
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = MeasureSpec.getSize(widthMeasureSpec)
             caption.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
@@ -92,7 +96,8 @@ internal class LibraryWorkHeroHolder(
                 headerArtworkType == TmdbArt.Poster -> (width * 4 / 3).coerceIn(context.dp(360), context.dp(520))
                 else -> (width * 5 / 6).coerceIn(context.dp(300), context.dp(340))
             }
-            val height = maxOf(preferred, caption.measuredHeight + topInset + context.controlTouchSize + context.dp(14))
+            val minimum = caption.measuredHeight + topInset + context.controlTouchSize + context.dp(14)
+            val height = heightMotion.resolve(width, maxOf(preferred, minimum))
             // Leave room for the caption below the widescreen image instead of zooming a
             // landscape backdrop all the way to the bottom of a tall portrait hero.
             val artworkHeight = if (headerArtworkType == TmdbArt.Backdrop) minOf(height, width * 7 / 10) else height
@@ -136,6 +141,16 @@ internal class LibraryWorkHeroHolder(
         chipSpacingHorizontal = context.dp(6)
         chipSpacingVertical = context.dp(5)
     }
+    private val formatArea = object : FrameLayout(context) {
+        private val heightMotion = HeroHeightMotion(this)
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            setMeasuredDimension(measuredWidth, heightMotion.resolve(measuredWidth, measuredHeight))
+        }
+    }.apply {
+        addView(formats, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
     private val seasons = context.row()
     private val seasonStrip = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
@@ -148,7 +163,7 @@ internal class LibraryWorkHeroHolder(
         setPadding(context.dp(16), context.dp(6), context.dp(16), context.dp(4))
         addFullWidth(play)
         addView(resume, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(7) })
-        addView(formats, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
+        addFullWidth(formatArea)
         addView(seasonStrip, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(7) })
     }
 
@@ -196,9 +211,9 @@ internal class LibraryWorkHeroHolder(
         if (duration != null) progress.progress = libraryProgressValue(position, duration)
         resumeTime.text = if (duration == null) context.getString(R.string.library_resume_at, elapsedPlaybackTime(position))
             else context.getString(R.string.library_resume_with_duration, elapsedPlaybackTime(position), elapsedPlaybackTime(duration))
-        formats.showWhen(info.formats.isNotEmpty())
         if (currentFormats != info.formats) {
             currentFormats = info.formats
+            formatArea.setPadding(0, if (info.formats.isEmpty()) 0 else context.dp(10), 0, 0)
             formats.removeAllViews()
             info.formats.forEach { format ->
                 formats.addView(context.label(format, 12f).apply {
@@ -233,6 +248,55 @@ internal class LibraryWorkHeroHolder(
     fun recycle() {
         artwork.bind(null)
         alternateArtwork.setImageDrawable(null)
+    }
+}
+
+/** Animate the measured height so the other rows in the list also move gradually. */
+private class HeroHeightMotion(private val view: View) : View.OnAttachStateChangeListener {
+    private var width = -1
+    private var target = 0
+    private var height = 0
+    private var animator: ValueAnimator? = null
+    private val start = Runnable {
+        animator?.cancel()
+        animator = ValueAnimator.ofInt(height, target).apply {
+            duration = 240
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                height = it.animatedValue as Int
+                view.requestLayout()
+            }
+            start()
+        }
+    }
+
+    init { view.addOnAttachStateChangeListener(this) }
+
+    fun resolve(newWidth: Int, newHeight: Int): Int {
+        if (width != newWidth || !view.isLaidOut || !view.isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) {
+            stop()
+            width = newWidth
+            target = newHeight
+            height = newHeight
+        } else if (target != newHeight) {
+            target = newHeight
+            view.removeCallbacks(start)
+            view.postOnAnimation(start)
+        }
+        return height
+    }
+
+    private fun stop() {
+        view.removeCallbacks(start)
+        animator?.cancel()
+        animator = null
+    }
+
+    override fun onViewAttachedToWindow(view: View) = Unit
+
+    override fun onViewDetachedFromWindow(view: View) {
+        stop()
+        width = -1
     }
 }
 

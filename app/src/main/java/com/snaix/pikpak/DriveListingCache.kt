@@ -16,13 +16,28 @@ internal data class CachedSearchDirectory(val folders: List<String>, val matches
 /** Complete child listings only. A missing snapshot differs from a known empty folder. */
 internal class DriveListingCache(context: Context) {
     private val directory = File(context.cacheDir, "drive-listings-v1")
+    private val indexRefreshes = context.getSharedPreferences("drive-listing-index", Context.MODE_PRIVATE)
 
-    fun beginRead(): Long = sequence.incrementAndGet()
+    data class ReadTicket(val sequence: Long, val startedAt: Long)
 
-    fun read(owner: String, parent: String, favorites: Boolean = false): List<CloudFile>? {
+    fun beginRead() = ReadTicket(sequence.incrementAndGet(), System.currentTimeMillis())
+
+    fun indexRefreshed(owner: String, startedAt: Long) = synchronized(indexRefreshLock) {
+        val key = digestKey(owner)
+        if (startedAt > indexRefreshes.getLong(key, 0)) indexRefreshes.edit().putLong(key, startedAt).apply()
+    }
+
+    /** A successful folder visit takes precedence until a newer native index refresh. */
+    fun readAfterIndex(owner: String, parent: String): List<CloudFile>? =
+        read(owner, parent, minStartedAt = indexRefreshes.getLong(digestKey(owner), 1L))
+
+    fun read(owner: String, parent: String, favorites: Boolean = false): List<CloudFile>? =
+        read(owner, parent, favorites, minStartedAt = 0)
+
+    private fun read(owner: String, parent: String, favorites: Boolean = false, minStartedAt: Long): List<CloudFile>? {
         if (owner.isBlank()) return null
         val files = mutableListOf<CloudFile>()
-        val valid = readRows(snapshot(owner, parent, favorites), touch = true) { record, bytes ->
+        val valid = readRows(snapshot(owner, parent, favorites), touch = true, minStartedAt = minStartedAt) { record, bytes ->
             files += CloudFile.from(record).copy(bytes = bytes)
         }
         return if (valid) files else null
@@ -76,11 +91,13 @@ internal class DriveListingCache(context: Context) {
         return file.parentId?.takeIf { it.isEmpty() || it in folders }?.let(::path)
     }
 
-    private inline fun readRows(file: File, touch: Boolean, visit: (JSONObject, Long) -> Unit): Boolean =
+    private inline fun readRows(file: File, touch: Boolean, minStartedAt: Long = 0, visit: (JSONObject, Long) -> Unit): Boolean =
         synchronized(lockFor(file)) {
             try {
                 AtomicFile(file).openRead().bufferedReader().use { reader ->
-                    val count = JSONArray(reader.readLine() ?: throw EOFException()).getInt(2)
+                    val header = JSONArray(reader.readLine() ?: throw EOFException())
+                    if (header.optLong(3) < minStartedAt) return@synchronized false
+                    val count = header.getInt(2)
                     if (count < 0) throw IOException("Invalid cached listing length")
                     repeat(count) {
                         val record = JSONObject(reader.readLine() ?: throw EOFException())
@@ -98,19 +115,19 @@ internal class DriveListingCache(context: Context) {
         }
 
     /** ticket is taken when the remote request starts, so a slow warmup cannot roll back a newer listing. */
-    fun write(owner: String, parent: String, files: List<CloudFile>?, ticket: Long, favorites: Boolean = false): Boolean {
+    fun write(owner: String, parent: String, files: List<CloudFile>?, ticket: ReadTicket, favorites: Boolean = false): Boolean {
         if (owner.isBlank()) return false
         val file = snapshot(owner, parent, favorites)
         synchronized(lockFor(file)) {
             val atomic = AtomicFile(file)
             try {
-                if (hasNewerSnapshot(atomic, ticket)) return false
+                if (hasNewerSnapshot(atomic, ticket.sequence)) return false
                 val out = atomic.startWrite()
                 try {
                     // One JSON record per line avoids constructing a second in-memory copy of a large directory.
                     val writer = out.bufferedWriter()
                     // A tombstone also prevents an older in-flight fetch from restoring invalidated rows.
-                    writer.appendLine(JSONArray().put(process).put(ticket).put(files?.size ?: -1).toString())
+                    writer.appendLine(JSONArray().put(process).put(ticket.sequence).put(files?.size ?: -1).put(ticket.startedAt).toString())
                     for (entry in files.orEmpty()) {
                         writer.appendLine(entry.listingJson().toString())
                     }
@@ -144,9 +161,21 @@ internal class DriveListingCache(context: Context) {
     companion object {
         private val sequence = AtomicLong()
         private val process = UUID.randomUUID().toString()
+        private val indexRefreshLock = Any()
         private val locks = Array(16) { Any() }
         private fun lockFor(file: File) = locks[(file.hashCode() and Int.MAX_VALUE) % locks.size]
     }
+}
+
+internal fun Gateway.syncDriveIndex(
+    cache: DriveListingCache,
+    owner: String?,
+    scan: String,
+    reportUnavailable: Boolean,
+) {
+    val startedAt = System.currentTimeMillis()
+    call("folder_index_sync", "scan" to scan, "report_unavailable" to reportUnavailable)
+    if (owner != null && supportsCachedDriveListing) cache.indexRefreshed(owner, startedAt)
 }
 
 internal fun CloudFile.listingJson(): JSONObject = JSONObject().put("id", id).put("name", name)

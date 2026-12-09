@@ -307,6 +307,156 @@ class TmdbLibraryTest {
     }
 
     @Test
+    fun tvMatchVerifiesTheEnglishFileTitleAndKeepsTheRequestedLanguage() = runBlocking {
+        val query = TmdbQuery(TmdbKind.Tv, "Perfect Crown", 2026)
+        val localized = JSONObject("""{"id":278573,"name":"21世紀大君夫人","original_name":"21세기 대군부인","first_air_date":"2026-04-10","poster_path":"/zh.jpg"}""")
+        val english = JSONObject(localized.toString()).put("name", "Perfect Crown").put("poster_path", "/en.jpg")
+        val token = "synthetic-token-for-tests-only-00000000"
+        suspend fun find(results: List<JSONObject>, pages: Int = 1): TmdbWork? {
+            val requests = mutableListOf<String>()
+            val client = TmdbClient { url, _, _ ->
+                assertEquals("/3/search/tv", url.path)
+                val request = Uri.parse(url.toString())
+                assertEquals("2026", request.getQueryParameter("first_air_date_year"))
+                assertEquals(query.title, request.getQueryParameter("query"))
+                val language = checkNotNull(request.getQueryParameter("language"))
+                requests += language
+                when (language) {
+                    "zh-TW" -> JSONObject().put("results", JSONArray().put(localized))
+                    "en-US" -> JSONObject().put("results", JSONArray(results)).put("total_pages", pages)
+                    else -> error("Unexpected language")
+                }.toString().encodeToByteArray()
+            }
+            val result = client.match(token, query, "zh-TW")
+            assertEquals(listOf("zh-TW", "en-US"), requests)
+            return result
+        }
+        val match = checkNotNull(find(listOf(english)))
+        assertEquals(TmdbIdentity(TmdbKind.Tv, 278573), match.identity)
+        assertEquals("21世紀大君夫人", match.title)
+        assertEquals("/zh.jpg", match.poster)
+        assertEquals(null, find(listOf(english, JSONObject(english.toString()).put("id", 20))))
+        assertEquals(null, find(listOf(JSONObject(english.toString()).put("id", 20))))
+        assertEquals(null, find(listOf(JSONObject(english.toString()).put("first_air_date", "2025-01-01"))))
+        assertEquals(null, find(listOf(english), pages = 2))
+    }
+
+    @Test
+    fun movieMatchPreservesLocalizedArtworkAndVerifiesAnAlternateReleaseYear() = runBlocking {
+        val token = "synthetic-token-for-tests-only-00000000"
+        val evangelion = TmdbQuery(TmdbKind.Movie, "Evangelion 1.0 You Are (Not) Alone", 2007)
+        val client = TmdbClient { url, _, _ ->
+            assertEquals("/3/search/movie", url.path)
+            val request = Uri.parse(url.toString())
+            assertEquals("2007", request.getQueryParameter("primary_release_year"))
+            val title = if (request.getQueryParameter("language") == "zh-TW") "福音戰士新劇場版：序"
+                else "Evangelion: 1.0 You Are (Not) Alone"
+            """{"results":[{"id":15137,"title":"$title","original_title":"ヱヴァンゲリヲン新劇場版：序","release_date":"2007-09-01","poster_path":"/cover.jpg"}]}"""
+                .encodeToByteArray()
+        }
+        assertEquals("福音戰士新劇場版：序", client.match(token, evangelion, "zh-TW")?.title)
+
+        val perfectBlue = TmdbQuery(TmdbKind.Movie, "Perfect Blue", 1997)
+        suspend fun find(date: String): TmdbWork? {
+            val requests = mutableListOf<Pair<String?, String?>>()
+            val releaseClient = TmdbClient { url, _, _ ->
+                val request = Uri.parse(url.toString())
+                val primaryYear = request.getQueryParameter("primary_release_year")
+                val anyYear = request.getQueryParameter("year")
+                requests += primaryYear to anyYear
+                when {
+                    url.path == "/3/movie/10494/release_dates" ->
+                        """{"results":[{"iso_3166_1":"CA","release_dates":[{"release_date":"$date"}]}]}"""
+                    primaryYear == "1997" -> """{"results":[]}"""
+                    anyYear == "1997" ->
+                        """{"results":[{"id":10494,"title":"藍色恐懼","original_title":"PERFECT BLUE","release_date":"1998-02-28","poster_path":"/cover.jpg"}]}"""
+                    else -> error("Unexpected movie match request")
+                }.encodeToByteArray()
+            }
+            val match = releaseClient.match(token, perfectBlue, "zh-TW")
+            assertEquals(listOf("1997" to null, null to "1997", null to null), requests)
+            return match
+        }
+        assertEquals(10494, find("1997-08-05T00:00:00.000Z")?.id)
+        assertEquals(null, find("1998-02-28T00:00:00.000Z"))
+    }
+
+    @Test
+    fun tvMatchUsesExplicitSeasonEvidenceForSameNameAndYearCandidates() = runBlocking {
+        val token = "synthetic-token-for-tests-only-00000000"
+        val query = TmdbQuery(TmdbKind.Tv, "GARO", 2005, mapOf(0 to 2, 1 to 25))
+        val client = TmdbClient { url, _, _ ->
+            val tv = { id: Int, title: String ->
+                JSONObject().put("id", id).put("name", title).put("original_name", "牙狼＜GARO＞")
+                    .put("first_air_date", "2005-10-07").put("poster_path", "/cover.jpg")
+            }
+            when (url.path) {
+                "/3/search/tv" -> {
+                    val title = if (Uri.parse(url.toString()).getQueryParameter("language") == "en-US") "GARO" else "牙狼"
+                    JSONObject().put("results", JSONArray(listOf(tv(1941, title), tv(300050, title)))).toString()
+                }
+                "/3/tv/1941" ->
+                    """{"seasons":[{"season_number":0,"episode_count":8},{"season_number":1,"episode_count":25}]}"""
+                "/3/tv/300050" -> """{"seasons":[{"season_number":1,"episode_count":25}]}"""
+                else -> error("Unexpected TV match request")
+            }.encodeToByteArray()
+        }
+        val match = checkNotNull(client.match(token, query, "zh-TW"))
+        assertEquals("牙狼", match.title)
+        assertEquals(1941, match.id)
+        assertEquals(null, client.match(token, query.copy(seasonEpisodes = mapOf(1 to 25)), "zh-TW"))
+        assertEquals(null, client.match(token, query.copy(seasonEpisodes = mapOf(0 to 9)), "zh-TW"))
+    }
+
+    @Test
+    fun seasonEvidenceRepairsTheOldAutomaticRookieCopsLinkAndPreservesManualLinks() = runBlocking {
+        val token = "synthetic-token-for-tests-only-00000000"
+        val query = TmdbQuery(TmdbKind.Tv, "Rookie Cops", 2022, mapOf(1 to 16))
+        val wrong = TmdbWork(239911, TmdbKind.Tv, "Rookie Cops", 2022, "", "/wrong.jpg")
+        val client = TmdbClient { url, _, _ ->
+            when (url.path) {
+                "/3/search/tv" -> {
+                    val english = Uri.parse(url.toString()).getQueryParameter("language") == "en-US"
+                    val name = if (english) "Rookie Cops" else "警校菜鳥"
+                    """{"results":[
+                        {"id":239911,"name":"Rookie Cops","original_name":"Rookie Cops","first_air_date":"2022-04-11"},
+                        {"id":126484,"name":"$name","original_name":"너와 나의 경찰수업","first_air_date":"2022-01-26","poster_path":"/right.jpg"}
+                    ]}"""
+                }
+                "/3/tv/239911" ->
+                    """{"seasons":[{"season_number":1,"episode_count":6},{"season_number":2,"episode_count":8}]}"""
+                "/3/tv/126484" -> """{"seasons":[{"season_number":1,"episode_count":16}]}"""
+                else -> error("Unexpected TV match request")
+            }.encodeToByteArray()
+        }
+        val replacement = client.correctTvMatch(token, query, "zh-TW", wrong.identity) as TmdbSeriesCheck.Replace
+        assertEquals(replacement.work.id, client.match(token, query, "zh-TW")?.id)
+        assertEquals(126484, replacement.work.id)
+        assertEquals("警校菜鳥", replacement.work.title)
+        assertEquals(TmdbSeriesCheck.Confirmed, client.correctTvMatch(token, query, "zh-TW", replacement.work.identity))
+        assertEquals(TmdbSeriesCheck.Unresolved,
+            client.correctTvMatch(token, query.copy(seasonEpisodes = mapOf(1 to 17)), "zh-TW", wrong.identity))
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val store = TmdbCatalog(fixture)
+            val epoch = TmdbCatalog.revision.value
+            assertTrue(store.bindAutomatic("owner", "zh-TW", setOf("auto"), wrong, epoch))
+            assertTrue(store.bind("owner", "zh-TW", setOf("manual"), wrong, epoch))
+            assertTrue(store.library("owner", "zh-TW").checkedSeriesFiles.isEmpty())
+            assertFalse(store.markAutomaticSeriesChecked("owner", setOf("auto", "manual"), wrong.identity, epoch))
+            assertFalse(store.bindAutomatic("owner", "zh-TW", setOf("auto", "manual"), replacement.work, epoch,
+                replacing = wrong.identity, checkedSeries = true))
+            assertTrue(store.bindAutomatic("owner", "zh-TW", setOf("auto"), replacement.work, epoch,
+                replacing = wrong.identity, checkedSeries = true))
+            val reopened = TmdbCatalog(fixture).library("owner", "en-US")
+            assertEquals(setOf("auto"), reopened.checkedSeriesFiles)
+            assertEquals(setOf("manual"), reopened.manualFiles)
+            assertEquals(wrong.identity, reopened.links["manual"])
+            assertEquals(replacement.work.identity, reopened.links["auto"])
+            assertFalse(store.markAutomaticSeriesChecked("owner", setOf("auto"), wrong.identity, epoch))
+        }
+    }
+
+    @Test
     fun mergesRichCreditsKeepsAllArtworkAndScopesSelections() = runBlocking {
         val tv = TmdbIdentity(TmdbKind.Tv, 63639)
         val episodeArt = JSONArray(List(38) { JSONObject().put("file_path", "/episode-$it.jpg") })
@@ -374,15 +524,20 @@ class TmdbLibraryTest {
             assertTrue(catalog.artwork("owner-a", tv, pick, epoch))
             val documentKey = "work-${tv.key}"
             catalog.saveDocument("owner-a", "zh-TW", documentKey, body, epoch)
+            assertTrue(catalog.bind("owner-b", "zh-TW", setOf("other"), base, epoch))
+            catalog.saveDocument("owner-b", "zh-TW", documentKey, body, epoch)
             val reopened = TmdbCatalog(fixture)
             assertEquals(pick, reopened.library("owner-a", "en-US").artwork[tv.key])
             assertTrue(reopened.library("owner-b", "zh-TW").artwork.isEmpty())
-            assertEquals(null, reopened.document("owner-b", "zh-TW", documentKey, epoch))
             assertEquals(null, reopened.document("owner-a", "en-US", documentKey, epoch))
             assertEquals(tv.id, reopened.document("owner-a", "zh-TW", documentKey, epoch)?.optInt("id"))
-            reopened.clearCache()
+            reopened.clearCache("owner-a")
             val next = TmdbCatalog.revision.value
             assertEquals(null, reopened.document("owner-a", "zh-TW", documentKey, next))
+            assertEquals(tv.id, reopened.document("owner-b", "zh-TW", documentKey, next)?.optInt("id"))
+            assertEquals(tv, reopened.library("owner-a", "zh-TW").links["episode"])
+            assertTrue(reopened.library("owner-a", "zh-TW").works.isEmpty())
+            assertEquals(tv, reopened.library("owner-b", "zh-TW").works["other"]?.identity)
             assertEquals(pick, reopened.library("owner-a", "zh-TW").artwork[tv.key])
             assertFalse(reopened.artwork("owner-a", tv, TmdbWorkArtwork(), epoch))
         }

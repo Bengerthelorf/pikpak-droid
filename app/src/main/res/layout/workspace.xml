@@ -7,65 +7,84 @@
     app:drawerBackAnimation="true"
     app:expanded="true">
 
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical"
         app:layout_location="main_content">
 
-        <TextView
-            android:id="@+id/workspace_busy"
+        <LinearLayout
+            android:id="@+id/workspace_content"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingHorizontal="18dp"
-            android:paddingVertical="6dp"
-            android:textColor="?android:attr/textColorPrimary"
-            android:visibility="gone" />
+            android:layout_height="match_parent"
+            android:orientation="vertical">
 
-        <HorizontalScrollView
-            android:id="@+id/workspace_path_scroll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:scrollbars="none"
-            android:visibility="gone">
+            <HorizontalScrollView
+                android:id="@+id/workspace_path_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/workspace_path"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="8dp" />
+            </HorizontalScrollView>
 
             <LinearLayout
-                android:id="@+id/workspace_path"
+                android:id="@+id/workspace_panes"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <com.snaix.pikpak.WideDrivePane
+                    android:id="@+id/workspace_folder_pane"
+                    android:layout_width="244dp"
+                    android:layout_height="match_parent"
+                    android:visibility="gone" />
+
+                <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+                    android:id="@+id/workspace_refresh"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1">
+
+                    <com.snaix.pikpak.FolderPageLayout
+                        android:id="@+id/workspace_folder_pages"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent">
+                        <include layout="@layout/workspace_list" />
+                    </com.snaix.pikpak.FolderPageLayout>
+                </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <include layout="@layout/workspace_drive_progress" />
+
+        <FrameLayout
+            android:id="@+id/workspace_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="18dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:id="@+id/workspace_busy"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp" />
-        </HorizontalScrollView>
-
-        <LinearLayout
-            android:id="@+id/workspace_panes"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:orientation="horizontal">
-
-            <com.snaix.pikpak.WideDrivePane
-                android:id="@+id/workspace_folder_pane"
-                android:layout_width="244dp"
-                android:layout_height="match_parent"
+                android:layout_gravity="bottom|center_horizontal"
+                android:accessibilityLiveRegion="polite"
+                android:paddingHorizontal="18dp"
+                android:paddingVertical="6dp"
+                android:textColor="?android:attr/textColorPrimary"
                 android:visibility="gone" />
-
-            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-                android:id="@+id/workspace_refresh"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
-
-                <com.snaix.pikpak.FolderPageLayout
-                    android:id="@+id/workspace_folder_pages"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent">
-                    <include layout="@layout/workspace_list" />
-                </com.snaix.pikpak.FolderPageLayout>
-            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
-        </LinearLayout>
-    </LinearLayout>
+        </FrameLayout>
+    </FrameLayout>
 
     <dev.oneuiproject.oneui.navigation.widget.DrawerNavigationView
         android:id="@+id/workspace_drawer"

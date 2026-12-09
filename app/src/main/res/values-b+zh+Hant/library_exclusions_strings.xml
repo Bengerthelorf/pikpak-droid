@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_directory_cache_missing">本機檔案樹尚無此目錄。請先在設定中更新目錄快取，再重試。</string>
+    <string name="library_directory_cache_incomplete">正在顯示已有的檔案。點此進入目錄快取設定，更新檔案樹。</string>
+    <string name="library_excluded_folders">排除資料夾</string>
+    <plurals name="library_excluded_folder_count">
+        <item quantity="other">已排除 %d 個資料夾</item>
+    </plurals>
+    <string name="library_exclusions_summary">%1$s · 勾選後會略過該資料夾及其所有子資料夾。</string>
+    <string name="library_exclusions_inherited">此資料夾已排除，可在上一層重新納入。</string>
+    <string name="library_exclusions_check">排除 %1$s</string>
+    <string name="library_exclusions_clear">全部取消</string>
+</resources>

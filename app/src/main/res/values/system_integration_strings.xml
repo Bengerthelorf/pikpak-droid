@@ -2,7 +2,6 @@
 <resources>
     <string name="launcher_resume">Continue watching</string>
     <string name="launcher_folder">PikPak folder</string>
-    <string name="launcher_pin_folder">Add home screen shortcut</string>
     <string name="launcher_unavailable">This shortcut is unavailable for the current account</string>
     <string name="drive_documents_title">System file picker access</string>
     <string name="drive_documents_summary">Allow selecting cloud files up to 32 MiB for read-only access. App lock or account changes end existing access.</string>

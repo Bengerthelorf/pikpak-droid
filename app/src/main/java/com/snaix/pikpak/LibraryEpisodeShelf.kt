@@ -15,7 +15,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -222,10 +221,7 @@ internal class LibraryEpisodeShelfHolder(
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        private val overflow = AppCompatImageButton(context).apply {
-            setImageDrawable(context.icon(Symbol.More))
-            selectableBackground(true)
-        }
+        private val overflow = context.borderlessIconButton(Symbol.More)
         private val progress = context.libraryProgressBar()
 
         init {
@@ -239,7 +235,9 @@ internal class LibraryEpisodeShelfHolder(
                     addFullWidth(title)
                     addFullWidth(detail)
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(overflow, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
+                addView(overflow, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize).apply {
+                    gravity = Gravity.TOP
+                })
             })
         }
 
@@ -273,7 +271,11 @@ internal class LibraryEpisodeShelfHolder(
             detail.text = card.detail
             detail.gravity = captionGravity
             detail.showWhen(card.detail.isNotBlank())
-            progress.showWhen(card.progress != null)
+            progress.visibility = when {
+                card.progress != null -> View.VISIBLE
+                options != null -> View.INVISIBLE
+                else -> View.GONE
+            }
             progress.progress = card.progress ?: 0
             progress.contentDescription = card.progressLabel
             overflow.contentDescription = context.getString(R.string.ui_item_actions, card.title)

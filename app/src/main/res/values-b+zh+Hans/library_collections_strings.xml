@@ -1,5 +1,6 @@
 <resources>
-    <string name="library_collections">智能合集</string>
+    <string name="library_collections">正在应用筛选…</string>
+    <string name="library_collection_all">不使用预设</string>
     <string name="library_collection_recent">最近添加</string>
     <string name="library_collection_unfinished">未看完</string>
     <string name="library_collection_unwatched">未观看</string>
@@ -14,11 +15,11 @@
     <string name="library_collection_days">最近 %1$d 天</string>
     <string name="library_collection_coverage">已索引目录 %1$d/%2$d</string>
     <string name="library_collection_empty">已索引目录中没有符合条件的文件</string>
-    <string name="library_random">随机浏览</string>
+    <string name="library_random">手气不错</string>
     <string name="library_random_one">随机预览一部</string>
     <string name="library_random_browse">打乱海报顺序</string>
     <string name="library_random_again">重新随机</string>
-    <string name="library_random_exit">退出随机浏览</string>
+    <string name="library_random_exit">退出乱序</string>
     <string name="library_clip">预览片段</string>
     <string name="library_clip_loading">正在加载片段…</string>
     <string name="library_clip_playing">12 秒片段 · 静音</string>

@@ -69,6 +69,10 @@ class DriveFolderStatsTest {
                     }
                 }
                 fun bar(activity: MainActivity) = activity.findViewById<SeslProgressBar>(R.id.workspace_drive_progress)
+                fun listTop(activity: MainActivity): Int {
+                    val list = activity.findViewById<View>(R.id.workspace_list)
+                    return IntArray(2).also(list::getLocationInWindow)[1]
+                }
                 fun await(ready: (SeslProgressBar) -> Boolean) {
                     val end = SystemClock.elapsedRealtime() + 12_000
                     do {
@@ -85,13 +89,16 @@ class DriveFolderStatsTest {
                     instrument.waitForIdleSync()
                     screen.onActivity { activity ->
                         val root = activity.findViewById<dev.oneuiproject.oneui.layout.NavDrawerLayout>(R.id.workspace_toolbar_layout)
-                        val row = bar(activity).parent as View
+                        val progress = bar(activity)
                         val top = IntArray(2)
                         val header = IntArray(2)
-                        row.getLocationInWindow(top)
+                        progress.getLocationInWindow(top)
                         root.appBarLayout.getLocationInWindow(header)
-                        assertEquals(activity.dp(4), top[1] - header[1] - root.appBarLayout.height)
-                        assertEquals(activity.dp(5), row.height)
+                        val trackCenter = top[1] + progress.height / 2
+                        val headerBottom = header[1] + root.appBarLayout.height
+                        assertTrue(kotlin.math.abs(trackCenter - headerBottom - activity.dp(8)) <= 1)
+                        assertEquals(activity.dp(32), progress.height)
+                        assertEquals(activity.dp(6), listTop(activity) - headerBottom)
                     }
                     if (InstrumentationRegistry.getArguments().getString("captureDriveProgress") != "true" ||
                         android.os.Build.VERSION.SDK_INT < 34) return
@@ -123,8 +130,11 @@ class DriveFolderStatsTest {
                         .setExpanded(false, false)
                 }
                 checkPlacementAndCapture("collapsed-half")
+                val loadingListTop = screen.onActivity(::listTop)
                 second.release.countDown()
                 await { !it.isShown }
+                instrument.waitForIdleSync()
+                assertEquals(loadingListTop, screen.onActivity(::listTop))
                 val next = gateway.holdNext()
                 screen.onActivity { model.refreshFromUi() }
                 next.awaitStart()

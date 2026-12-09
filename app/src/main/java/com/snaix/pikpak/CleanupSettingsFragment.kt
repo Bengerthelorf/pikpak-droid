@@ -34,6 +34,8 @@ private enum class CleanupAction(
         R.string.preview_cache_clear_message, R.string.preview_cache_clear_confirm, R.string.preview_cache_cleanup_failed),
     Directory("clear_drive_search_index", R.string.search_clear_index, R.string.settings_clear_index_question,
         R.string.settings_clear_index_message, R.string.preview_cache_clear_confirm, R.string.search_clear_failed),
+    Metadata("clear_library_metadata_cache", R.string.metadata_cache_clear, R.string.metadata_cache_clear_question,
+        R.string.metadata_cache_clear_summary, R.string.preview_cache_clear_confirm, R.string.metadata_cache_clear_failed),
     Password("forget_password", R.string.ui_forget_password, R.string.settings_forget_password_question,
         R.string.ui_forget_password_description, R.string.settings_forget_password_confirm, R.string.ui_forget_password_failed),
 }
@@ -112,8 +114,8 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
         if (cleaning) return
         val app = requireContext().applicationContext as DroidApplication
         val stamp = app.accounts.current.value
-        if ((action == CleanupAction.Directory || action == CleanupAction.Password) &&
-            (stamp?.generation != generation || stamp?.account?.dataScope != owner)) {
+        if ((action != CleanupAction.Previews && (stamp?.generation != generation || stamp?.account?.dataScope != owner)) ||
+            (action == CleanupAction.Metadata && stamp == null)) {
             Toast.makeText(app, R.string.model_cache_account_changed, Toast.LENGTH_SHORT).show()
             return
         }
@@ -129,6 +131,17 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
                     CleanupAction.Directory -> if (PreviewWarmupService.clearDirectoryIndex(app, stamp)) {
                         R.string.search_index_cleared
                     } else R.string.settings_clear_index_busy
+                    CleanupAction.Metadata -> {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            if (stamp == null) throw TransferOwnerChanged()
+                            app.accounts.access(stamp) {
+                                val currentOwner = stamp.account.dataScope
+                                TmdbCatalog(app).clearCache(currentOwner)
+                                MetaTubeMatchStore(app).clearCache(currentOwner)
+                            }
+                        }
+                        R.string.metadata_cache_cleared
+                    }
                     CleanupAction.Password -> {
                         withContext(NonCancellable + Dispatchers.IO) {
                             if (stamp == null) throw TransferOwnerChanged()
@@ -155,8 +168,13 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
 
     private fun renderActions() {
         val directoryBusy = PreviewWarmupService.state.value.running || PreviewWarmupService.clearingDirectory.value
+        val app = requireContext().applicationContext as DroidApplication
         actions.forEach { (action, preference) ->
-            preference.isEnabled = !cleaning && (action != CleanupAction.Directory || !directoryBusy)
+            preference.isEnabled = !cleaning && when (action) {
+                CleanupAction.Directory -> !directoryBusy
+                CleanupAction.Metadata -> app.accounts.current.value != null
+                else -> true
+            }
         }
         actions.getValue(CleanupAction.Directory).setSummary(
             if (directoryBusy) R.string.settings_clear_index_busy else R.string.search_clear_index_summary,

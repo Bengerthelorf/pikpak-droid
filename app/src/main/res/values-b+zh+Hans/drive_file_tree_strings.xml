@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drive_file_tree_menu">文件树监视</string>
+    <string name="drive_file_tree_title">文件树</string>
+    <string name="drive_file_tree_loading">正在读取目录缓存…</string>
+    <string name="drive_file_tree_uncached">此目录尚未缓存</string>
+    <string name="drive_file_tree_expand_folder">展开 %1$s</string>
+    <string name="drive_file_tree_collapse_folder">折叠 %1$s</string>
+    <string name="drive_file_tree_reset">回到根目录</string>
+    <string name="drive_file_tree_zoom_in">放大</string>
+    <string name="drive_file_tree_zoom_out">缩小</string>
+</resources>

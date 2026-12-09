@@ -27,7 +27,9 @@
     <style name="PlaybackTime">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">start</item>
         <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:singleLine">true</item>
         <item name="android:textColor">?android:attr/textColorSecondary</item>
         <item name="android:textSize">12sp</item>
     </style>

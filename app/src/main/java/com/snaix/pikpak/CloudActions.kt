@@ -16,7 +16,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
@@ -50,6 +49,8 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     val batch = BatchMutationActions(context, model, this)
     val duplicates = DuplicateActions(context, model, this)
     val driveSpace = DriveSpaceActions(context, model, this)
+
+    fun showDriveFileTree() = showDriveTree(context, model, this)
     val screenCatalog = ScreenCatalogActions(context, model, this) { play(it) }
     val resourcePreviews = ResourcePreviewActions(context, model, this)
     val library = MediaLibraryActions(context, model, this) { file, resume, allowed ->
@@ -133,49 +134,6 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun refresh() = model.refreshFromUi()
 
-    fun libraryOnlineMetadata() {
-        val access = model.playbackAccess() ?: return
-        val route = model.location
-        val privacy = context.appPrivacy
-        val privacyEpoch = privacy?.accessEpoch
-        val catalog = model.tmdbCatalog
-        fun current() = model.location === route && model.playbackAccess() == access &&
-            privacy?.accessEpoch == privacyEpoch && privacy?.state?.value?.locked != true
-        if (!current()) return
-        if (!catalog.hasApplicationToken) {
-            context.startActivity(settingsIntent(context, SettingsSection.Tmdb))
-            return
-        }
-        fun update(success: Int? = null, action: () -> Unit) {
-            if (!current()) return
-            context.lifecycleScope.launch {
-                val message = try {
-                    withContext(Dispatchers.IO) { action() }
-                    success
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    R.string.model_action_failed
-                }
-                if (message != null && current()) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-            }
-        }
-        val enabled = catalog.applicationTokenEnabled
-        val title = context.getString(R.string.tmdb_online_title)
-        val clear = context.getString(R.string.tmdb_cache_clear)
-        choices(title, listOf(
-            Choice(title, Symbol.Movie, context.getString(R.string.tmdb_online_summary), selected = enabled) {
-                update { catalog.setApplicationTokenEnabled(!enabled) }
-            },
-            Choice(clear, Symbol.Trash) {
-                if (current()) confirm(clear, context.getString(R.string.tmdb_cache_clear_summary),
-                    context.getString(R.string.preview_cache_clear_confirm), dangerous = true) {
-                    update(R.string.tmdb_cache_cleared, catalog::clearCache)
-                }
-            },
-        ))
-    }
-
     var captureWorkspaceAnchor: () -> DriveWorkspaceAnchor? = { null }
 
     fun workspaceTabs() {
@@ -252,7 +210,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                 Choice(context.getString(R.string.ui_new_cloud_download), Symbol.Download, context.getString(R.string.ui_cloud_download_description)) { addTask(destination = folder) },
                 Choice(context.getString(R.string.ui_open_share), Symbol.Link) { openShare() },
                 Choice(context.getString(R.string.resource_torrent_preview), Symbol.Document) { chooseTorrent() },
-                Choice(context.getString(R.string.resource_local_zip), Symbol.Folder) { chooseLocalZip() },
+                Choice(context.getString(R.string.resource_local_zip), Symbol.Archive) { chooseLocalZip() },
             ))
     }
 
@@ -308,7 +266,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             )
             Page.SharedFiles -> buildList {
                 files.singleOrNull()?.takeUnless { it.folder }?.let { file ->
-                    add(Choice(context.getString(R.string.ui_preview), Symbol.Image) { sharedPreview(file) })
+                    add(Choice(context.getString(R.string.ui_preview), file.typeSymbol) { sharedPreview(file) })
                 }
                 add(Choice(context.getString(R.string.ui_restore_to_drive), Symbol.Download) { saveShare(files) })
                 add(Choice(context.getString(R.string.ui_select), Symbol.Check) { files.forEach(model::select) })
@@ -317,7 +275,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                 val single = files.singleOrNull()
                 if (single != null) {
                     add(Choice(context.getString(R.string.search_show_in_folder), Symbol.Folder) { model.showInFolder(single) })
-                    if (!single.folder) add(Choice(context.getString(R.string.ui_preview), Symbol.Image) { quickPreview(single) })
+                    if (!single.folder) add(Choice(context.getString(R.string.ui_preview), single.typeSymbol) { quickPreview(single) })
                     if (single.folder && model.page == Page.Files) add(Choice(context.getString(R.string.ui_choose_folder_cover), Symbol.Image) {
                         chooseFolderCover(single)
                     })
@@ -350,8 +308,8 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                         }
                     })
                     if (!single.folder && model.page != Page.Trash &&
-                        single.name.substringAfterLast('.', "").lowercase() in setOf("zip", "rar", "7z")) {
-                        add(Choice(context.getString(R.string.resource_cloud_archive), Symbol.Folder) { resourcePreviews.archive(single) })
+                        single.extension in setOf("zip", "rar", "7z")) {
+                        add(Choice(context.getString(R.string.resource_cloud_archive), Symbol.Archive) { resourcePreviews.archive(single) })
                     }
                     add(Choice(context.getString(R.string.ui_rename), Symbol.Rename) { rename(single) })
                 } else {

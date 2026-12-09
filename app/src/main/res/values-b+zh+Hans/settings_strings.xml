@@ -9,7 +9,7 @@
     <string name="settings_cache">缓存</string>
     <string name="settings_cache_summary">目录缓存、图片预览和存储上限</string>
     <string name="settings_cleanup">清理本机数据</string>
-    <string name="settings_cleanup_summary">清除预览、搜索索引或已保存的密码</string>
+    <string name="settings_cleanup_summary">清除本机缓存或已保存的密码</string>
     <string name="settings_clear_index_question">清除云盘搜索索引？</string>
     <string name="settings_clear_index_message">移除本机已建立的目录索引。重新建立目录缓存后，全盘搜索和活动热力图即可再次使用该索引。</string>
     <string name="settings_clear_index_busy">请等待当前缓存操作结束。</string>
@@ -18,11 +18,6 @@
     <string name="settings_forget_password_confirm">忘记</string>
     <string name="about_design_title">界面设计</string>
     <string name="about_design_description">PikPak-Droid 的导航、弹窗和控件沿用 One UI。强调色跟随应用主题，关于页的玻璃图案和云盘活动图也使用这套配色。\n\n设置按用途分组。清理本机数据前会说明影响，并请你确认。</string>
-    <string name="about_background_title">顶部卡片背景</string>
-    <string name="about_background_description">使用主题背景，也可以为顶部卡片选择一张照片。</string>
-    <string name="about_background_choose">选择照片</string>
-    <string name="about_background_default">恢复主题背景</string>
-    <string name="about_background_failed">无法更换背景，请试试其他照片。</string>
     <string name="workspace_settings_title">设置</string>
     <string name="workspace_settings_back">返回</string>
     <string name="workspace_settings_appearance">外观</string>
@@ -81,7 +76,7 @@
     <string name="app_update_category">关于与更新</string>
     <string name="app_update_check">检查更新</string>
     <string name="app_update_checking">正在检查更新…</string>
-    <string name="app_update_current">已是最新版本 · %1$s</string>
+    <string name="app_update_current">已是最新版本 %1$s</string>
     <string name="app_update_latest">GitHub 最新正式版 · %1$s</string>
     <string name="app_update_check_failed">暂时无法检查 GitHub，请重试。</string>
     <string name="app_update_available">PikPak-Droid %1$s 已发布</string>

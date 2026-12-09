@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_directory_cache_missing">This folder is missing from the local file tree. Update the directory cache in Settings, then try again.</string>
+    <string name="library_directory_cache_incomplete">Showing available files. Tap to update the file tree in Directory cache settings.</string>
+    <string name="library_excluded_folders">Excluded folders</string>
+    <plurals name="library_excluded_folder_count">
+        <item quantity="one">%d folder excluded</item>
+        <item quantity="other">%d folders excluded</item>
+    </plurals>
+    <string name="library_exclusions_summary">%1$s · A checked folder and all its subfolders are skipped.</string>
+    <string name="library_exclusions_inherited">This folder is excluded. You can include it again from its parent folder.</string>
+    <string name="library_exclusions_check">Exclude %1$s</string>
+    <string name="library_exclusions_clear">Clear all</string>
+</resources>

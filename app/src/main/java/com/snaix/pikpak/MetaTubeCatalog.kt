@@ -127,6 +127,7 @@ internal class MetaTubeConfigStore(context: Context) {
     companion object {
         val revision = MutableStateFlow(0)
         private val lock = Any()
+        fun invalidateMetadata() = synchronized(lock) { revision.value++ }
         private const val KEYSTORE = "AndroidKeyStore"
         private const val CIPHER = "AES/GCM/NoPadding"
     }
@@ -153,11 +154,13 @@ internal data class MetaTubeMatch(
     val cast: List<String>,
     val genres: List<String>,
     val automatic: Boolean = false,
+    val needsDetails: Boolean = false,
 ) {
     fun json() = JSONObject().put("provider", movie.provider).put("id", movie.id)
         .put("number", movie.number).put("title", movie.title).put("summary", summary)
         .put("release_date", release).put("runtime", duration).put("maker", studio)
         .put("actors", JSONArray(cast)).put("genres", JSONArray(genres)).put("automatic", automatic)
+        .apply { if (needsDetails) put("needsDetails", true) }
 
     companion object {
         fun from(json: JSONObject): MetaTubeMatch? {
@@ -172,7 +175,7 @@ internal data class MetaTubeMatch(
                     it != "0001-01-01" && it.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))
                 }.orEmpty(),
                 json.optInt("runtime").takeIf { it in 1..1800 }, json.optString("maker").trim().take(120),
-                names("actors"), names("genres"), json.optBoolean("automatic"))
+                names("actors"), names("genres"), json.optBoolean("automatic"), json.optBoolean("needsDetails"))
         }
     }
 }
@@ -292,8 +295,12 @@ internal class MetaTubeMatchStore(context: Context) {
         return json?.takeIf { server == null || it.optString("server") == server }
     }
 
-    fun bind(owner: String, fileId: String, endpoint: Uri, value: MetaTubeMatch) = synchronized(lock) {
+    fun bind(owner: String, fileId: String, endpoint: Uri, value: MetaTubeMatch,
+        epoch: Int = MetaTubeConfigStore.revision.value,
+    ): Boolean = synchronized(lock) {
+        if (epoch != MetaTubeConfigStore.revision.value) return@synchronized false
         writeAtomic(file(owner, fileId), value.json().put("server", digestKey(endpoint.toString())))
+        true
     }
 
     fun allowsAutomatic(owner: String, files: List<String>, endpoint: Uri, number: String): Boolean = synchronized(lock) {
@@ -307,15 +314,52 @@ internal class MetaTubeMatchStore(context: Context) {
         }
     }
 
-    fun bindAutomatic(owner: String, files: List<String>, endpoint: Uri, match: MetaTubeMatch): Boolean = synchronized(lock) {
+    fun bindAutomatic(owner: String, files: List<String>, endpoint: Uri, match: MetaTubeMatch,
+        epoch: Int = MetaTubeConfigStore.revision.value,
+    ): Boolean = synchronized(lock) {
         if (files.isEmpty() || !allowsAutomatic(owner, files, endpoint, match.movie.number)) return@synchronized false
-        bind(owner, files.first(), endpoint, match.copy(automatic = true))
+        bind(owner, files.first(), endpoint, match.copy(automatic = true), epoch)
+    }
+
+    fun unbind(owner: String, files: List<String>, endpoint: Uri, epoch: Int = MetaTubeConfigStore.revision.value): Boolean = synchronized(lock) {
+        if (epoch != MetaTubeConfigStore.revision.value) return@synchronized false
+        val server = digestKey(endpoint.toString())
+        files.forEach { writeAtomic(file(owner, it), JSONObject().put("server", server).put("skipAutomatic", true)) }
         true
     }
 
-    fun unbind(owner: String, files: List<String>, endpoint: Uri) = synchronized(lock) {
+    fun clearCache(owner: String) = synchronized(lock) {
+        try {
+            val folder = account(owner)
+            val names = folder.list() ?: if (folder.exists()) error("Unable to read MetaTube cache") else return@synchronized
+            for (name in names.mapNotNull {
+                it.removeSuffix(".bak").takeIf { base -> base.endsWith(".json") }
+            }.distinct()) {
+                val path = File(folder, name)
+                val json = readRecord(path) ?: continue
+                if (json.optBoolean("skipAutomatic") || MetaTubeCandidate.from(json) == null) continue
+                for (key in listOf("summary", "release_date", "runtime", "maker", "actors", "genres")) json.remove(key)
+                writeAtomic(path, json.put("needsDetails", true))
+            }
+        } finally {
+            MetaTubeArtwork.clear()
+            MetaTubeConfigStore.invalidateMetadata()
+        }
+    }
+
+    fun refresh(owner: String, files: List<String>, endpoint: Uri, existing: MetaTubeMatch,
+        refreshed: MetaTubeMatch, epoch: Int,
+    ): Boolean = synchronized(lock) {
+        if (epoch != MetaTubeConfigStore.revision.value || !existing.needsDetails ||
+            !refreshed.movie.provider.equals(existing.movie.provider, ignoreCase = true) ||
+            refreshed.movie.id != existing.movie.id || !sameMetaTubeNumber(refreshed.movie.number, existing.movie.number)
+        ) return@synchronized false
         val server = digestKey(endpoint.toString())
-        files.forEach { writeAtomic(file(owner, it), JSONObject().put("server", server).put("skipAutomatic", true)) }
+        val bound = files.filter { readMatch(file(owner, it), server) == existing }
+        bound.forEach { id ->
+            writeAtomic(file(owner, id), refreshed.copy(automatic = existing.automatic, needsDetails = false).json().put("server", server))
+        }
+        bound.isNotEmpty()
     }
 
     fun forget(owner: String) = synchronized(lock) {

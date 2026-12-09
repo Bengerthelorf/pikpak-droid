@@ -197,9 +197,10 @@ internal data class CloudFile(
         if (folder) (folderStats as? FolderStats.Complete)?.modifiedAt else modifiedAt
     val displayBytes: ULong? get() =
         if (folder) (folderStats as? FolderStats.Complete)?.bytes else fileSize
+    val extension: String get() = name.substringAfterLast('.', "").lowercase()
 
     val category: FileCategory
-        get() = if (folder) FileCategory.Folder else when (name.substringAfterLast('.', "").lowercase()) {
+        get() = if (folder) FileCategory.Folder else when (extension) {
             "mp4", "mkv", "avi", "mov", "webm", "wmv", "m4v", "ts", "rmvb", "flv" -> FileCategory.Video
             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "avif" -> FileCategory.Image
             "mp3", "flac", "wav", "ogg", "m4a", "aac", "opus" -> FileCategory.Audio

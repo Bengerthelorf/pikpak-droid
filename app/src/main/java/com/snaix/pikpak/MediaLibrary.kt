@@ -3,10 +3,6 @@ package com.snaix.pikpak
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.AtomicFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -33,7 +29,22 @@ internal data class LibrarySource(
     val files: List<CloudFile>? = null,
     val metadata: LibraryMetadataPolicy = LibraryMetadataPolicy(),
     val folderParents: Map<String, String> = emptyMap(),
+    val excludedFolderIds: Set<String> = emptySet(),
 )
+
+internal fun LibrarySource.withoutExcludedSubtrees(): LibrarySource {
+    if (excludedFolderIds.isEmpty()) return this
+    val children = folderParents.entries.groupBy({ it.value }, { it.key })
+    val blocked = excludedFolderIds.toMutableSet()
+    val pending = ArrayDeque(excludedFolderIds)
+    while (pending.isNotEmpty()) {
+        for (child in children[pending.removeFirst()].orEmpty()) {
+            if (blocked.add(child)) pending.addLast(child)
+        }
+    }
+    return copy(files = files?.filterNot { it.parentId in blocked },
+        folderParents = folderParents.filterKeys { it !in blocked })
+}
 
 internal data class LibrarySnapshot(
     val folder: Folder,
@@ -52,31 +63,40 @@ internal class MediaLibraryStore(context: Context) {
     private val directory = File(context.noBackupFilesDir, "media-library")
     private fun file(owner: String) = AtomicFile(File(directory, "${digestKey("media-library", owner)}.json"))
 
-    fun read(owner: String): LibraryAccount = synchronized(lock) {
+    fun read(owner: String): LibraryAccount = synchronized(lock) { readStored(owner).first }
+
+    private fun readStored(owner: String): Pair<LibraryAccount, Boolean> {
         val source = try {
             JSONObject(file(owner).readFully().decodeToString())
         } catch (_: FileNotFoundException) {
-            return@synchronized LibraryAccount()
+            return LibraryAccount() to false
         }
-        check(source.getInt("version") == 1 && source.getString("owner") == owner)
+        val version = source.getInt("version")
+        check(version in 1..2 && source.getString("owner") == owner)
+        val videos = source.optJSONArray("videos")?.let { records ->
+            List(records.length()) { records.getJSONArray(it).libraryFile() }
+        }.orEmpty()
         val sources = source.getJSONArray("sources").objects().map { row ->
             val parents = row.optJSONObject("folderParents")?.let { tree ->
                 tree.keys().asSequence().associateWith(tree::getString)
             }.orEmpty()
+            val files = if (version == 1) row.optJSONArray("files")?.objects()?.map(CloudFile::from)
+                else row.optJSONArray("fileRefs")?.let { refs -> List(refs.length()) { videos[refs.getInt(it)] } }
+            val excluded = row.optJSONArray("excluded")?.let { list -> List(list.length(), list::getString).toSet() }.orEmpty()
             LibrarySource(Folder(row.getString("id"), row.getString("name")), row.getString("revision"),
-                row.getBoolean("follow"), row.getBoolean("baseline"), row.optJSONArray("files")?.objects()?.map(CloudFile::from),
-                LibraryMetadataPolicy.from(row.optJSONObject("metadata")), parents)
+                row.getBoolean("follow"), row.getBoolean("baseline"), files,
+                LibraryMetadataPolicy.from(row.optJSONObject("metadata")), parents, excluded)
         }
         val annotations = source.getJSONObject("annotations")
-        LibraryAccount(sources, annotations.keys().asSequence().associateWith { id ->
+        return LibraryAccount(sources, annotations.keys().asSequence().associateWith { id ->
             val metadata = annotations.getJSONObject(id)
             MediaAnnotation(metadata.stringOrNull("label")?.let(MediaLabel::valueOf), metadata.optString("note"))
-        }, source.getJSONArray("seen").let { ids -> (0 until ids.length()).mapTo(mutableSetOf(), ids::getString) })
+        }, source.getJSONArray("seen").let { ids -> (0 until ids.length()).mapTo(mutableSetOf(), ids::getString) }) to (version == 1)
     }
 
     fun edit(owner: String, change: (LibraryAccount) -> LibraryAccount): LibraryAccount = synchronized(lock) {
-        val current = read(owner)
-        change(current).also { if (it != current) write(owner, it) }
+        val (current, legacy) = readStored(owner)
+        change(current).also { if (it != current || legacy) write(owner, it) }
     }
 
     fun apply(owner: String, expected: List<LibrarySource>, snapshots: Map<String, LibrarySnapshot>): List<LibraryNotice> {
@@ -111,62 +131,35 @@ internal class MediaLibraryStore(context: Context) {
         data.annotations.forEach { (id, value) ->
             notes.put(id, JSONObject().put("label", value.label?.name).put("note", value.note))
         }
+        // Keep one compact fallback record per file across overlapping library sources.
+        // Directory listings stay in the shared drive cache and can expire independently.
+        val videos = linkedMapOf<CloudFile, Int>()
         val sources = JSONArray(data.sources.map { source ->
             JSONObject().put("id", source.folder.id).put("name", source.folder.name).put("follow", source.follow)
-                .put("baseline", source.baseline).put("revision", source.revision).put("files",
-                    source.files?.let { rows -> JSONArray(rows.map(CloudFile::listingJson)) })
+                .put("baseline", source.baseline).put("revision", source.revision).put("fileRefs",
+                    source.files?.let { rows -> JSONArray(rows.map { videos.getOrPut(it) { videos.size } }) })
                 .put("metadata", source.metadata.json())
                 .put("folderParents", JSONObject(source.folderParents))
+                .put("excluded", JSONArray(source.excludedFolderIds.sorted()))
         })
-        writeAtomic(file(owner).baseFile, JSONObject().put("version", 1).put("owner", owner)
-            .put("sources", sources).put("seen", JSONArray(data.seen)).put("annotations", notes))
+        writeAtomic(file(owner).baseFile, JSONObject().put("version", 2).put("owner", owner)
+            .put("sources", sources).put("videos", JSONArray(videos.keys.map(CloudFile::libraryRecord)))
+            .put("seen", JSONArray(data.seen)).put("annotations", notes))
     }
 
     companion object { private val lock = Any() }
 }
 
-/** Produce a complete snapshot of this chosen directory and its descendants, or discard the attempt. */
-internal suspend fun snapshotLibraryFolder(
-    folder: Folder,
-    read: suspend (String) -> JSONArray,
-): LibrarySnapshot? {
-    val pending = ArrayDeque<String>()
-    val folderParents = mutableMapOf<String, String>()
-    val files = mutableListOf<CloudFile>()
-    val ids = mutableSetOf<String>()
-    pending += folder.id
-    while (pending.isNotEmpty()) {
-        currentCoroutineContext().ensureActive()
-        val parent = pending.removeFirst()
-        val rows = read(parent)
-        val valid = withContext(Dispatchers.Default) {
-            for (index in 0 until rows.length()) {
-                currentCoroutineContext().ensureActive()
-                val value = rows.optJSONObject(index) ?: return@withContext false
-                val id = value.stringOrNull("id")?.takeIf(String::isNotBlank) ?: return@withContext false
-                val kind = value.stringOrNull("kind") ?: return@withContext false
-                if (value.stringOrNull("name").isNullOrBlank() || !ids.add(id) ||
-                    value.stringOrNull("parent_id")?.let { it != parent } == true) return@withContext false
-                when {
-                    kind.endsWith("folder", ignoreCase = true) -> {
-                        if (id == folder.id || folderParents.size >= 127) return@withContext false
-                        folderParents[id] = parent
-                        pending += id
-                    }
-                    kind.endsWith("file", ignoreCase = true) -> {
-                        val file = CloudFile.from(value).copy(parentId = parent)
-                        if (file.category == FileCategory.Video) files += file
-                    }
-                    else -> return@withContext false
-                }
-                if (ids.size > 20_000) return@withContext false
-            }
-            true
-        }
-        if (!valid) return null
-    }
-    return LibrarySnapshot(folder, files, folderParents)
-}
+private fun CloudFile.libraryRecord() = JSONArray().put(id).put(name).put(parentId ?: JSONObject.NULL)
+    .put(fileSize?.toString() ?: JSONObject.NULL).put(created).put(modified).put(starred)
+    .put(thumbnail?.toString() ?: JSONObject.NULL).put(bytes).put(folder)
+
+private fun JSONArray.libraryFile() = CloudFile(
+    id = getString(0), name = getString(1), parentId = if (isNull(2)) null else getString(2),
+    fileSize = if (isNull(3)) null else getString(3).toULong(), created = getString(4), modified = getString(5),
+    starred = getBoolean(6), thumbnail = if (isNull(7)) null else httpsUri(getString(7)),
+    bytes = getLong(8), folder = getBoolean(9),
+)
 
 internal enum class LibraryCategory { All, Films, Series, Anime, Unclassified, Nsfw }
 
@@ -244,7 +237,7 @@ internal data class LibraryWork(
         .sortedWith(compareBy({ it.part?.season ?: -1 }, { it.part?.episode ?: -1 }, { it.part?.kind?.ordinal ?: -1 }))
         .groupBy { slot -> slot.part?.season ?: 1.takeIf { slot.part?.kind == ScreenKind.Episode } }
         .map { (number, slots) -> LibrarySeason(number, slots) }
-        .sortedBy { it.number ?: Int.MAX_VALUE }
+        .sortedBy { it.number?.takeIf { number -> number > 0 } ?: Int.MAX_VALUE }
 }
 
 internal data class LibraryPresentation(
@@ -265,6 +258,8 @@ internal data class LibraryPresentation(
     val tmdbManualFiles: Set<String> = emptySet(),
     val metadataPolicyRevision: Int = 0,
     val nsfwBindings: Map<String, LibraryNsfwBinding> = emptyMap(),
+    val incompleteSourceIds: Set<String> = emptySet(),
+    val tmdbCheckedSeriesFiles: Set<String> = emptySet(),
 ) {
     private val byFileId = buildMap {
         works.forEach { work -> work.media.forEach { item -> putIfAbsent(item.file.id, work) } }
@@ -460,24 +455,104 @@ internal fun libraryWatchEvidence(
     return history to if (queue.ended) setOf(queue.current) else emptySet()
 }
 
-internal fun LibraryAccount.works(overrides: Map<String, ScreenBinding>): List<LibraryWork> {
+internal fun LibraryAccount.works(
+    overrides: Map<String, ScreenBinding>,
+    tmdbLinks: Map<String, TmdbIdentity> = emptyMap(),
+): List<LibraryWork> {
     val catalog = ScreenCatalog(sources.flatMap { it.files.orEmpty() }, overrides)
     val metadata = metadataByFile()
-    return catalog.media.groupBy { item ->
+    val specials = catalog.media.mapNotNull { item ->
+        item.binding?.takeIf { item.manual == null && it.part.season == 0 && it.part.kind == ScreenKind.Special }
+            ?.key?.work?.let { it to metadata.getValue(item.file.id) }
+    }.toSet()
+    val works = catalog.media.map { item ->
+        val part = item.parsed.part
+        val suggested = item.suggested
+        if (item.manual == null && !item.parsed.confident && part?.kind == ScreenKind.Special && part.episode == null &&
+            suggested != null && (suggested.key.work to metadata.getValue(item.file.id)) in specials) {
+            item.copy(parsed = item.parsed.copy(part = part.copy(season = 0), confident = true))
+        } else item
+    }.groupBy { item ->
         (item.binding?.key?.work ?: item.file.id) to metadata.getValue(item.file.id)
     }.map { (key, media) ->
         val representative = media.firstOrNull { it.manual != null } ?: media.first()
         val known = representative.binding
-        val kinds = media.map { (it.binding?.part ?: it.parsed.part)?.kind }.toSet()
+        val parts = media.mapNotNull { it.binding?.part ?: it.parsed.part }
+        val kinds = parts.mapTo(mutableSetOf(), ScreenPart::kind)
         val category = when {
             ScreenKind.Ova in kinds || ScreenKind.Oad in kinds -> LibraryCategory.Anime
-            ScreenKind.Episode in kinds || ScreenKind.Special in kinds -> LibraryCategory.Series
+            ScreenKind.Episode in kinds || ScreenKind.Special in kinds || parts.any(ScreenPart::hasEpisodeRange) -> LibraryCategory.Series
             ScreenKind.Film in kinds -> LibraryCategory.Films
             else -> LibraryCategory.Unclassified
         }
         LibraryWork(known?.title ?: representative.parsed.title, if (known != null) known.year else representative.parsed.year,
             category, media, key.second)
-    }.sortedWith(compareBy { screenTitleKey(it.title) })
+    }
+    val directoryParents = buildMap<String, String?> {
+        for (source in sources) for ((id, parent) in source.folderParents) {
+            if (!containsKey(id)) put(id, parent)
+            else if (get(id) != parent) put(id, null)
+        }
+    }
+    return works.mergeSiblingSeasons(directoryParents, tmdbLinks).mergeConfirmedSeries(tmdbLinks)
+        .sortedWith(compareBy { screenTitleKey(it.title) })
+}
+
+private data class LibrarySeasonFolderKey(
+    val parent: String,
+    val title: String,
+    val year: Int?,
+    val policy: LibraryMetadataPolicy,
+)
+
+private fun List<LibraryWork>.mergeSiblingSeasons(
+    directoryParents: Map<String, String?>,
+    tmdbLinks: Map<String, TmdbIdentity>,
+): List<LibraryWork> {
+    val groups = groupBy { work ->
+        if (!work.isSeries || work.media.any { it.manual != null || !it.parsed.confident } ||
+            work.seasons.any { it.number == null } || work.media.none { it.parsed.part?.season != null }) {
+            return@groupBy null
+        }
+        val parent = work.media.map { it.file.parentId }.distinct().singleOrNull()
+            ?.let(directoryParents::get)?.takeIf(String::isNotBlank) ?: return@groupBy null
+        LibrarySeasonFolderKey(parent, screenTitleKey(work.title), work.year, work.metadata)
+    }
+    return groups.flatMap { (key, works) ->
+        if (key == null || works.size < 2) return@flatMap works
+        val seasons = works.flatMap { it.seasons }.map { it.number }
+        val linked = works.flatMap { it.linkedIdentities(tmdbLinks) }.distinct()
+        if (seasons.distinct().size != seasons.size || linked.size > 1 || linked.any { it.kind != TmdbKind.Tv }) works
+        else listOf(works.asSeries())
+    }
+}
+
+private fun List<LibraryWork>.mergeConfirmedSeries(tmdbLinks: Map<String, TmdbIdentity>): List<LibraryWork> {
+    if (tmdbLinks.isEmpty()) return this
+    val groups = groupBy { work ->
+        if (!work.isSeries || !work.metadata.allows(LibraryMetadataProvider.Tmdb) ||
+            work.media.any { it.manual?.partition == ScreenMedia.partition(null, it.file.id) }) {
+            return@groupBy null
+        }
+        work.linkedIdentities(tmdbLinks).singleOrNull()?.takeIf { it.kind == TmdbKind.Tv }?.let { it to work.metadata }
+    }
+    return groups.flatMap { (key, works) ->
+        if (key == null || works.size == 1) works else listOf(works.asSeries())
+    }
+}
+
+private val LibraryWork.isSeries get() = category == LibraryCategory.Series || category == LibraryCategory.Anime
+
+private fun LibraryWork.linkedIdentities(links: Map<String, TmdbIdentity>): List<TmdbIdentity> =
+    media.mapNotNull { links[it.file.id] }.distinct()
+
+private fun List<LibraryWork>.asSeries(): LibraryWork {
+    val ordered = sortedBy { work -> work.seasons.firstNotNullOfOrNull(LibrarySeason::number) ?: Int.MAX_VALUE }
+    val named = ordered.firstOrNull { work -> work.media.any { it.manual != null } } ?: ordered.first()
+    return named.copy(
+        category = if (any { it.category == LibraryCategory.Anime }) LibraryCategory.Anime else LibraryCategory.Series,
+        media = ordered.flatMap(LibraryWork::media),
+    )
 }
 
 private data class LibraryMetadataOrigin(val sourceId: String, val policy: LibraryMetadataPolicy, val distance: Int)

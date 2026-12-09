@@ -245,7 +245,11 @@ internal class CloudModel(
     private val metaTubeMatches = MetaTubeMatchStore(application)
     private val libraryCollections = LibraryCollectionStore(application)
     private val libraryScan = kotlinx.coroutines.sync.Mutex()
-    private var libraryScanIncomplete = false
+    private var libraryIncompleteSources: Set<String> = emptySet()
+    private data class LibraryScanPreview(val revision: String, val snapshot: LibrarySnapshot)
+    private var libraryScanPreviews: Map<String, LibraryScanPreview> = emptyMap()
+    var libraryScanProgress by state.property<LibraryScanProgress?>(null)
+        private set
     private var libraryFormatTarget: LibraryFormatTarget? = null
     private var libraryFormatLookup: Job? = null
     var libraryFormat by state.property<LibraryFormatResult?>(null)
@@ -1125,10 +1129,55 @@ internal class CloudModel(
             val app = getApplication<Application>() as? DroidApplication
             if (app != null && (!include || follow == false)) LibraryFollowJob.clear(app, access.owner, folder.id)
             viewModelScope.launch {
+                if (page == Page.Library && access == playbackAccess()) {
+                    refresh(librarySourceId = folder.id.takeIf { include })
+                }
                 rescheduleLibrary()
-                if (page == Page.Library && access == playbackAccess()) refresh()
             }
         }
+    }
+
+    fun changeLibraryExclusions(access: PlaybackAccess, source: LibrarySource, excluded: Set<String>) {
+        if (access != playbackAccess() || source.folder.id in excluded) return
+        val privacy = getApplication<Application>().appPrivacy
+        val epoch = privacy?.accessEpoch
+        fun unlocked() = privacy?.state?.value?.locked != true && privacy?.accessEpoch == epoch
+        work(appString(R.string.library_excluded_folders), action = {
+            withVerifiedAccountData { owner ->
+                if (owner != access.owner || !unlocked()) return@withVerifiedAccountData false
+                var changed = false
+                libraryStore.edit(owner) { data ->
+                    val saved = data.sources.firstOrNull { it.folder.id == source.folder.id }
+                    if (saved == null || saved.revision != source.revision || saved.excludedFolderIds == excluded) {
+                        return@edit data
+                    }
+                    changed = true
+                    val updated = saved.copy(excludedFolderIds = excluded, baseline = false, revision = UUID.randomUUID().toString())
+                        .withoutExcludedSubtrees()
+                    data.copy(sources = data.sources.map { if (it.folder.id == source.folder.id) updated else it })
+                }
+                changed
+            }
+        }) { changed ->
+            if (!changed || !unlocked() || access != playbackAccess()) return@work
+            libraryMetadataPolicyRevision++
+            libraryMetadataLookup?.cancel()
+            libraryEpisodeLookup?.cancel()
+            libraryScanPreviews = libraryScanPreviews - source.folder.id
+            LibraryFollowJob.clear(getApplication(), access.owner, source.folder.id)
+            WorkspaceWidget.refresh(getApplication<Application>())
+            if (page == Page.Library) refresh(librarySourceId = source.folder.id)
+        }
+    }
+
+    internal suspend fun readCachedFileTreeFolder(access: PlaybackAccess, parent: String): List<CloudFile>? {
+        val privacy = getApplication<Application>().appPrivacy
+        val epoch = privacy?.accessEpoch
+        fun current() = access == playbackAccess() && privacy?.state?.value?.locked != true && privacy?.accessEpoch == epoch
+        if (!current()) return null
+        return withContext(Dispatchers.IO + AccountSessions.bind(access.stamp)) {
+            readSavedDriveDirectory(access.owner, parent, preferIndex = true)
+        }.takeIf { current() }
     }
 
     internal suspend fun librarySourcesForMetadataSettings(access: PlaybackAccess): List<LibrarySource> {
@@ -1175,16 +1224,7 @@ internal class CloudModel(
             libraryTmdbMisses.evictAll()
             libraryMetaTubeMisses.evictAll()
             WorkspaceWidget.refresh(getApplication<Application>())
-            viewModelScope.launch {
-                showLibrary(access)
-                if (page == Page.Library && access == playbackAccess()) {
-                    if (location.libraryFileId != null) {
-                        selectLibrarySeason(librarySeason)
-                        loadLibraryMetaTube()
-                    }
-                    fetchLibraryMetadata(access)
-                }
-            }
+            refreshLibraryAfterProviderChange(access)
         }
         return saved && unlocked() && access == playbackAccess()
     }
@@ -1289,7 +1329,10 @@ internal class CloudModel(
     internal suspend fun applyMetaTube(scope: LibraryMetaTubeScope, candidate: MetaTubeCandidate) {
         val connection = metaTubeConnection(scope)
         val match = MetaTubeClient(connection).details(candidate)
-        writeMetaTube(scope) { owner -> metaTubeMatches.bind(owner, scope.files.first(), connection.endpoint, match) }
+        writeMetaTube(scope) { owner ->
+            if (!metaTubeMatches.bind(owner, scope.files.first(), connection.endpoint, match, scope.configuration))
+                throw CancellationException()
+        }
         libraryMetaTubeRevision++
         if (libraryMetaTubeCurrent(scope)) {
             showLibrary(scope.access)
@@ -1300,7 +1343,9 @@ internal class CloudModel(
 
     internal suspend fun removeMetaTube(scope: LibraryMetaTubeScope) {
         val endpoint = metaTubeConnection(scope).endpoint
-        writeMetaTube(scope) { owner -> metaTubeMatches.unbind(owner, scope.files, endpoint) }
+        writeMetaTube(scope) { owner ->
+            if (!metaTubeMatches.unbind(owner, scope.files, endpoint, scope.configuration)) throw CancellationException()
+        }
         libraryMetaTubeRevision++
         if (libraryMetaTubeCurrent(scope)) {
             showLibrary(scope.access)
@@ -1337,6 +1382,10 @@ internal class CloudModel(
         library?.let { library = it.copy(metaTube = emptyMap()) }
         clearLibraryMetaTube()
         val access = playbackAccess() ?: return
+        refreshLibraryAfterProviderChange(access)
+    }
+
+    private fun refreshLibraryAfterProviderChange(access: PlaybackAccess) {
         viewModelScope.launch {
             showLibrary(access)
             if (page == Page.Library && access == playbackAccess()) {
@@ -1630,8 +1679,10 @@ internal class CloudModel(
     }
 
     private fun fetchLibraryMetadata(access: PlaybackAccess) {
+        if (location.libraryFileId == null && libraryScanProgress?.phase == LibraryScanPhase.Files) return
         libraryMetadataLookup?.cancel()
         libraryMatchLoading = false
+        if (libraryScanProgress?.phase == LibraryScanPhase.Metadata) libraryScanProgress = null
         if (page != Page.Library) return
         val initial = library?.takeIf {
             it.owner == access.owner && it.metadataPolicyRevision == libraryMetadataPolicyRevision
@@ -1657,32 +1708,58 @@ internal class CloudModel(
         val canSearchTmdb = tmdbCatalog.hasToken() && works.any { work ->
             LibraryMetadataProvider.Tmdb in work.metadata.searchOrder && work.tmdbQuery() != null
         }
-        val canSearchMetaTube = adult && metaTubeConfig.configured && works.any { work ->
-            LibraryMetadataProvider.MetaTube in work.metadata.searchOrder && work.metaTubeEligible && work.metaTubeNumber() != null
+        val canLoadMetaTube = adult && metaTubeConfig.configured && works.any { work ->
+            initial.metaTubeMatch(work)?.needsDetails == true ||
+                (LibraryMetadataProvider.MetaTube in work.metadata.searchOrder && work.metaTubeEligible && work.metaTubeNumber() != null)
         }
         val canEnrichTmdb = activeFile == null && tmdbCatalog.hasToken() &&
             works.any { work -> initial.tmdbIdentity(work) != null && initial.tmdbMatch(work)?.needsDetails != false }
-        if (!canSearchTmdb && !canSearchMetaTube && !canEnrichTmdb) return
+        if (!canSearchTmdb && !canLoadMetaTube && !canEnrichTmdb) return
 
+        val showProgress = activeFile == null && works.isNotEmpty() && libraryScanProgress?.phase != LibraryScanPhase.Files
+        val videoCount = works.sumOf { it.media.size }
+        if (showProgress) libraryScanProgress = LibraryScanProgress(0, videoCount, phase = LibraryScanPhase.Metadata)
         libraryMatchLoading = activeFile != null
         libraryMetadataLookup = viewModelScope.launch {
             try {
                 val token = if (canSearchTmdb || canEnrichTmdb) metadataCredential(tmdbCatalog::token) else null
-                val metaTube = if (canSearchMetaTube) metadataCredential(metaTubeConfig::read) else null
+                val metaTube = if (canLoadMetaTube) metadataCredential(metaTubeConfig::read) else null
                 val metaTubeClient = metaTube?.let(::MetaTubeClient)
                 val unavailable = mutableSetOf<LibraryMetadataProvider>()
                 val detailed = mutableSetOf<TmdbIdentity>()
                 val resolved = mutableMapOf<TmdbQuery, TmdbWork>()
-                var defaultRequests = 24
-                var explicitRequests = 0
+                var requestsInBatch = 0
                 var unpublished = 0
                 var published = false
+                var matchedWorks = 0
+                var checkedVideos = 0
+                var lastProgressAt = 0L
+
+                fun reportProgress(filesProcessed: Int, immediate: Boolean = false) {
+                    if (!showProgress || !current() || libraryScanProgress?.phase != LibraryScanPhase.Metadata) return
+                    val now = SystemClock.elapsedRealtime()
+                    if (!immediate && now - lastProgressAt < 120L) return
+                    lastProgressAt = now
+                    libraryScanProgress = LibraryScanProgress(filesProcessed, videoCount, matchedWorks,
+                        phase = LibraryScanPhase.Metadata)
+                }
 
                 suspend fun publish() {
                     if (unpublished == 0 || !current()) return
                     showLibrary(access)
                     unpublished = 0
                     published = true
+                }
+
+                suspend fun requestSlot(): Boolean {
+                    if (requestsInBatch >= 8) {
+                        publish()
+                        delay(1_000L)
+                        requestsInBatch = 0
+                    }
+                    if (!current()) return false
+                    requestsInBatch++
+                    return true
                 }
 
                 suspend fun <T> store(change: (String) -> T): T? {
@@ -1696,14 +1773,8 @@ internal class CloudModel(
 
                 for (work in works) {
                     if (!current()) break
-                    val useDefaultBudget = work.metadata.usesDefaults
-                    if (useDefaultBudget && defaultRequests == 0) continue
-                    if (!useDefaultBudget && explicitRequests >= 12) {
-                        publish()
-                        delay(1_000L)
-                        explicitRequests = 0
-                        if (!current()) break
-                    }
+                    reportProgress(checkedVideos)
+                    checkedVideos += work.media.size
                     val data = library ?: break
                     val files = work.media.map { it.file.id }
                     val priorMetaTube = data.metaTubeBinding(work)
@@ -1711,7 +1782,7 @@ internal class CloudModel(
                     var changed = false
                     if (priorMetaTube?.automatic != false && !data.hasManualTmdb(work)) {
                         for (provider in work.metadata.searchOrder) {
-                            if (!current() || (useDefaultBudget && defaultRequests == 0)) break
+                            if (!current()) break
                             val alreadyMatched = when (provider) {
                                 LibraryMetadataProvider.Tmdb -> priorTmdb != null
                                 LibraryMetadataProvider.MetaTube -> priorMetaTube != null
@@ -1727,14 +1798,17 @@ internal class CloudModel(
                                         val key = Triple(access.owner, language, query)
                                         if ((libraryTmdbMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
                                         val match = resolved[query] ?: run {
-                                            if (useDefaultBudget) defaultRequests-- else explicitRequests++
+                                            if (!requestSlot()) break
                                             tmdbClient.match(token, query, language)?.also { resolved[query] = it }
                                         }
                                         if (match == null) {
                                             if (current()) libraryTmdbMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
                                             continue
                                         }
-                                        store { owner -> tmdbCatalog.bindAutomatic(owner, language, files.toSet(), match, tmdbEpoch) } == true
+                                        store { owner ->
+                                            tmdbCatalog.bindAutomatic(owner, language, files.toSet(), match, tmdbEpoch,
+                                                checkedSeries = query.seasonEpisodes.isNotEmpty())
+                                        } == true
                                     }
                                     LibraryMetadataProvider.MetaTube -> {
                                         if (!work.metaTubeEligible || metaTube == null || metaTubeClient == null) continue
@@ -1743,13 +1817,13 @@ internal class CloudModel(
                                         if ((libraryMetaTubeMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
                                         val allowed = store { owner -> metaTubeMatches.allowsAutomatic(owner, files, metaTube.endpoint, number) }
                                         if (allowed != true || !current()) continue
-                                        explicitRequests++
+                                        if (!requestSlot()) break
                                         val match = lookupMetaTubeMatch(metaTubeClient, number, ::current)
                                         if (match == null) {
                                             if (current()) libraryMetaTubeMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
                                             continue
                                         }
-                                        store { owner -> metaTubeMatches.bindAutomatic(owner, files, metaTube.endpoint, match) } == true
+                                        store { owner -> metaTubeMatches.bindAutomatic(owner, files, metaTube.endpoint, match, metaTubeEpoch) } == true
                                     }
                                     else -> continue
                                 }
@@ -1763,34 +1837,105 @@ internal class CloudModel(
                     }
                     if (!current()) break
                     if (changed) {
+                        matchedWorks++
                         libraryMetaTubeRevision++
                         unpublished++
-                        if (activeFile != null || useDefaultBudget || !published || unpublished >= 4) publish()
+                        if (activeFile != null || !published || unpublished >= 4) publish()
                         if (activeFile != null && current()) {
                             selectLibrarySeason(librarySeason)
                             loadLibraryMetaTube()
                         }
                     }
-                    if (activeFile != null || (useDefaultBudget && defaultRequests == 0) || token == null ||
-                        LibraryMetadataProvider.Tmdb in unavailable) continue
+                }
+                publish()
+                reportProgress(checkedVideos, immediate = true)
+                if (showProgress && libraryScanProgress?.phase == LibraryScanPhase.Metadata) libraryScanProgress = null
+
+                if (token != null && LibraryMetadataProvider.Tmdb !in unavailable) {
+                    for (work in works) {
+                        if (!current()) break
+                        val data = library ?: break
+                        val identity = data.tmdbIdentity(work)?.takeIf { it.kind == TmdbKind.Tv } ?: continue
+                        if (data.hasManualTmdb(work) || LibraryMetadataProvider.Tmdb !in work.metadata.searchOrder) continue
+                        val query = work.tmdbQuery()?.takeIf { it.year != null && it.seasonEpisodes.isNotEmpty() } ?: continue
+                        val files = work.media.mapTo(mutableSetOf()) { it.file.id }
+                        if (files.none { data.tmdbLinks[it] == identity && it !in data.tmdbCheckedSeriesFiles }) continue
+                        if (!requestSlot()) break
+                        try {
+                            when (val check = tmdbClient.correctTvMatch(token, query, language, identity)) {
+                                TmdbSeriesCheck.Confirmed -> if (store { owner ->
+                                        tmdbCatalog.markAutomaticSeriesChecked(owner, files, identity, tmdbEpoch)
+                                    } == true) unpublished++
+                                is TmdbSeriesCheck.Replace -> if (store { owner ->
+                                        tmdbCatalog.bindAutomatic(owner, language, files, check.work, tmdbEpoch,
+                                            replacing = identity, checkedSeries = true)
+                                    } == true) {
+                                    unpublished++
+                                    publish()
+                                    if (activeFile != null && current()) selectLibrarySeason(librarySeason)
+                                }
+                                TmdbSeriesCheck.Unresolved -> Unit
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Exception) {
+                            if (metadataProviderUnavailable(error)) {
+                                unavailable.add(LibraryMetadataProvider.Tmdb)
+                                break
+                            }
+                        }
+                    }
+                    publish()
+                }
+
+                // Match every discoverable title before spending requests on richer details.
+                if (metaTube != null && metaTubeClient != null && LibraryMetadataProvider.MetaTube !in unavailable) {
+                    for (work in works) {
+                        if (!current()) break
+                        val match = library?.metaTubeMatch(work)?.takeIf(MetaTubeMatch::needsDetails) ?: continue
+                        if (!requestSlot()) break
+                        try {
+                            val refreshed = metaTubeClient.details(match.movie)
+                            val files = work.media.map { it.file.id }
+                            if (store { owner ->
+                                    metaTubeMatches.refresh(owner, files, metaTube.endpoint, match, refreshed, metaTubeEpoch)
+                                } == true) {
+                                libraryMetaTubeRevision++
+                                unpublished++
+                                if (activeFile != null || !published || unpublished >= 4) publish()
+                                if (activeFile != null && current()) loadLibraryMetaTube()
+                            }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Exception) {
+                            if (metadataProviderUnavailable(error)) break
+                        }
+                    }
+                    publish()
+                }
+                if (activeFile != null || token == null || LibraryMetadataProvider.Tmdb in unavailable) return@launch
+                for (work in works) {
+                    if (!current()) break
                     val updated = library ?: break
                     val identity = updated.tmdbIdentity(work) ?: continue
                     if (updated.tmdbMatch(work)?.needsDetails == false || !detailed.add(identity)) continue
-                    if (useDefaultBudget) defaultRequests-- else explicitRequests++
+                    if (!requestSlot()) break
                     try {
                         val localized = tmdbClient.details(token, identity, language) ?: continue
                         if (store { owner -> tmdbCatalog.refresh(owner, language, localized, tmdbEpoch) } == true) {
                             unpublished++
-                            if (useDefaultBudget || !published || unpublished >= 4) publish()
+                            if (!published || unpublished >= 4) publish()
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (error: Exception) {
-                        if (metadataProviderUnavailable(error)) unavailable.add(LibraryMetadataProvider.Tmdb)
+                        if (metadataProviderUnavailable(error)) break
                     }
                 }
                 publish()
             } finally {
+                if (showProgress && libraryMetadataLookup === currentCoroutineContext()[Job] &&
+                    libraryScanProgress?.phase == LibraryScanPhase.Metadata) libraryScanProgress = null
                 if (activeFile != null && currentCoroutineContext().isActive && location === route &&
                     access == playbackAccess() && policyRevision == libraryMetadataPolicyRevision) libraryMatchLoading = false
             }
@@ -1839,14 +1984,24 @@ internal class CloudModel(
         val metaTubeRevision = libraryMetaTubeRevision
         val policyRevision = libraryMetadataPolicyRevision
         val privacyEpoch = app.appPrivacy?.accessEpoch
+        val previews = libraryScanPreviews
+        val incomplete = libraryIncompleteSources
         val data = withVerifiedAccountData { owner ->
-            val saved = libraryStore.read(owner)
+            val stored = libraryStore.read(owner)
+            val saved = stored.copy(sources = stored.sources.map { source ->
+                val preview = previews[source.folder.id]?.takeIf { it.revision == source.revision }
+                    ?: return@map source
+                val snapshot = preview.snapshot
+                // Keep the last complete library while a cache pass is still discovering folders.
+                source.copy(files = (source.files.orEmpty() + snapshot.files).associateBy(CloudFile::id).values.toList(),
+                    folderParents = source.folderParents + snapshot.folderParents).withoutExcludedSubtrees()
+            })
             val bindings = screenBindings.read(owner)
-            val works = saved.works(bindings)
+            val tmdb = tmdbCatalog.library(owner, language)
+            val works = saved.works(bindings, tmdb.links)
             val queue = playbackQueues.read(owner)
             val (history, finishedLocally) = libraryWatchEvidence(watchHistory.cached(access.stamp?.account?.coreOwner),
                 watchHistory.legacyRecords(owner), queue)
-            val tmdb = tmdbCatalog.library(owner, language)
             val nsfw = metaTubeMatches.nsfwBindings(owner,
                 works.asSequence().flatMap { work -> work.media.asSequence().map { it.file.id } })
             val metaTube = if (adultMetadata && app.appPrivacy?.state?.value?.locked != true) {
@@ -1857,23 +2012,27 @@ internal class CloudModel(
                     work.media.asSequence().map { it.file.id }
                 }, it) }.orEmpty()
             } else emptyMap()
-            LibraryPresentation(owner, saved.sources, works, saved.annotations, history, libraryScanIncomplete,
+            val missing = saved.sources.map { it.folder.id }.toSet().intersect(incomplete)
+            LibraryPresentation(owner, saved.sources, works, saved.annotations, history, missing.isNotEmpty(),
                 libraryCollections.read(owner), finishedLocally,
                 tmdb = tmdb.works, tmdbLinks = tmdb.links, currentQueueFile = queue?.current, tmdbArtwork = tmdb.artwork,
                 metaTube = metaTube, metaTubeConfiguration = metaTubeConfiguration, tmdbManualFiles = tmdb.manualFiles,
-                metadataPolicyRevision = policyRevision, nsfwBindings = nsfw)
+                metadataPolicyRevision = policyRevision, nsfwBindings = nsfw, incompleteSourceIds = missing,
+                tmdbCheckedSeriesFiles = tmdb.checkedSeriesFiles)
         }
         if (access == playbackAccess() && page == Page.Library &&
             epoch == TmdbCatalog.revision.value && language == libraryLanguage() &&
             MetaTubeConfigStore.revision.value == metaTubeConfiguration && adultMetadataEnabled(app) == adultMetadata &&
             libraryMetaTubeRevision == metaTubeRevision && policyRevision == libraryMetadataPolicyRevision &&
-            privacyEpoch == app.appPrivacy?.accessEpoch) library = data
+            privacyEpoch == app.appPrivacy?.accessEpoch && previews === libraryScanPreviews &&
+            incomplete == libraryIncompleteSources) library = data
     }
 
-    private suspend fun refreshLibrary() {
+    private suspend fun refreshLibrary(sourceId: String?) {
         val access = playbackAccess() ?: return
+        libraryMetadataLookup?.cancel()
         showLibrary(access)
-        scanLibrary(access, followedOnly = false)
+        scanLibrary(access, followedOnly = false, sourceId = sourceId)
         showLibrary(access)
         clearRichLibraryDetails()
         if (location.libraryFileId != null) selectLibrarySeason(librarySeason)
@@ -1887,43 +2046,56 @@ internal class CloudModel(
         showLibrary(access)
     }
 
-    private suspend fun scanLibrary(access: PlaybackAccess, followedOnly: Boolean) {
+    private suspend fun scanLibrary(access: PlaybackAccess, followedOnly: Boolean, sourceId: String? = null) {
         libraryScan.lock()
         try {
             val privacy = getApplication<Application>().appPrivacy
-            fun current() = access == playbackAccess() && privacy?.state?.value?.locked != true
+            val privacyEpoch = privacy?.accessEpoch
+            fun current() = access == playbackAccess() && privacy?.state?.value?.locked != true && privacy?.accessEpoch == privacyEpoch
             if (!current()) return
-            val sources = withVerifiedAccountData(libraryStore::read).sources.filter { !followedOnly || it.follow }
+            val sources = withVerifiedAccountData(libraryStore::read).sources.filter {
+                (!followedOnly || it.follow) && (sourceId == null || it.folder.id == sourceId)
+            }
             if (sources.isEmpty()) return
+            if (!followedOnly) {
+                libraryScanPreviews = libraryScanPreviews - sources.map { it.folder.id }.toSet()
+                libraryScanProgress = LibraryScanProgress(0)
+            }
             val fresh = linkedMapOf<String, LibrarySnapshot>()
-            for (source in sources) {
+            var walkedFiles = 0
+            var walkedVideos = 0
+            for ((index, source) in sources.withIndex()) {
                 if (!current()) return
                 val id = source.folder.id
-                try {
-                    val snapshot = withContext(AccountSessions.bind(access.stamp)) {
-                        val folder = if (id.isEmpty()) source.folder else {
-                            val info = readWithRetry("info", "id" to id) as? JSONObject ?: return@withContext null
-                            if (info.stringOrNull("id") != id ||
-                                info.stringOrNull("kind")?.endsWith("folder", ignoreCase = true) != true) return@withContext null
-                            Folder(id, info.stringOrNull("name") ?: source.folder.name)
-                        }
-                        snapshotLibraryFolder(folder) { parent ->
-                            if (!current()) throw CancellationException()
-                            readWithRetry("files", "parent" to parent) as? JSONArray
-                                ?: throw CloudError("invalid_response", appString(R.string.library_partial))
-                        }
+                val result = scanLibraryFileTree(source.folder, source.excludedFolderIds, readCached = { parent ->
+                    if (!current()) throw CancellationException()
+                    readCachedFileTreeFolder(access, parent)
+                }, onUpdate = if (followedOnly) null else { update ->
+                    if (!current()) throw CancellationException()
+                    libraryScanProgress = LibraryScanProgress(
+                        walkedFiles + update.files,
+                        update.totalFiles?.takeIf { index == sources.lastIndex && fresh.size == index }?.plus(walkedFiles),
+                        walkedVideos + update.snapshot.files.size,
+                    )
+                    if (update.snapshot.files.isNotEmpty() && update.snapshot.files != source.files &&
+                        libraryScanPreviews[id]?.snapshot != update.snapshot) {
+                        libraryScanPreviews = libraryScanPreviews + (id to LibraryScanPreview(source.revision, update.snapshot))
+                        showLibrary(access)
                     }
-                    if (snapshot != null) fresh[id] = snapshot
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: CloudError) {
-                    if (error.code == "auth") throw error
-                }
+                })
+                walkedFiles += result.files
+                walkedVideos += result.snapshot.files.size
+                if (result.complete) fresh[id] = result.snapshot
             }
             if (!current()) return
-            if (!followedOnly) libraryScanIncomplete = fresh.size != sources.size
-            if (fresh.size != sources.size) return
-            if (sources.any { source ->
+            if (!followedOnly) {
+                val attempted = sources.map { it.folder.id }.toSet()
+                val others = if (sourceId == null) emptySet() else libraryIncompleteSources - attempted
+                libraryIncompleteSources = others + (attempted - fresh.keys)
+            }
+            if (fresh.isEmpty()) return
+            val completeSources = sources.filter { it.folder.id in fresh }
+            if (completeSources.any { source ->
                 val snapshot = fresh.getValue(source.folder.id)
                 source.folderParents != snapshot.folderParents || source.files?.map(::metadataFileIdentity) !=
                     snapshot.files.map(::metadataFileIdentity)
@@ -1931,9 +2103,11 @@ internal class CloudModel(
             val coroutine = currentCoroutineContext()
             val pending = withVerifiedAccountData { owner ->
                 coroutine.ensureActive()
-                if (privacy?.state?.value?.locked == true || accounts?.isCurrent(access.stamp) == false) emptyList()
-                else libraryStore.apply(owner, sources, fresh)
+                if (privacy?.state?.value?.locked == true || privacy?.accessEpoch != privacyEpoch ||
+                    accounts?.isCurrent(access.stamp) == false) emptyList()
+                else libraryStore.apply(owner, completeSources, fresh)
             }
+            if (!followedOnly && current()) libraryScanPreviews = libraryScanPreviews - fresh.keys
             if (getApplication<Application>() !is DroidApplication || !current() || pending.isEmpty()) return
             val latest = withVerifiedAccountData(libraryStore::read).sources.associateBy { it.folder.id }
             for (notice in pending) {
@@ -1943,6 +2117,7 @@ internal class CloudModel(
                 }
             }
         } finally {
+            if (!followedOnly && libraryScanProgress?.phase == LibraryScanPhase.Files) libraryScanProgress = null
             libraryScan.unlock()
         }
     }
@@ -2691,11 +2866,12 @@ internal class CloudModel(
     suspend fun scanDuplicates(access: BatchAccess, token: String, progress: (DuplicateProgress) -> Unit): DuplicateProgress {
         check(batchAccess() == access)
         val stamp = accountSession()
+        val owner = driveActivityOwner()
         return withContext(Dispatchers.IO + AccountSessions.bind(stamp)) {
             check(canScanDuplicates) { appString(R.string.duplicate_core_required) }
             api.call("folder_stats_begin", "scan" to token)
             try {
-                api.call("folder_index_sync", "scan" to token, "report_unavailable" to true)
+                api.syncDriveIndex(listingCache, owner, token, reportUnavailable = true)
                 var update: DuplicateProgress
                 do {
                     ensureActive()
@@ -2966,7 +3142,9 @@ internal class CloudModel(
         librarySeason = null
         libraryEpisodeLookup?.cancel()
         libraryEpisodes = emptyMap()
-        libraryScanIncomplete = false
+        libraryIncompleteSources = emptySet()
+        libraryScanPreviews = emptyMap()
+        libraryScanProgress = null
         savedVideoQueue = null
         watchRecords = emptyList()
         displayedWatchOwner = null
@@ -3202,7 +3380,8 @@ internal class CloudModel(
         displayDriveListing(files, fresh)
     }
 
-    fun refresh(freshStats: Boolean = false, debounceSearch: Boolean = false, forceSearch: Boolean = false, moreHistory: Boolean = false): Job? {
+    fun refresh(freshStats: Boolean = false, debounceSearch: Boolean = false, forceSearch: Boolean = false,
+        moreHistory: Boolean = false, librarySourceId: String? = null): Job? {
         if (!signedIn) return null
         loadJob?.cancel()
         stopFolderStats()
@@ -3235,7 +3414,7 @@ internal class CloudModel(
                         records = events
                     }
                     Page.WatchHistory -> refreshWatchHistory(moreHistory)
-                    Page.Library -> refreshLibrary()
+                    Page.Library -> refreshLibrary(librarySourceId)
                     Page.SharedFiles -> if (share != null) {
                         entries = readWithRetry(
                             "share_folder", "share" to share.id, "token" to share.token,
@@ -3574,6 +3753,24 @@ internal class CloudModel(
         }
     }
 
+    internal fun revealDriveTreeItem(origin: WorkspaceLocation, parentPath: List<Folder>, itemId: String) {
+        if (location !== origin || page != Page.Files || origin.search != null) return
+        if (parentPath.isEmpty()) {
+            clearSelection()
+            if (query.isNotEmpty()) editQuery("")
+        } else {
+            val parent = parentPath.fold(origin) { previous, folder ->
+                WorkspaceLocation(Page.Files, folder, parent = previous)
+            }
+            navigate(parent)
+        }
+        fileReveal = FileReveal(itemId)
+    }
+
+    internal fun clearFileReveal(expected: FileReveal) {
+        if (fileReveal === expected) fileReveal = null
+    }
+
     suspend fun readDriveActivity(firstDay: DayOfWeek, zone: ZoneId): DriveActivity? {
         val owner = driveActivityOwner() ?: return null
         val stamp = accountSession()
@@ -3625,12 +3822,16 @@ internal class CloudModel(
             location.search?.cursors?.size ?: 0, matches.hasNext, sessionOnly)
     }
 
-    private fun readSavedDriveDirectory(owner: String, parent: String): List<CloudFile>? {
-        val saved = listingCache.read(owner, parent) ?: try {
+    private fun readSavedDriveDirectory(owner: String, parent: String, preferIndex: Boolean = false): List<CloudFile>? {
+        fun indexed() = try {
             if (api.supportsCachedDriveListing) api.cachedDriveListing(parent) else null
         } catch (_: CloudError) {
             null
         }
+        val saved = if (preferIndex && api.supportsCachedDriveListing) {
+            listingCache.readAfterIndex(owner, parent) ?: indexed() ?: listingCache.read(owner, parent)
+        }
+            else listingCache.read(owner, parent) ?: indexed()
         return saved.takeIf { owner == transferHistory.verifiedAccountScope() }
     }
 
@@ -3795,10 +3996,13 @@ internal class CloudModel(
         val token = UUID.randomUUID().toString()
         api.call("folder_stats_begin", "scan" to token, "root" to (page == Page.Files && folder.id.isEmpty()))
         indexToken = token
+        val owner = driveActivityOwner()
         // Owned by the account, not the view. Navigating cancels only the awaiting coroutine.
         return viewModelScope.async(AccountSessions.bind(accountSession())) {
             try {
-                withContext(folderStatsDispatcher) { api.call("folder_index_sync", "scan" to token, "report_unavailable" to api.supportsDriveSearch) }
+                withContext(folderStatsDispatcher) {
+                    api.syncDriveIndex(listingCache, owner, token, reportUnavailable = api.supportsDriveSearch)
+                }
                 lastIndexSync = SystemClock.elapsedRealtime()
                 lastIndexFailure = null
             } catch (error: Exception) {

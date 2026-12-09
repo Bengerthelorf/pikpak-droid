@@ -15,10 +15,6 @@
     <string name="tmdb_settings">Library and sources</string>
     <string name="tmdb_settings_summary">Connect TMDB to find posters and descriptions</string>
     <string name="tmdb_online_title">Online movie and TV information</string>
-    <string name="tmdb_online_summary">Find posters and descriptions when you open or refresh the library. TMDB receives the parsed title, media type, year when available, and app language.</string>
-    <string name="tmdb_cache_clear">Clear TMDB cache</string>
-    <string name="tmdb_cache_clear_summary">Remove cached TMDB artwork and descriptions. Confirmed matches are kept and can reload when TMDB is enabled.</string>
-    <string name="tmdb_cache_cleared">TMDB cache cleared</string>
     <string name="tmdb_token">Custom TMDB token</string>
     <string name="tmdb_token_help">Enter a TMDB read access token. The app checks it before saving it on this device.</string>
     <string name="tmdb_remove_custom">Remove custom token</string>

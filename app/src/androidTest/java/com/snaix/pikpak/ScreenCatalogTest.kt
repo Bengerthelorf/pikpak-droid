@@ -43,7 +43,7 @@ class ScreenCatalogTest {
             Sample("海岸 第２季第３話.mkv", Triple("海岸", null, episode)),
             Sample("Sea (2024) WEB-DL.mp4", Triple("Sea", 2024, film)),
             Sample("Sea.2001.BluRay.mkv", Triple("Sea", 2001, film)),
-            Sample("Sea S00E02.mkv", Triple("Sea", null, ScreenPart(ScreenKind.Special, episode = 2))),
+            Sample("Sea S00E02.mkv", Triple("Sea", null, ScreenPart(ScreenKind.Special, season = 0, episode = 2))),
             Sample("海辺 特別編二.mkv", Triple("海辺", null, ScreenPart(ScreenKind.Special, episode = 2))),
             Sample("Sea OVA 1.mp4", Triple("Sea", null, ScreenPart(ScreenKind.Ova, episode = 1))),
             Sample("Harbor S02E01E02.mkv", Triple("Harbor", null, ScreenPart(ScreenKind.Collection, 2, 1, 2))),
@@ -81,6 +81,11 @@ class ScreenCatalogTest {
         assertEquals(1080, tagged.height)
         assertEquals("HEVC", tagged.codec)
         assertEquals("Maple", tagged.releaseGroup)
+        val fraction = parseScreenTitle("8½ (1963).mkv")
+        assertTrue(fraction.confident)
+        assertEquals("8 1⁄2", fraction.title)
+        assertEquals(screenTitleKey("8 1/2"), screenTitleKey("8½"))
+        assertTrue(parseScreenTitle("Harbor S02E01-E12.mkv").confident)
         val unknown = parseScreenTitle("Camera.mov")
         assertNull(unknown.height)
         assertNull(unknown.codec)

@@ -42,7 +42,6 @@
     <string name="library_blue">藍色</string>
     <string name="library_purple">紫色</string>
     <string name="library_empty">沒有符合條件的影片</string>
-    <string name="library_partial">掃描未完成，顯示上次完整結果。</string>
     <string name="library_updates">影視庫更新</string>
     <plurals name="library_versions">
         <item quantity="other">%1$d 個版本</item>

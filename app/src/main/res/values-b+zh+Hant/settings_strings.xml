@@ -9,7 +9,7 @@
     <string name="settings_cache">快取</string>
     <string name="settings_cache_summary">目錄快取、圖片預覽和儲存上限</string>
     <string name="settings_cleanup">清理本機資料</string>
-    <string name="settings_cleanup_summary">清除預覽、搜尋索引或已儲存的密碼</string>
+    <string name="settings_cleanup_summary">清除本機快取或已儲存的密碼</string>
     <string name="settings_clear_index_question">清除雲端硬碟搜尋索引？</string>
     <string name="settings_clear_index_message">移除本機已建立的目錄索引。重新建立目錄快取後，全碟搜尋和活動熱圖即可再次使用該索引。</string>
     <string name="settings_clear_index_busy">請等待目前的快取作業結束。</string>
@@ -18,11 +18,6 @@
     <string name="settings_forget_password_confirm">忘記</string>
     <string name="about_design_title">介面設計</string>
     <string name="about_design_description">PikPak-Droid 的導覽、對話框和控制項沿用 One UI。重點色跟隨應用程式主題，關於頁的玻璃圖案和雲端硬碟活動圖也使用這套配色。\n\n設定按用途分組。清理本機資料前會說明影響，並請你確認。</string>
-    <string name="about_background_title">頂端卡片背景</string>
-    <string name="about_background_description">使用主題背景，也可以為頂端卡片選擇一張照片。</string>
-    <string name="about_background_choose">選擇照片</string>
-    <string name="about_background_default">恢復主題背景</string>
-    <string name="about_background_failed">無法更換背景，請試試其他照片。</string>
     <string name="workspace_settings_title">設定</string>
     <string name="workspace_settings_back">返回</string>
     <string name="workspace_settings_appearance">外觀</string>
@@ -81,7 +76,7 @@
     <string name="app_update_category">關於與更新</string>
     <string name="app_update_check">檢查更新</string>
     <string name="app_update_checking">正在檢查更新…</string>
-    <string name="app_update_current">已是最新版本 · %1$s</string>
+    <string name="app_update_current">已是最新版本 %1$s</string>
     <string name="app_update_latest">GitHub 最新正式版 · %1$s</string>
     <string name="app_update_check_failed">暫時無法檢查 GitHub，請重試。</string>
     <string name="app_update_available">PikPak-Droid %1$s 已發布</string>

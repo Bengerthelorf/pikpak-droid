@@ -1,14 +1,10 @@
 package com.snaix.pikpak
 
 import android.os.Bundle
-import android.text.InputFilter
 import android.text.InputType
-import android.view.View
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.AppCompatEditText
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
@@ -26,30 +22,21 @@ class TmdbSettingsFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
             if (store.hasApplicationToken) return@apply
-            fun entry(id: String, label: Int, action: () -> Unit) {
-                addPreference(Preference(context).apply {
-                    key = id
-                    setTitle(label)
-                    isPersistent = false
-                    isIconSpaceReserved = false
-                    setOnPreferenceClickListener { action(); true }
-                })
-            }
-            entry("tmdb_token", R.string.tmdb_token, ::editToken)
-            entry("tmdb_remove_custom", R.string.tmdb_remove_custom) {
+            metadataAction("tmdb_token", R.string.tmdb_token, ::editToken)
+            metadataAction("tmdb_remove_custom", R.string.tmdb_remove_custom) {
                 AlertDialog.Builder(requireContext()).setTitle(R.string.tmdb_remove_custom)
                     .setMessage(R.string.tmdb_remove_custom_summary).setNegativeButton(R.string.ui_cancel, null)
                     .setPositiveButton(R.string.ui_ok) { _, _ ->
                         runAction { withContext(Dispatchers.IO) { store.clearCustomToken() } }
                     }.show()
             }
-            entry("tmdb_test", R.string.tmdb_test) {
+            metadataAction("tmdb_test", R.string.tmdb_test) {
                 runAction(R.string.tmdb_connected) {
                     val token = withContext(Dispatchers.IO) { store.token() } ?: throw TmdbFailure(401)
                     client.check(token)
                 }
             }
-            entry("tmdb_clear", R.string.tmdb_clear) {
+            metadataAction("tmdb_clear", R.string.tmdb_clear) {
                 AlertDialog.Builder(requireContext()).setTitle(R.string.tmdb_clear)
                     .setMessage(R.string.tmdb_clear_summary).setNegativeButton(R.string.ui_cancel, null)
                     .setPositiveButton(R.string.ui_ok) { _, _ ->
@@ -63,15 +50,7 @@ class TmdbSettingsFragment : PreferenceFragmentCompat() {
 
     private fun editToken() {
         val context = requireContext()
-        val entry = AppCompatEditText(context).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            isSaveEnabled = false
-            setSingleLine()
-            filters = arrayOf(InputFilter.LengthFilter(4096))
-            setHint(R.string.tmdb_token)
-        }
+        val entry = context.metadataConnectionField(InputType.TYPE_TEXT_VARIATION_PASSWORD, R.string.tmdb_token)
         val dialog = AlertDialog.Builder(context).setTitle(R.string.tmdb_token)
             .setMessage(R.string.tmdb_token_help)
             .setView(context.column().apply {

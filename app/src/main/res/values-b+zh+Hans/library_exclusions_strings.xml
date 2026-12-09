@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_directory_cache_missing">本地文件树里还没有此目录。请先在设置中更新目录缓存，再重试。</string>
+    <string name="library_directory_cache_incomplete">正在显示已有文件。点此进入目录缓存设置，更新文件树。</string>
+    <string name="library_excluded_folders">排除文件夹</string>
+    <plurals name="library_excluded_folder_count">
+        <item quantity="other">已排除 %d 个文件夹</item>
+    </plurals>
+    <string name="library_exclusions_summary">%1$s · 勾选后会跳过该文件夹及其全部子文件夹。</string>
+    <string name="library_exclusions_inherited">此文件夹已排除，可在上一级重新纳入。</string>
+    <string name="library_exclusions_check">排除 %1$s</string>
+    <string name="library_exclusions_clear">全部取消</string>
+</resources>

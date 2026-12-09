@@ -39,8 +39,9 @@ internal class MediaLibraryActions(
         loading: Boolean, error: String?, thumbnails: Boolean, randomSeed: Long?, term: String,
         browse: LibraryBrowsePage?, sort: Pair<LibraryBrowseSort, Boolean>, nsfwExpanded: Boolean,
         nsfwInWatching: Boolean, nsfwFilter: LibraryNsfwFilter,
-        nsfwOrganization: LibraryBrowsePresentation?): List<WorkspaceRow> = buildList {
+        nsfwOrganization: LibraryBrowsePresentation?, scanningFiles: Boolean): List<WorkspaceRow> = buildList {
         if (data == null) {
+            if (scanningFiles) return@buildList
             add(WorkspaceRow(text(when {
                 loading -> R.string.library_loading
                 error != null -> R.string.library_unavailable
@@ -54,21 +55,20 @@ internal class MediaLibraryActions(
         }
         val (category, color) = filter
         val selection = data.collections
-        val covered = data.sources.count { it.files != null }
-        if (data.incomplete || error != null || covered < data.sources.size) {
-            val description = if (loading && covered == 0) text(R.string.library_loading) else text(R.string.library_partial)
+        val covered = data.sources.count { it.files != null && it.folder.id !in data.incompleteSourceIds }
+        if (error != null || !scanningFiles && (data.incomplete || covered < data.sources.size)) {
+            val description = if (loading && covered == 0) text(R.string.library_loading)
+                else text(R.string.library_directory_cache_incomplete)
             add(WorkspaceRow(text(R.string.library_collection_coverage, covered, data.sources.size), description,
-                Symbol.Info, action = actions::refresh))
-        }
-        if (browse == null && selection.selected != LibraryCollection.All) {
-            val label = if (selection.selected == LibraryCollection.Custom) selection.custom?.title else null
-            add(WorkspaceRow(label ?: text(selection.selected.label),
-                if (selection.selected == LibraryCollection.Unwatched) text(R.string.library_unwatched_evidence) else null,
-                Symbol.ViewOptions, action = ::collections))
+                Symbol.Info, action = ::openDirectoryCache))
         }
         if (browse == null && randomSeed != null) add(WorkspaceRow(text(R.string.library_random), icon = Symbol.Video, action = ::randomOptions))
-        if (browse == null && (category != LibraryCategory.All || color != null)) {
-            val description = listOfNotNull(text(category.label), color?.let { text(it.label) }).joinToString(" · ")
+        if (browse == null && (category != LibraryCategory.All || color != null || selection.selected != LibraryCollection.All)) {
+            val description = listOfNotNull(
+                category.takeUnless { it == LibraryCategory.All }?.let { text(it.label) },
+                color?.let { text(it.label) },
+                selection.selected.takeUnless { it == LibraryCollection.All }?.let { presetTitle(it, selection) },
+            ).joinToString(" · ")
             add(WorkspaceRow(text(R.string.library_filter), description, Symbol.ViewOptions, action = ::filters))
         }
         if (term.isNotBlank()) add(WorkspaceRow(text(R.string.library_search), term, Symbol.Search,
@@ -122,7 +122,7 @@ internal class MediaLibraryActions(
                         Symbol.Play, fileId = record.fileId, thumbnail = thumbnail(work, record.fileId),
                         action = { show(work, data) })
                 })
-                if (watching.isEmpty()) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
+                if (watching.isEmpty() && !scanningFiles) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
                 return@buildList
             }
             if (watching.isNotEmpty()) {
@@ -156,7 +156,7 @@ internal class MediaLibraryActions(
                     WorkspaceRow(name, countTitles(genres.getValue(name)), Symbol.Movie,
                         action = { model.openLibraryBrowse(LibraryBrowsePage.Genre(name)) })
                 })
-                if (genres.isEmpty()) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
+                if (genres.isEmpty() && !scanningFiles) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
                 return@buildList
             }
             if (genres.isNotEmpty()) {
@@ -212,7 +212,7 @@ internal class MediaLibraryActions(
             }
             if (browse.isNsfwBrowse) {
                 nsfwFilter.actor?.let { add(WorkspaceRow(text(R.string.library_nsfw_actors), it, Symbol.Person, action = ::filterNsfwActors)) }
-                nsfwFilter.tag?.let { add(WorkspaceRow(text(R.string.library_nsfw_tags_title), it, Symbol.FileKind, action = ::filterNsfwTags)) }
+                nsfwFilter.tag?.let { add(WorkspaceRow(text(R.string.library_nsfw_tags_title), it, Symbol.Tag, action = ::filterNsfwTags)) }
             }
             if (nsfwOrganization != null) {
                 data.browseSections(filtered, nsfwOrganization).forEach { section ->
@@ -225,11 +225,11 @@ internal class MediaLibraryActions(
                 addAll((if (browse == null) filtered else data.sortedWorks(filtered, sort)).map(::tile))
             }
             if (browse != null) {
-                if (filtered.isEmpty()) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
+                if (filtered.isEmpty() && !scanningFiles) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
                 return@buildList
             }
         }
-        if (works.isEmpty() && !loading) {
+        if (works.isEmpty() && !loading && !scanningFiles) {
             val filtered = category != LibraryCategory.All || color != null || term.isNotBlank() ||
                 selection.selected != LibraryCollection.All || randomSeed != null
             add(WorkspaceRow(text(if (selection.selected == LibraryCollection.All) R.string.library_empty
@@ -345,11 +345,23 @@ internal class MediaLibraryActions(
 
     fun add() {
         val access = model.playbackAccess() ?: return
-        actions.pickFolder(text(R.string.library_add), text(R.string.library_add_destination),
-            confirmLabel = text(R.string.library_use_this_folder)) { folder ->
-            model.changeLibrarySource(access, folder)
-        }
+        val location = model.location
+        fun current() = location === model.location && model.playbackAccess() == access &&
+            context.appPrivacy?.state?.value?.locked != true
+        actions.show(CloudFolderPicker(context, text(R.string.library_add), CloudFolderSelection.Destination(
+            text(R.string.library_add_destination), excluded = emptySet(),
+            confirmLabel = text(R.string.library_use_this_folder), confirm = { folder ->
+                if (current()) model.changeLibrarySource(access, folder)
+            }),
+            readFolder = { readSourceDirectory(access, it) },
+            isCurrentAccount = ::current,
+        ).dialog)
     }
+
+    private fun openDirectoryCache() = context.startActivity(settingsIntent(context, SettingsSection.Cache))
+
+    private suspend fun readSourceDirectory(access: PlaybackAccess, parent: String): List<CloudFile> =
+        model.readCachedFileTreeFolder(access, parent) ?: error(text(R.string.library_directory_cache_missing))
 
     fun addFolder(file: CloudFile) {
         val access = model.playbackAccess() ?: return
@@ -360,6 +372,19 @@ internal class MediaLibraryActions(
     private fun sourceOptions(access: PlaybackAccess, source: LibrarySource) {
         fun current() = model.playbackAccess() == access && model.page == Page.Library
         actions.choices(source.folder.name, listOf(
+            Choice(text(R.string.library_excluded_folders), Symbol.Folder, context.resources.getQuantityString(
+                R.plurals.library_excluded_folder_count, source.excludedFolderIds.size, source.excludedFolderIds.size),
+                opensSubmenu = true) {
+                val route = model.location
+                val privacyEpoch = context.appPrivacy?.accessEpoch
+                fun canEdit() = current() && route === model.location &&
+                    context.appPrivacy?.state?.value?.locked != true && privacyEpoch == context.appPrivacy?.accessEpoch
+                showLibraryExcludedFolders(context, actions, source.folder, source.excludedFolderIds,
+                    readFolder = { readSourceDirectory(access, it) },
+                    isCurrent = ::canEdit,
+                    onSave = { model.changeLibraryExclusions(access, source, it) },
+                )
+            },
             Choice(text(if (source.follow) R.string.library_unfollow else R.string.library_follow), Symbol.Clock,
                 if (source.follow) null else text(R.string.library_follow_description)) {
                 if (current()) {
@@ -378,44 +403,58 @@ internal class MediaLibraryActions(
     }
 
     fun filters() {
-        actions.choices(text(R.string.library_filter), listOf(
-            Choice(text(R.string.library_category), Symbol.FileKind, text(model.libraryCategory.label), opensSubmenu = true) {
-                actions.choices(text(R.string.library_category), LibraryCategory.entries.map { category ->
-                    Choice(text(category.label), Symbol.Video, selected = model.libraryCategory == category) {
-                        if (category == LibraryCategory.Nsfw) model.openLibraryBrowse(LibraryBrowsePage.Category(category))
-                        else model.libraryCategory = category
-                    }
-                }, navigateUp = ::filters)
-            },
-            Choice(text(R.string.library_color), Symbol.Star, text(model.libraryLabel?.label ?: R.string.library_any_label),
+        val access = model.playbackAccess() ?: return
+        val state = model.library?.takeIf { it.owner == access.owner }?.collections
+        val location = model.location
+        val privacy = context.appPrivacy
+        val epoch = privacy?.accessEpoch
+        fun current() = model.page == Page.Library && model.location === location && model.playbackAccess() == access &&
+            privacy?.state?.value?.locked != true && privacy?.accessEpoch == epoch
+        fun back() { if (current()) filters() }
+        actions.choices(text(R.string.library_filter), buildList {
+            add(Choice(text(R.string.library_category), model.libraryCategory.filterSymbol, text(model.libraryCategory.label),
                 opensSubmenu = true) {
-                tags(selected = model.libraryLabel, navigateUp = ::filters) { model.libraryLabel = it }
-            },
-        ))
+                if (current()) {
+                    actions.choices(text(R.string.library_category), LibraryCategory.entries.map { category ->
+                        Choice(text(category.label), category.filterSymbol, selected = model.libraryCategory == category) {
+                            if (current()) {
+                                if (category == LibraryCategory.Nsfw) model.openLibraryBrowse(LibraryBrowsePage.Category(category))
+                                else model.libraryCategory = category
+                            }
+                        }
+                    }, navigateUp = ::back)
+                }
+            })
+            add(Choice(text(R.string.library_color), Symbol.Tag, text(model.libraryLabel?.label ?: R.string.library_any_label),
+                opensSubmenu = true) {
+                if (current()) {
+                    tags(selected = model.libraryLabel, navigateUp = ::back) { if (current()) model.libraryLabel = it }
+                }
+            })
+            if (state == null) return@buildList
+            LibraryCollection.entries.forEach { preset ->
+                val configure = preset == LibraryCollection.Custom && state.custom == null
+                add(Choice(presetTitle(preset, state), preset.filterSymbol,
+                    detail = when (preset) {
+                        LibraryCollection.Recent -> text(R.string.library_collection_days, 30)
+                        LibraryCollection.Unwatched -> text(R.string.library_unwatched_evidence)
+                        else -> null
+                    }, selected = preset == state.selected, opensSubmenu = configure,
+                    separated = preset == LibraryCollection.All) {
+                    if (current()) {
+                        if (configure) editRule(null, ::current) else model.selectLibraryCollection(preset)
+                    }
+                })
+            }
+            if (state.custom != null) add(Choice(text(R.string.library_collection_edit), Symbol.Rename,
+                opensSubmenu = true) { if (current()) editRule(state.custom, ::current) })
+        })
     }
 
-    fun collections() {
-        val access = model.playbackAccess() ?: return
-        val state = model.library?.takeIf { it.owner == access.owner }?.collections ?: return
-        fun current() = model.page == Page.Library && model.playbackAccess() == access &&
-            context.appPrivacy?.state?.value?.locked != true
-        val choices = LibraryCollection.entries.map { choice ->
-            Choice(if (choice == LibraryCollection.Custom) state.custom?.title ?: text(choice.label) else text(choice.label),
-                Symbol.ViewOptions,
-                detail = when (choice) {
-                    LibraryCollection.Recent -> text(R.string.library_collection_days, 30)
-                    LibraryCollection.Unwatched -> text(R.string.library_unwatched_evidence)
-                    else -> null
-                },
-                selected = choice == state.selected, opensSubmenu = choice == LibraryCollection.Custom && state.custom == null) {
-                if (current()) {
-                    if (choice == LibraryCollection.Custom && state.custom == null) editRule(null, ::current)
-                    else model.selectLibraryCollection(choice)
-                }
-            }
-        }
-        actions.choices(text(R.string.library_collections), choices + Choice(text(R.string.library_collection_edit), Symbol.Rename,
-            opensSubmenu = true) { if (current()) editRule(state.custom, ::current) })
+    private fun presetTitle(preset: LibraryCollection, state: LibraryCollections): String = when (preset) {
+        LibraryCollection.All -> text(R.string.library_collection_all)
+        LibraryCollection.Custom -> state.custom?.title ?: text(preset.label)
+        else -> text(preset.label)
     }
 
     private fun editRule(prior: LibraryRule?, current: () -> Boolean) {
@@ -484,7 +523,7 @@ internal class MediaLibraryActions(
         val labels = listOf<MediaLabel?>(null) + MediaLabel.entries
         actions.choices(title, labels.map { label ->
             Choice(text(label?.label ?: R.string.library_any_label),
-                Symbol.Star, selected = label == selected) { choose(label) }
+                Symbol.Tag, selected = label == selected) { choose(label) }
         }, allowWhileBusy = true, navigateUp = navigateUp)
     }
 
@@ -590,7 +629,12 @@ internal class MediaLibraryActions(
             (art?.poster?.path ?: match?.poster)?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient) }, title,
             subtitle, playLabel, resume, { if (current()) openPlayback(primary.file, resume, ::current) },
             seasons.map { option ->
-                Choice(option.number?.let { text(R.string.screen_season_value, it) } ?: text(R.string.library_other_parts),
+                val label = when (val number = option.number) {
+                    null -> text(R.string.library_other_parts)
+                    0 -> text(R.string.screen_special)
+                    else -> text(R.string.screen_season_value, number)
+                }
+                Choice(label,
                     Symbol.Movie, selected = option == shownSeason) { if (current()) model.selectLibrarySeason(option.number ?: -1) }
             }, formats, art?.hero?.takeIf { showTmdbImages }?.poster(data.owner, model.tmdbClient), metaTubeCover)))
         if (!series) {
@@ -684,7 +728,7 @@ internal class MediaLibraryActions(
             if (metaTubeMatch.cast.isNotEmpty()) add(WorkspaceRow(text(R.string.tmdb_cast), metaTubeMatch.cast.joinToString(" · "), Symbol.Person))
             if (metaTubeMatch.genres.isNotEmpty()) {
                 val tags = text(R.string.library_nsfw_tags_title)
-                add(WorkspaceRow(tags, metaTubeMatch.genres.joinToString(" · "), Symbol.FileKind,
+                add(WorkspaceRow(tags, metaTubeMatch.genres.joinToString(" · "), Symbol.Tag,
                     action = { if (current()) actions.result(tags, metaTubeMatch.genres.joinToString("\n")) }))
             }
             add(WorkspaceRow(context.getString(R.string.metatube_source, metaTubeMatch.movie.provider),
@@ -770,6 +814,25 @@ internal val LibraryCategory.label: Int
         LibraryCategory.Anime -> R.string.library_anime
         LibraryCategory.Unclassified -> R.string.library_unclassified
         LibraryCategory.Nsfw -> R.string.library_nsfw
+    }
+
+private val LibraryCategory.filterSymbol: Symbol
+    get() = when (this) {
+        LibraryCategory.All -> Symbol.GridView
+        LibraryCategory.Films -> Symbol.Movie
+        LibraryCategory.Series -> Symbol.Video
+        LibraryCategory.Anime -> Symbol.Image
+        LibraryCategory.Unclassified -> Symbol.Folder
+        LibraryCategory.Nsfw -> Symbol.Lock
+    }
+
+private val LibraryCollection.filterSymbol: Symbol
+    get() = when (this) {
+        LibraryCollection.All -> Symbol.ListView
+        LibraryCollection.Recent -> Symbol.Clock
+        LibraryCollection.Unfinished -> Symbol.Pause
+        LibraryCollection.Unwatched -> Symbol.Play
+        LibraryCollection.Custom -> Symbol.ViewOptions
     }
 
 internal val LibraryBrowsePage?.isNsfwBrowse: Boolean

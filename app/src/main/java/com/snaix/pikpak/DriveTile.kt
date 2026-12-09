@@ -1,7 +1,6 @@
 package com.snaix.pikpak
 
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -12,7 +11,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.appcompat.widget.AppCompatCheckBox
-import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
@@ -58,14 +56,8 @@ internal class DriveTileHolder(
     private val folderCover = FolderTileArtwork(context, scope, covers)
     private var posters: PosterLayers? = null
     private val labelDot = View(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-    private val more = AppCompatImageButton(context).apply {
-        setImageDrawable(context.icon(Symbol.More))
-        selectableBackground(true)
-    }
-    private val drag = AppCompatImageButton(context).apply {
-        setImageDrawable(context.icon(Symbol.Move))
-        selectableBackground(true)
-    }
+    private val more = context.borderlessIconButton(Symbol.More)
+    private val drag = context.borderlessIconButton(Symbol.Move)
     private val check = AppCompatCheckBox(context).apply { isClickable = false; isFocusable = false }
     private val name = context.label(size = 14f).apply {
         maxLines = 2
@@ -98,6 +90,7 @@ internal class DriveTileHolder(
         val tile = checkNotNull(row.tile)
         val context = itemView.context
         itemView.isSelected = row.selected == true
+        itemView.isPressed = row.revealed
         itemView.isFocusable = row.action != null
         itemView.setOnClickListener { row.action?.invoke() }
         val longClick = row.onLongClick?.let { action -> View.OnLongClickListener { action(); true } }
@@ -121,7 +114,6 @@ internal class DriveTileHolder(
             }
         }
         name.text = row.title
-        name.setTypeface(null, if (row.revealed) Typeface.BOLD else Typeface.NORMAL)
         val description = row.displayDetail()
         detail.text = description.orEmpty()
         detail.showWhen(!description.isNullOrBlank())

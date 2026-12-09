@@ -15,10 +15,6 @@
     <string name="tmdb_settings">影视库与来源</string>
     <string name="tmdb_settings_summary">连接 TMDB，查找海报和简介</string>
     <string name="tmdb_online_title">在线影视资料</string>
-    <string name="tmdb_online_summary">打开或刷新影视库时自动获取海报和简介。会向 TMDB 发送解析出的片名、类型、已知年份和应用语言。</string>
-    <string name="tmdb_cache_clear">清除 TMDB 缓存</string>
-    <string name="tmdb_cache_clear_summary">移除已缓存的 TMDB 图片和简介，保留已确认的匹配。开启联网后可以重新加载。</string>
-    <string name="tmdb_cache_cleared">已清除 TMDB 缓存</string>
     <string name="tmdb_token">自定义 TMDB 令牌</string>
     <string name="tmdb_token_help">输入 TMDB 读取访问令牌。应用验证后会将其保存在本机。</string>
     <string name="tmdb_remove_custom">移除自定义令牌</string>

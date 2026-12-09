@@ -10,7 +10,10 @@ internal data class ScreenPart(
     val season: Int? = null,
     val episode: Int? = null,
     val lastEpisode: Int? = null,
-)
+) {
+    val hasEpisodeRange get() = kind == ScreenKind.Collection && season != null && episode != null &&
+        lastEpisode != null && lastEpisode > episode
+}
 
 internal data class ScreenTitle(
     val original: String,
@@ -28,6 +31,7 @@ private const val EAST_NUMBER = "[0-9零〇一二两兩三四五六七八九十�
 private const val DELIMITER = """[\s\[\](){}_-]"""
 private const val YEAR = "(?:18|19|20|21)[0-9]{2}"
 private val mediaExtension = Regex("""(?i)\.(?:mp4|mkv|avi|mov|webm|wmv|m4v|ts|rmvb|flv|mpeg|mpg|m2ts)$""")
+private val filenameDot = Regex("""(?<!\d)\.|\.(?!\d\b)|(?<=\d{3})\.""")
 private val leadingGroup = Regex("""^\s*\[([^\[\]]{1,80})]\s*(?=\S)""")
 private val releaseSuffix = Regex("""(?i)\s*-\s*([a-z][a-z0-9_-]{1,24})$""")
 private val heightTag = Regex("""(?i)(?:^|$DELIMITER)(4320|2160|1440|1080|720|576|540|480|360)[pi](?=$DELIMITER|$)""")
@@ -35,6 +39,7 @@ private val codecTag = Regex("""(?i)(?:^|$DELIMITER)([xh][ ._-]?26[456]|HEVC|AVC
 private val sourceTag = Regex("""(?i)(?:^|$DELIMITER)(?:WEB[ -]?(?:DL|RIP)|Blu[ -]?Ray|BDRIP|HDTV|DVDRIP|REMUX|UHD|[248]K|10BIT)(?=$DELIMITER|$)""")
 private val releaseYear = Regex("""(?:^|[\s(\[])($YEAR)(?=[\s)\]]|$)""")
 private val yearBrackets = Regex("""\(\s*($YEAR)\s*\)|\[\s*($YEAR)\s*]""")
+private val filmReleaseSuffix = Regex("""(?i)\s*\[(?:IA|DCPRIP|YTS|NF|BD|WEB[- ]?DL|BLU[- ]?RAY|REMUX)(?=[\s\]])[^\[\]]*]\s*""")
 private val fullSeason = Regex("""(?i)(?<![\p{L}\d])S($NUMBER)\s*E($NUMBER)(?:\s*(?:E|[-–]\s*E?)\s*($NUMBER))?(?![\p{L}\d])""")
 private val namedSeason = Regex("""(?i)\b(?:season|saison|temporada)\s*($NUMBER)\s*(?:[-–]\s*)?(?:episode|épisode|episodio|ep\.?|e)\s*($NUMBER)(?![\p{L}\d])""")
 private val crossSeason = Regex("""(?i)\b($NUMBER)\s*x\s*($NUMBER)(?:\s*[-–]\s*($NUMBER))?(?![\p{L}\d])""")
@@ -46,10 +51,18 @@ private val collection = Regex("""(?i)(?:\b(?:complete(?:\s+series)?|batch|colle
 private val openEpisode = Regex("""(?i)\b(?:episode|épisode|episodio|folge|EP?|cap[ií]tulo)\s*[ ._-]*($NUMBER)(?:\s*[-–]\s*($NUMBER))?(?![\p{L}\d])""")
 private val dashedEpisode = Regex("""(?:\s+[-–]\s*|\[)($NUMBER)(?:\s*[-–]\s*($NUMBER))?(?:v[2-9])?(?=\s|]|$)""", RegexOption.IGNORE_CASE)
 private val releaseGroupTag = Regex("""(?i)^(?:$YEAR|\d+|(?:\d+[pi]|AV1|HEVC|[xh]26[456]|WEB[- ]?DL|BluRay|[248]K)(?:\b.*)?)$""")
+private val adjoiningFraction = Regex("""(?<=\p{Nd})[¼-¾⅐-⅞]""")
+private val fractionTitle = Regex("""\d+(?: \d+)?[/⁄]\d+""")
+
+internal fun normalizeScreenText(value: String): String = Normalizer.normalize(
+    adjoiningFraction.replace(value) { " ${it.value}" }, Normalizer.Form.NFKC,
+)
+
+internal fun isFractionTitle(value: String): Boolean = fractionTitle.matches(value)
 
 internal fun parseScreenTitle(fileName: String): ScreenTitle {
-    val stem = Normalizer.normalize(fileName, Normalizer.Form.NFKC)
-        .replace(mediaExtension, "").replace('.', ' ').replace('_', ' ').trim()
+    val stem = normalizeScreenText(fileName)
+        .replace(mediaExtension, "").replace(filenameDot, " ").replace('_', ' ').trim()
     val prefix = leadingGroup.find(stem)?.takeIf { !releaseGroupTag.matches(it.groupValues[1]) }
     val body = if (prefix == null) stem else stem.substring(prefix.range.last + 1)
     val height = heightTag.find(body)?.groupValues?.get(1)?.toInt()
@@ -77,7 +90,12 @@ internal fun parseScreenTitle(fileName: String): ScreenTitle {
     val yearMatch = yearBrackets.findAll(before).lastOrNull() ?: releaseYear.findAll(before).lastOrNull()
         ?.takeIf { it.range.last >= before.trimEnd().lastIndex - 1 && it.range.first > 0 }
     val year = yearMatch?.groupValues?.drop(1)?.firstOrNull(String::isNotBlank)?.toIntOrNull()
-    if (yearMatch != null) before = before.removeRange(yearMatch.range)
+    if (yearMatch != null) {
+        val suffixAfterYear = body.substring(yearMatch.range.last + 1)
+        before = if (yearBrackets.matches(yearMatch.value) && filmReleaseSuffix.matches(suffixAfterYear)) {
+            before.take(yearMatch.range.first)
+        } else before.removeRange(yearMatch.range)
+    }
     val title = before.trim(' ', '-', '–', '[', ']', '(', ')').ifEmpty { stem }
     val part = when {
         pack != null -> ScreenPart(ScreenKind.Collection, exact?.number(1) ?: season?.firstNumber(), exact?.number(2), exact?.number(3))
@@ -87,7 +105,7 @@ internal fun parseScreenTitle(fileName: String): ScreenTitle {
             val end = exact.number(3)
             when {
                 end != null -> ScreenPart(ScreenKind.Collection, seasonNo, episode, end)
-                seasonNo == 0 -> ScreenPart(ScreenKind.Special, episode = episode)
+                seasonNo == 0 -> ScreenPart(ScreenKind.Special, season = 0, episode = episode)
                 else -> ScreenPart(ScreenKind.Episode, seasonNo, episode)
             }
         }
@@ -105,10 +123,11 @@ internal fun parseScreenTitle(fileName: String): ScreenTitle {
         else -> null
     }
     val confident = before.any(Char::isLetterOrDigit) && when (part?.kind) {
-        ScreenKind.Film -> before.any(Char::isLetter)
+        ScreenKind.Film -> before.any(Char::isLetter) || (yearBrackets.matches(yearMatch?.value.orEmpty()) && isFractionTitle(title))
         ScreenKind.Episode -> exact != null && part.episode != null
         ScreenKind.Special, ScreenKind.Ova, ScreenKind.Oad -> part.episode != null
-        else -> false
+        ScreenKind.Collection -> exact != null && part.hasEpisodeRange
+        null -> false
     }
     return ScreenTitle(fileName, title, year, part, confident, height, codec, prefix?.groupValues?.get(1) ?: suffix)
 }
@@ -141,5 +160,5 @@ private fun String.screenNumber(): Int? {
     return sum + (digit ?: 0)
 }
 
-internal fun screenTitleKey(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
+internal fun screenTitleKey(value: String): String = normalizeScreenText(value)
     .lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()

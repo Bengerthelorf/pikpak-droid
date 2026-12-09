@@ -15,10 +15,6 @@
     <string name="tmdb_settings">影視庫與來源</string>
     <string name="tmdb_settings_summary">連線至 TMDB，尋找海報和簡介</string>
     <string name="tmdb_online_title">線上影視資料</string>
-    <string name="tmdb_online_summary">開啟或重新整理影視庫時自動取得海報和簡介。會將解析出的片名、類型、已知年份和應用程式語言傳送給 TMDB。</string>
-    <string name="tmdb_cache_clear">清除 TMDB 快取</string>
-    <string name="tmdb_cache_clear_summary">移除快取中的 TMDB 圖片及簡介，保留已確認的配對。開啟連線後可重新載入。</string>
-    <string name="tmdb_cache_cleared">已清除 TMDB 快取</string>
     <string name="tmdb_token">自訂 TMDB 權杖</string>
     <string name="tmdb_token_help">輸入 TMDB 讀取存取權杖。應用程式會在驗證後將它儲存在本機。</string>
     <string name="tmdb_remove_custom">移除自訂權杖</string>
