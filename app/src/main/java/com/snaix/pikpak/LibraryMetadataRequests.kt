@@ -31,6 +31,8 @@ internal class LibraryMetadataRequests(
     private val metaTube = Semaphore(metaTubeParallelism)
     private val thePornDb = Semaphore(1)
     private val unavailable = mutableSetOf<LibraryMetadataProvider>()
+    val hasUnavailableProvider get() = unavailable.isNotEmpty()
+    fun isUnavailable(provider: LibraryMetadataProvider) = provider in unavailable
 
     suspend fun <T> read(provider: LibraryMetadataProvider, request: suspend () -> T): T? {
         val limit = when (provider) {

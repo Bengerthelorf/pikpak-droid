@@ -16,6 +16,11 @@
     <string name="ui_bundled_core_version">內建核心 %1$s</string>
     <string name="ui_directory_cache">目錄快取</string>
     <string name="ui_cache_directory_now">建立或更新目錄快取</string>
+    <string name="ui_library_cache">影視庫快取</string>
+    <string name="ui_cache_library_now">建立或更新影視庫快取</string>
+    <string name="ui_cache_library_description">從已快取的目錄讀取影片，配對並更新海報與詳情。</string>
+    <string name="ui_cache_library_clearing">正在清除影視庫快取…</string>
+    <string name="ui_cache_library_clear_busy">正在處理影視庫快取，請稍後再試。</string>
     <string name="ui_cache_directory">儲存目前帳號的檔案和資料夾清單，供離線瀏覽</string>
     <string name="ui_preview_cache">圖片快取</string>
     <string name="ui_cache_previews_now">預載縮圖和封面</string>

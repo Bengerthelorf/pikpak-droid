@@ -20,6 +20,9 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
     private var outgoing: View? = null
     private var outgoingRoute: WorkspaceLocation? = null
     private var outgoingImportance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    private var outgoingFocusability = FOCUS_AFTER_DESCENDANTS
+    private var previewImportance = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    private var previewFocusability = FOCUS_AFTER_DESCENDANTS
     private var incoming: View? = null
     private var entering = false
     private var previewTarget: WorkspaceLocation? = null
@@ -27,6 +30,7 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
     private var childOffset = 0f
     private var animator: ValueAnimator? = null
     private val easing = PathInterpolator(0.2f, 0f, 0.2f, 1f)
+    var retainOnDetach: (View) -> Boolean = { false }
 
     fun navigate(
         from: WorkspaceLocation?,
@@ -36,10 +40,21 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         createPage: () -> View,
     ) {
         val fromPreview = previewTarget == to
+        val destination = if (fromPreview) createPage() else null
+        if (destination != null && destination === incoming) {
+            stopAnimation()
+            previewTarget = null
+            destination.importantForAccessibility = previewImportance
+            if (destination is RecyclerView) destination.descendantFocusability = previewFocusability
+            outgoing?.let(::markOutgoing)
+            if (animate && canAnimatePage()) animateTo(1f) else settle()
+            return
+        }
         val forward = when {
             from == null -> null
             fromPreview || from.parent == to || from.returnTo == to -> false
-            from.page != Page.Tasks && to.parent == from && (to.folder != null || to.page == Page.SharedFiles) -> true
+            from.page != Page.Tasks && to.parent == from &&
+                (to.folder != null || to.page == Page.SharedFiles) -> true
             else -> null
         }
         // Back during a push (or tapping the same child during a pop) starts at the visible edge.
@@ -53,21 +68,14 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         if (forward == null || !animate || !canAnimatePage() || start == target) {
             if (replaceContent) {
                 discard(old)
-                addView(createPage())
+                addView(destination ?: createPage())
             }
             return
         }
 
-        val next = createPage()
+        val next = destination ?: createPage()
         if (next === old) return
-        if (old is RecyclerView) {
-            old.stopScroll()
-            old.id = View.NO_ID
-            old.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-        }
-        old.clearFocus()
-        outgoingImportance = old.importantForAccessibility
-        old.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        markOutgoing(old)
         addView(next, if (forward) 1 else 0)
         outgoing = old
         outgoingRoute = from
@@ -80,6 +88,18 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         }
     }
 
+    private fun markOutgoing(view: View) {
+        if (view is RecyclerView) {
+            view.stopScroll()
+            view.id = View.NO_ID
+            outgoingFocusability = view.descendantFocusability
+            view.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        }
+        view.clearFocus()
+        outgoingImportance = view.importantForAccessibility
+        view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
     private fun canAnimatePage() = isShown && isLaidOut && width > 0 && ValueAnimator.areAnimatorsEnabled()
 
     fun startBack(target: WorkspaceLocation, direction: Float, createPreview: () -> RecyclerView) {
@@ -89,6 +109,8 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         (current as? RecyclerView)?.stopScroll()
         val preview = createPreview()
         preview.id = View.NO_ID
+        previewImportance = preview.importantForAccessibility
+        previewFocusability = preview.descendantFocusability
         preview.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         preview.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         addView(preview, 0)
@@ -101,7 +123,7 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
     }
 
     fun progressBack(progress: Float) {
-        if (previewTarget != null) position(progress.coerceIn(0f, 1f) * 0.72f)
+        if (previewTarget != null) position(predictiveBackOffset(progress))
     }
 
     fun cancelBack() {
@@ -168,7 +190,7 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
 
     private fun discard(view: View) {
         removeView(view)
-        if (view is RecyclerView) view.adapter = null
+        if (view is RecyclerView && !retainOnDetach(view)) view.adapter = null
     }
 
     fun settle() {
@@ -177,7 +199,14 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         val live = if (previewing) outgoing else incoming
         val discard = if (previewing) incoming else outgoing
         live?.translationX = 0f
-        if (!previewing) outgoing?.importantForAccessibility = outgoingImportance
+        if (!previewing) outgoing?.let {
+            it.importantForAccessibility = outgoingImportance
+            if (it is RecyclerView) it.descendantFocusability = outgoingFocusability
+        }
+        if (previewing) (incoming as? RecyclerView)?.let {
+            it.importantForAccessibility = previewImportance
+            it.descendantFocusability = previewFocusability
+        }
         discard?.let(::discard)
         outgoing = null
         incoming = null
@@ -192,3 +221,8 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         super.onDetachedFromWindow()
     }
 }
+
+private val backProgressEasing = PathInterpolator(0f, 0f, 0f, 1f)
+
+private fun predictiveBackOffset(progress: Float): Float =
+    .72f * backProgressEasing.getInterpolation(progress.coerceIn(0f, 1f))

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/cloud_sheet_bottom_space">
+
+    <com.google.android.material.bottomsheet.BottomSheetDragHandleView
+        style="@style/Widget.Material3.BottomSheet.DragHandle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="24dp"
+        app:tint="?android:attr/textColorSecondary" />
+
+    <androidx.appcompat.widget.AppCompatTextView
+        style="@style/OneUI.BottomSheetDialogTitleStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityHeading="true"
+        android:paddingHorizontal="@dimen/cloud_sheet_content_inset"
+        android:paddingBottom="4dp"
+        android:text="@string/library_cache_details_title" />
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/library_cache_details_summary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="2"
+        android:paddingHorizontal="@dimen/cloud_sheet_content_inset"
+        android:paddingBottom="6dp"
+        android:textSize="13sp" />
+
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/library_cache_details_tabs"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="@dimen/cloud_sheet_list_inset"
+        app:tabGravity="fill"
+        app:tabMode="sesl_fixed_auto" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/library_cache_details_items"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="true"
+            android:overScrollMode="ifContentScrolls"
+            android:paddingHorizontal="@dimen/cloud_sheet_list_inset"
+            android:paddingTop="4dp" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/library_cache_details_empty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:padding="@dimen/cloud_sheet_content_inset"
+            android:textSize="15sp"
+            android:visibility="gone" />
+
+    </FrameLayout>
+</LinearLayout>

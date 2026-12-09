@@ -126,7 +126,11 @@ internal fun LibraryWork.tmdbQuery(): TmdbQuery? {
     if (media.none { it.manual != null || it.parsed.confident }) return null
     val normalized = normalizeTmdbTitle(title)
     val key = screenTitleKey(normalized)
-    if (key.count(Char::isLetter) < 2 && !(kind == TmdbKind.Movie && year != null && isFractionTitle(normalized))) return null
+    if (key.count(Char::isLetter) < 2) {
+        val lettersAndDigits = key.length in 2..4 && key.all(Char::isLetterOrDigit) &&
+            key.any(Char::isLetter) && key.any(Char::isDigit)
+        if (kind != TmdbKind.Movie || year == null || !(lettersAndDigits || isFractionTitle(normalized))) return null
+    }
     val seasonEpisodes = mutableMapOf<Int, Int>()
     if (kind == TmdbKind.Tv) {
         for (item in media) {
@@ -205,9 +209,15 @@ internal class TmdbClient private constructor(
             .take(20).mapNotNull { work(it, kind) }
     }
 
-    suspend fun match(token: String, query: TmdbQuery, language: String): TmdbWork? {
+    suspend fun match(
+        token: String,
+        query: TmdbQuery,
+        language: String,
+        fileDurationSeconds: (suspend () -> Double?)? = null,
+    ): TmdbWork? {
         val localized = matchCandidates(token, query, language) ?: return null
-        if (localized.isNotEmpty()) return matchTitle(token, query, language, localized)
+        if (localized.isNotEmpty()) return matchTitle(token, query, language, localized,
+            fileDurationSeconds = fileDurationSeconds)
         val year = query.year?.takeIf { query.kind == TmdbKind.Movie } ?: return null
         // A filename can use the festival premiere year while TMDB's main date uses the theatrical release.
         val releases = matchCandidates(token, query, language, anyReleaseYear = true) ?: return null
@@ -243,6 +253,7 @@ internal class TmdbClient private constructor(
         language: String,
         localized: List<TmdbWork>,
         anyReleaseYear: Boolean = false,
+        fileDurationSeconds: (suspend () -> Double?)? = null,
     ): TmdbWork? {
         val exact = query.exactMatches(localized, compareYear = !anyReleaseYear)
         val canCheckEnglish = language.substringBefore('-') != "en" &&
@@ -250,14 +261,14 @@ internal class TmdbClient private constructor(
         val checkSeriesCollision = query.kind == TmdbKind.Tv && query.year != null && query.seasonEpisodes.isNotEmpty() &&
             localized.count { it.year == query.year } > exact.size
         if (localized.isEmpty() || !canCheckEnglish || (exact.isNotEmpty() && !checkSeriesCollision)) {
-            return matchIdentity(token, query, language, exact)
+            return matchIdentity(token, query, language, exact, fileDurationSeconds)
         }
         // Search indexes aliases, but each result exposes only a localized name and the original name.
         // The English response can confirm the file title or reveal a localized same-year collision.
         val english = matchCandidates(token, query, "en-US", anyReleaseYear) ?: return null
         val englishExact = query.exactMatches(english, compareYear = !anyReleaseYear)
         val combined = (exact + englishExact).distinctBy(TmdbWork::identity)
-        val identity = matchIdentity(token, query, language, combined)?.identity ?: return null
+        val identity = matchIdentity(token, query, language, combined, fileDurationSeconds)?.identity ?: return null
         return localized.singleOrNull { it.identity == identity && (anyReleaseYear || query.year == null || it.year == query.year) }
     }
 
@@ -266,9 +277,21 @@ internal class TmdbClient private constructor(
         query: TmdbQuery,
         language: String,
         candidates: List<TmdbWork>,
+        fileDurationSeconds: (suspend () -> Double?)?,
     ): TmdbWork? {
         if (candidates.size == 1) return candidates.single()
-        if (query.kind != TmdbKind.Tv || query.seasonEpisodes.isEmpty() || candidates.size !in 2..3) return null
+        if (candidates.size !in 2..3) return null
+        if (query.kind == TmdbKind.Movie) {
+            if (query.year == null) return null
+            val duration = fileDurationSeconds?.invoke()?.takeIf { it.isFinite() && it > 0 } ?: return null
+            val matching = mutableListOf<TmdbWork>()
+            for (candidate in candidates) {
+                val runtime = get("movie/${candidate.id}", token).optInt("runtime").takeIf { it > 0 } ?: return null
+                if (kotlin.math.abs(runtime * 60.0 - duration) <= 5 * 60) matching += candidate
+            }
+            return matching.singleOrNull()
+        }
+        if (query.seasonEpisodes.isEmpty()) return null
         val supported = mutableListOf<TmdbWork>()
         for (candidate in candidates) {
             val covers = seriesCovers(token, language, candidate.id, query.seasonEpisodes) ?: return null

@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-private enum class CleanupAction(
+internal enum class CleanupAction(
     val key: String,
     val title: Int,
     val question: Int,
@@ -40,10 +40,10 @@ private enum class CleanupAction(
         R.string.ui_forget_password_description, R.string.settings_forget_password_confirm, R.string.ui_forget_password_failed),
 }
 
-private const val CONFIRMED_CLEANUP = "confirmed_local_cleanup"
-private const val CLEANUP_ACTION = "action"
-private const val CLEANUP_OWNER = "owner"
-private const val CLEANUP_GENERATION = "generation"
+internal const val CONFIRMED_CLEANUP = "confirmed_local_cleanup"
+internal const val CLEANUP_ACTION = "action"
+internal const val CLEANUP_OWNER = "owner"
+internal const val CLEANUP_GENERATION = "generation"
 
 class CleanupSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var actions: Map<CleanupAction, Preference>
@@ -96,6 +96,11 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
                 }
             }
         }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.cloudModel.libraryCacheStatus.collect { renderActions() }
+            }
+        }
     }
 
     private fun confirm(action: CleanupAction) {
@@ -132,16 +137,11 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
                         R.string.search_index_cleared
                     } else R.string.settings_clear_index_busy
                     CleanupAction.Metadata -> {
-                        withContext(NonCancellable + Dispatchers.IO) {
+                        val cleared = withContext(NonCancellable) {
                             if (stamp == null) throw TransferOwnerChanged()
-                            app.accounts.access(stamp) {
-                                val currentOwner = stamp.account.dataScope
-                                TmdbCatalog(app).clearCache(currentOwner)
-                                MetaTubeMatchStore(app).clearCache(currentOwner)
-                                ThePornDbMatchStore(app).clearCache(currentOwner)
-                            }
+                            app.cloudModel.clearLibraryMetadataCache(stamp)
                         }
-                        R.string.metadata_cache_cleared
+                        if (cleared) R.string.metadata_cache_cleared else action.failure
                     }
                     CleanupAction.Password -> {
                         withContext(NonCancellable + Dispatchers.IO) {
@@ -173,7 +173,8 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
         actions.forEach { (action, preference) ->
             preference.isEnabled = !cleaning && when (action) {
                 CleanupAction.Directory -> !directoryBusy
-                CleanupAction.Metadata -> app.accounts.current.value != null
+                CleanupAction.Metadata -> app.accounts.current.value != null &&
+                    !app.cloudModel.libraryCacheStatus.value.blocksAutomaticWork
                 else -> true
             }
         }
@@ -202,6 +203,20 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
 }
 
 class CleanupConfirmationDialog : DialogFragment() {
+    internal companion object {
+        fun forCache(target: CacheWarmupTarget?, stamp: AccountSession?) = CleanupConfirmationDialog().apply {
+            val action = when (target) {
+                CacheWarmupTarget.Directory -> CleanupAction.Directory
+                CacheWarmupTarget.Previews -> CleanupAction.Previews
+                null -> CleanupAction.Metadata
+            }
+            arguments = bundleOf(CLEANUP_ACTION to action.name, CLEANUP_OWNER to stamp?.account?.dataScope,
+                CLEANUP_GENERATION to stamp?.generation)
+        }
+
+        fun forLibrary(stamp: AccountSession) = forCache(null, stamp)
+    }
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val args = requireArguments()
         val action = CleanupAction.valueOf(requireNotNull(args.getString(CLEANUP_ACTION)))

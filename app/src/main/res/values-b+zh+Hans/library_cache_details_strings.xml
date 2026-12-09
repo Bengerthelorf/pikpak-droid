@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_cache_details_title">缓存详情</string>
+    <string name="library_cache_details_open">查看缓存详情，%1$s</string>
+    <string name="library_cache_details_count">%1$d/%2$d</string>
+    <string name="library_cache_details_waiting">等待中 %1$d</string>
+    <string name="library_cache_details_running">正在缓存 %1$d</string>
+    <string name="library_cache_details_completed">已完成 %1$d</string>
+    <string name="library_cache_details_empty_waiting">没有等待中的项目</string>
+    <string name="library_cache_details_empty_running">没有正在缓存的项目</string>
+    <string name="library_cache_details_empty_completed">还没有已完成的项目</string>
+    <string name="library_cache_details_private_title">隐私影视项目</string>
+    <string name="library_cache_details_cached">已缓存</string>
+    <string name="library_cache_details_matched">已匹配</string>
+    <string name="library_cache_details_details_updated">已补齐详情</string>
+    <string name="library_cache_details_checked">已检查</string>
+    <string name="library_cache_details_unavailable">资料暂不可用</string>
+</resources>

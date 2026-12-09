@@ -6,13 +6,17 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 
-internal enum class ProgressAppearance(val icon: Int, val color: Int, val tracker: Int) {
+internal enum class ProgressAppearance(val icon: Int, val color: Int, val tracker: Int? = null) {
     Download(R.drawable.ic_transfer_download, R.color.progress_download, R.drawable.tracker_download),
     Upload(R.drawable.ic_transfer_upload, R.color.progress_upload, R.drawable.tracker_upload),
     Cloud(R.drawable.ic_transfer_cloud, R.color.progress_cloud, R.drawable.tracker_cloud),
-    Cache(R.drawable.ic_cache_notification, R.color.progress_cache, R.drawable.tracker_cache),
-    Images(R.drawable.ic_image_cache_notification, R.color.progress_upload, R.drawable.tracker_image_cache),
-    Library(R.drawable.ic_library_notification, R.color.progress_cloud, R.drawable.tracker_library),
+    Cache(R.drawable.ic_cache_notification, R.color.progress_cache),
+    Images(R.drawable.ic_image_cache_notification, R.color.progress_upload),
+    Library(R.drawable.ic_library_notification, R.color.progress_cloud),
+}
+
+internal fun progressPercent(done: Int, total: Int?): Int? = total?.takeIf { it > 0 }?.let {
+    (done.coerceIn(0, it) * 100L / it).toInt()
 }
 
 internal fun Notification.Builder.buildLiveProgress(
@@ -24,11 +28,15 @@ internal fun Notification.Builder.buildLiveProgress(
     if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
     if (Build.VERSION.SDK_INT >= 36 && promote) {
         val style = Notification.ProgressStyle()
-        if (total == null) style.setProgressIndeterminate(true)
+        val percent = progressPercent(done, total)
+        if (percent == null) style.setProgressIndeterminate(true)
         else {
-            style.setProgressSegments(listOf(Notification.ProgressStyle.Segment(total).setColor(accent)))
-                .setProgress(done.coerceIn(0, total))
-                .setProgressTrackerIcon(Icon.createWithResource(context, appearance.tracker))
+            // Use the platform's default percentage scale across live system surfaces.
+            style.setProgress(percent)
+            appearance.tracker?.let { tracker ->
+                style.setProgressSegments(listOf(Notification.ProgressStyle.Segment(100).setColor(accent)))
+                    .setProgressTrackerIcon(Icon.createWithResource(context, tracker))
+            }
         }
         setStyle(style)
         setShortCriticalText(chip)

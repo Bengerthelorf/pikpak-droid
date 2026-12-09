@@ -11,7 +11,7 @@
     <string name="settings_playback">播放器</string>
     <string name="settings_playback_summary">画质增强、补帧和弹幕</string>
     <string name="settings_cache">缓存</string>
-    <string name="settings_cache_summary">目录缓存、图片预览和存储上限</string>
+    <string name="settings_cache_summary">目录、图片和影视库缓存</string>
     <string name="settings_cleanup">清理本机数据</string>
     <string name="settings_cleanup_summary">清除本机缓存或已保存的密码</string>
     <string name="settings_clear_index_question">清除云盘搜索索引？</string>

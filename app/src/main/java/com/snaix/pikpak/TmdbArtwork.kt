@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
 import android.widget.ImageView
@@ -64,6 +65,10 @@ internal object TmdbArtwork {
 internal class TmdbPosterView(context: Context, private val scope: CoroutineScope,
     private val fitPoster: Boolean = false, private val fitAll: Boolean = false,
     private val topAlignedPortrait: Boolean = false,
+    private val softenArtwork: Boolean = false,
+    private val onLoadStarted: (() -> Unit)? = null,
+    private val onLoadFailed: (() -> Unit)? = null,
+    private val onArtwork: ((TmdbPoster?, Bitmap?) -> Unit)? = null,
 ) : AppCompatImageView(context) {
     private var sources = emptyList<TmdbPoster>()
     private var knownWidth = 0
@@ -132,10 +137,12 @@ internal class TmdbPosterView(context: Context, private val scope: CoroutineScop
         if (topAlignedPortrait) {
             // Reuse the image from the wall at its available size while the full-size image loads.
             expected.firstNotNullOfOrNull { poster -> TmdbArtwork.cached(poster)?.let { poster to it } }?.let { (poster, bitmap) ->
-                setImageBitmap(bitmap)
+                showPoster(bitmap)
                 positionArtwork(poster.type)
+                onArtwork?.invoke(poster, bitmap)
             }
         }
+        if (drawable == null) onLoadStarted?.invoke()
         request = scope.launch {
             for (poster in expected) {
                 val (bitmap, fresh) = try {
@@ -147,17 +154,34 @@ internal class TmdbPosterView(context: Context, private val scope: CoroutineScop
                 } ?: continue
                 if (!isAttachedToWindow || sources != expected || width != knownWidth ||
                     epoch != privacy?.accessEpoch || privacy?.state?.value?.locked == true) return@launch
-                setImageBitmap(bitmap)
+                showPoster(bitmap)
                 positionArtwork(poster.type)
                 renderedPoster = poster
+                onArtwork?.invoke(poster, bitmap)
                 if (fresh && (fitPoster || poster.type == TmdbArt.Still) && ValueAnimator.areAnimatorsEnabled()) {
                     alpha = 0f
                     animate().alpha(1f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                 }
                 return@launch
             }
+            if (!isAttachedToWindow || sources != expected || width != knownWidth ||
+                epoch != privacy?.accessEpoch || privacy?.state?.value?.locked == true) return@launch
             failedAt = SystemClock.elapsedRealtime()
+            onLoadFailed?.invoke()
         }
+    }
+
+    private fun showPoster(bitmap: Bitmap) {
+        if (!softenArtwork || Build.VERSION.SDK_INT >= 31) {
+            setImageBitmap(bitmap)
+            return
+        }
+        val scale = 20f / maxOf(bitmap.width, bitmap.height)
+        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        val sample = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        setImageBitmap(Bitmap.createScaledBitmap(sample, width * 4, height * 4, true))
+        if (sample !== bitmap) sample.recycle()
     }
 
     private fun positionArtwork(type: TmdbArt) {
@@ -197,6 +221,7 @@ internal class TmdbPosterView(context: Context, private val scope: CoroutineScop
                     animate().cancel()
                     alpha = 1f
                     setImageDrawable(null)
+                    onArtwork?.invoke(null, null)
                 } else loadIfVisible()
             }
         }

@@ -12,6 +12,7 @@
     <string name="library_other_parts">Other parts</string>
     <string name="library_available_episodes">Available episodes</string>
     <string name="library_available_versions">Available versions</string>
+    <string name="library_film_parts">Film parts</string>
     <string name="tmdb_settings">Library and sources</string>
     <string name="tmdb_settings_summary">Connect TMDB to find posters and descriptions</string>
     <string name="tmdb_online_title">Online movie and TV information</string>

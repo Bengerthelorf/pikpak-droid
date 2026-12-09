@@ -59,12 +59,20 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".PreviewWarmupService" android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service android:name=".LibraryCacheService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <activity android:name=".CoreProbeActivity" android:process=":core_probe"
             android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".CoreSettingsActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:supportsPictureInPicture="true" />
         <activity android:name=".AboutActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:supportsPictureInPicture="true" />
+        <activity android:name=".LibraryBrowseActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:supportsPictureInPicture="true" />
+        <activity android:name=".LibraryDetailActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:supportsPictureInPicture="true" />
         <activity android:name=".SettingsActivity" android:exported="true"

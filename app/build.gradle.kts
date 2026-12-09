@@ -73,8 +73,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 42
-        versionName = "0.1.8"
+        versionCode = 43
+        versionName = "0.1.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {

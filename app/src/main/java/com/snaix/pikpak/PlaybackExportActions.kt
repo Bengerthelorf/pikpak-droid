@@ -96,9 +96,8 @@ internal class PlaybackExportActions(private val activity: PlaybackActivity) {
 
     private fun <T> run(current: () -> Boolean, work: suspend () -> T, result: (T) -> Unit) {
         if (job?.isCompleted == false || !current()) return
-        val progress = AlertDialog.Builder(activity).setTitle(R.string.playback_export)
-            .setMessage(R.string.playback_export_working).setNegativeButton(R.string.ui_cancel) { _, _ -> job?.cancel() }
-            .setOnCancelListener { job?.cancel() }.create()
+        val progress = activity.pendingDialog(text(R.string.playback_export), text(R.string.playback_export_working))
+            .apply { setOnCancelListener { job?.cancel() } }
         setDialog(progress)
         job = activity.lifecycleScope.launch {
             try {

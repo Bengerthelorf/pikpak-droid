@@ -1,6 +1,5 @@
 package com.snaix.pikpak
 
-import android.app.TimePickerDialog
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +12,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroup
 import androidx.preference.SwitchPreferenceCompat
+import dev.oneuiproject.oneui.dialog.StartEndTimePickerDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,11 +125,13 @@ class BackupSettingsFragment : PreferenceFragmentCompat() {
             toggle(R.string.backup_wifi, policy.wifi) { wifi -> save(session) { it.copy(wifi = wifi) } }
             toggle(R.string.backup_charging, policy.charging) { charging -> save(session) { it.copy(charging = charging) } }
             item(R.string.backup_window, window(policy)) {
-                chooseTime(R.string.backup_start, policy.start) { start ->
-                    if (current(session)) chooseTime(R.string.backup_end, policy.end) { end ->
-                        save(session) { it.copy(start = start, end = end) }
-                    }
-                }
+                show(StartEndTimePickerDialog(context, policy.start, policy.end) { start, end ->
+                    save(session) { it.copy(start = start, end = end) }
+                }.apply {
+                    setTitle(R.string.backup_window)
+                    setStartTimeTitle(getString(R.string.backup_start))
+                    setEndTimeTitle(getString(R.string.backup_end))
+                })
             }
             val report = store.report(session.accountScope) ?: BackupReport(BackupResult.Waiting)
             val blocked = store.blocked(policy)
@@ -159,12 +161,6 @@ class BackupSettingsFragment : PreferenceFragmentCompat() {
             isChecked = checked
             setOnPreferenceChangeListener { _, next -> change(next == true); false }
         })
-
-    private fun chooseTime(title: Int, minute: Int, select: (Int) -> Unit) {
-        val format = android.text.format.DateFormat.is24HourFormat(requireContext())
-        show(TimePickerDialog(requireContext(), { _, hour, min -> select(hour * 60 + min) },
-            minute / 60, minute % 60, format).apply { setTitle(title) })
-    }
 
     private fun window(policy: BackupPolicy): String {
         if (policy.start == policy.end) return getString(R.string.backup_all_day)

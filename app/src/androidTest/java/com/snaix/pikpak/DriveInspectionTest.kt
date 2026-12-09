@@ -166,7 +166,7 @@ class DriveInspectionTest {
                     for (index in 0..2) {
                         val choice = list.adapter.getItem(index) as Choice
                         val indicators = choiceText(list, index).compoundDrawablesRelative
-                        assertTrue(choice.opensSubmenu)
+                        assertNotNull(choice.submenu)
                         assertNotNull(indicators[0])
                         assertNotNull(indicators[2])
                     }

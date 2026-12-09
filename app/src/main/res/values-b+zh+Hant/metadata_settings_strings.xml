@@ -7,7 +7,9 @@
     <string name="metadata_tmdb_automatic_summary">為電影和影集取得海報及簡介。</string>
     <string name="metadata_cache_clear">清除影視資料快取</string>
     <string name="metadata_cache_clear_question">清除影視資料快取？</string>
-    <string name="metadata_cache_clear_summary">清除目前帳號的海報與詳細資料快取。配對和連線設定會保留。</string>
+    <string name="metadata_cache_clear_summary">清除目前帳號的影視庫索引、海報與詳細資料快取。目錄設定、配對和連線設定會保留。</string>
+    <string name="library_cache_ready">影視庫快取已就緒</string>
+    <string name="library_cache_directory_incomplete">檔案樹缺少部分目錄。請先更新目錄快取，再試一次。</string>
     <string name="metadata_cache_cleared">已清除影視資料快取</string>
     <string name="metadata_cache_clear_failed">無法清除影視資料快取</string>
     <string name="metadata_language_follow_app">跟隨應用程式語言</string>

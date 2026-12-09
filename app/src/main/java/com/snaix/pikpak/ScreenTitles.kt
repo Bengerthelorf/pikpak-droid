@@ -40,6 +40,9 @@ private val sourceTag = Regex("""(?i)(?:^|$DELIMITER)(?:WEB[ -]?(?:DL|RIP)|Blu[ 
 private val releaseYear = Regex("""(?:^|[\s(\[])($YEAR)(?=[\s)\]]|$)""")
 private val yearBrackets = Regex("""\(\s*($YEAR)\s*\)|\[\s*($YEAR)\s*]""")
 private val filmReleaseSuffix = Regex("""(?i)\s*\[(?:IA|DCPRIP|YTS|NF|BD|WEB[- ]?DL|BLU[- ]?RAY|REMUX)(?=[\s\]])[^\[\]]*]\s*""")
+private val filmPartSuffix = Regex("""(?i)\s+[-–]\s*(?:pt\.?|part)\s*([1-9][0-9]?)$""")
+private val filmEditionSuffix = Regex("""(\(\s*$YEAR\s*\)|\[\s*$YEAR\s*])\s*\[([^\[\]]+)]$""")
+private val editionTitleSeparator = Regex("""\s+\+\s+""")
 private val fullSeason = Regex("""(?i)(?<![\p{L}\d])S($NUMBER)\s*E($NUMBER)(?:\s*(?:E|[-–]\s*E?)\s*($NUMBER))?(?![\p{L}\d])""")
 private val namedSeason = Regex("""(?i)\b(?:season|saison|temporada)\s*($NUMBER)\s*(?:[-–]\s*)?(?:episode|épisode|episodio|ep\.?|e)\s*($NUMBER)(?![\p{L}\d])""")
 private val crossSeason = Regex("""(?i)\b($NUMBER)\s*x\s*($NUMBER)(?:\s*[-–]\s*($NUMBER))?(?![\p{L}\d])""")
@@ -60,11 +63,30 @@ internal fun normalizeScreenText(value: String): String = Normalizer.normalize(
 
 internal fun isFractionTitle(value: String): Boolean = fractionTitle.matches(value)
 
+internal fun ScreenTitle.filmEditionTitle(): ScreenTitle? {
+    if (part?.kind != ScreenKind.Film || year == null) return null
+    val stem = normalizeScreenText(original).replace(mediaExtension, "").trimEnd()
+    val suffix = filmEditionSuffix.find(stem) ?: return null
+    val titles = suffix.groupValues[2].split(editionTitleSeparator)
+    if (titles.size < 2) return null
+    val yearEnd = checkNotNull(suffix.groups[1]).range.last + 1
+    val main = parseScreenTitle(stem.take(yearEnd))
+    if (main.part?.kind != ScreenKind.Film || !main.confident || main.year != year) return null
+    // A multi-title edition can repeat the main film under its shorter title.
+    val key = screenTitleKey(main.title)
+    val namesMainFilm = titles.map(::screenTitleKey).any { title ->
+        title == key || (' ' in title && key.endsWith(" $title"))
+    }
+    return copy(title = main.title, part = main.part, confident = true).takeIf { namesMainFilm }
+}
+
 internal fun parseScreenTitle(fileName: String): ScreenTitle {
     val stem = normalizeScreenText(fileName)
         .replace(mediaExtension, "").replace(filenameDot, " ").replace('_', ' ').trim()
-    val prefix = leadingGroup.find(stem)?.takeIf { !releaseGroupTag.matches(it.groupValues[1]) }
-    val body = if (prefix == null) stem else stem.substring(prefix.range.last + 1)
+    val partSuffix = filmPartSuffix.find(stem)?.takeIf { yearBrackets.containsMatchIn(stem.take(it.range.first)) }
+    val titleStem = partSuffix?.let { stem.take(it.range.first) } ?: stem
+    val prefix = leadingGroup.find(titleStem)?.takeIf { !releaseGroupTag.matches(it.groupValues[1]) }
+    val body = if (prefix == null) titleStem else titleStem.substring(prefix.range.last + 1)
     val height = heightTag.find(body)?.groupValues?.get(1)?.toInt()
     val codec = codecTag.find(body)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
         ?.filter(Char::isLetterOrDigit)?.let {
@@ -119,7 +141,7 @@ internal fun parseScreenTitle(fileName: String): ScreenTitle {
         open != null -> ScreenPart(if (open.number(2) == null) ScreenKind.Episode else ScreenKind.Collection,
             episode = open.number(1), lastEpisode = open.number(2))
         season != null -> ScreenPart(ScreenKind.Collection, season.firstNumber())
-        year != null -> ScreenPart(ScreenKind.Film)
+        year != null -> ScreenPart(ScreenKind.Film, episode = partSuffix?.number(1))
         else -> null
     }
     val confident = before.any(Char::isLetterOrDigit) && when (part?.kind) {

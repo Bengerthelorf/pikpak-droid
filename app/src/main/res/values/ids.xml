@@ -4,6 +4,7 @@
     <item name="library_detail_back" type="id" />
     <item name="library_detail_more" type="id" />
     <item name="library_detail_artwork" type="id" />
+    <item name="library_cache_details_bar" type="id" />
     <item name="selection_file_actions" type="id" />
     <item name="selection_save_share" type="id" />
     <item name="incoming_link" type="id" />

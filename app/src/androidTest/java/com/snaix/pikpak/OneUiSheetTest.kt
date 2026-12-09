@@ -137,18 +137,22 @@ class OneUiSheetTest {
             val original = scenario.onActivity { Configuration(it.resources.configuration) }
             val metrics = scenario.onActivity { DisplayMetrics().apply { setTo(it.resources.displayMetrics) } }
             var opened = 0
-            var returned = 0
             for (fontScale in listOf(1f, 1.5f)) {
-                val sheet = CloudActionSheet().apply {
-                    heading = sheetTitle
-                    actions = listOf(Choice(first, Symbol.Plus, opensSubmenu = true) { error("Wrong action") },
-                        Choice(folder, Symbol.Folder, detail = "1 部影片", opensSubmenu = true) { opened++ })
-                    if (fontScale > 1f) navigateUp = { returned++ }
+                val entries = listOf(Choice(first, Symbol.Plus, opensSubmenu = true) { error("Wrong action") },
+                    Choice(folder, Symbol.Folder, detail = "1 部影片", opensSubmenu = true) { opened++ })
+                var sheet = CloudActionSheet().apply {
+                    heading = if (fontScale > 1f) "影視庫" else sheetTitle
+                    actions = if (fontScale > 1f) listOf(Choice(sheetTitle, Symbol.Folder, submenu = { entries })) else entries
                 }
                 try {
                     scenario.onActivity { activity ->
                         activity.resources.updateConfiguration(Configuration(original).apply { this.fontScale = fontScale }, metrics)
                         sheet.showNow(activity.supportFragmentManager, CloudActionSheet.TAG)
+                        if (fontScale > 1f) {
+                            val list = checkNotNull(sheet.view?.findViewById<ListView>(R.id.cloud_sheet_actions))
+                            assertTrue(list.performItemClick(list, 0, list.adapter.getItemId(0)))
+                            sheet = activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet
+                        }
                     }
                     expect(scenario) {
                         val dialog = sheet.dialog as? BottomSheetDialog ?: return@expect false
@@ -195,7 +199,13 @@ class OneUiSheetTest {
                             putString("shortSheetPanel", Rect().apply { panel.getGlobalVisibleRect(this) }.toShortString())
                             putString("shortSheetBottomText", Rect().apply { list.getChildAt(1).getGlobalVisibleRect(this) }.toShortString())
                         })
-                        if (fontScale > 1f) assertTrue(up.isShown && up.performClick())
+                        if (fontScale > 1f) {
+                            assertTrue(up.isShown && up.performClick())
+                            sheet = activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet
+                            assertEquals("影視庫", sheet.heading)
+                            assertTrue(sheet.requireDialog().isShowing)
+                            sheet.dismissNow()
+                        }
                         else {
                             assertTrue(!up.isShown)
                             assertTrue(list.performItemClick(list.getChildAt(1), 1, list.adapter.getItemId(1)))
@@ -210,7 +220,6 @@ class OneUiSheetTest {
                 }
             }
             assertEquals(1, opened)
-            assertEquals(1, returned)
         }
     }
 
@@ -284,6 +293,42 @@ class OneUiSheetTest {
             assertEquals(0f, first.translationX, 0f)
             assertEquals(1f, first.scaleX, 0f)
             assertEquals(0f, second.translationX, 0f)
+        }
+    }
+
+    @Test
+    fun nestedSheetCancellationReturnsOneLevelAndSelectionClosesTheMenu() {
+        var selected = 0
+        val testContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(testContext, SettingsActivity::class.java)
+        launchFixtureActivity(SettingsActivity::class.java, intent).use { scenario ->
+            val sheet = CloudActionSheet().apply {
+                heading = "View options"
+                actions = listOf(Choice("Sort", Symbol.Sort, submenu = {
+                    listOf(Choice("Name", Symbol.FileName) { selected++ })
+                }))
+            }
+            fun current(activity: SettingsActivity) =
+                activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
+            fun chooseFirst(activity: SettingsActivity) {
+                val list = checkNotNull(current(activity)).requireView().findViewById<ListView>(R.id.cloud_sheet_actions)
+                assertTrue(list.performItemClick(list, 0, list.adapter.getItemId(0)))
+            }
+            scenario.onActivity { activity ->
+                sheet.showNow(activity.supportFragmentManager, CloudActionSheet.TAG)
+                chooseFirst(activity)
+                val child = checkNotNull(current(activity))
+                assertEquals("Sort", child.heading)
+                child.requireDialog().cancel()
+            }
+            expect(scenario) { current(it)?.heading == "View options" && current(it)?.dialog?.isShowing == true }
+            scenario.onActivity {
+                assertEquals(0, selected)
+                chooseFirst(it)
+                chooseFirst(it)
+                assertEquals(1, selected)
+            }
+            expect(scenario) { current(it) == null && it.window.decorView.hasWindowFocus() }
         }
     }
 

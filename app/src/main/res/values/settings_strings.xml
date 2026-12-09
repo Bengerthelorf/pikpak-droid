@@ -11,7 +11,7 @@
     <string name="settings_playback">Player</string>
     <string name="settings_playback_summary">Video enhancement, frame interpolation and danmaku</string>
     <string name="settings_cache">Cache</string>
-    <string name="settings_cache_summary">Directory cache, previews and storage limits</string>
+    <string name="settings_cache_summary">Directory, image and media library caches</string>
     <string name="settings_cleanup">Clear local data</string>
     <string name="settings_cleanup_summary">Remove local caches or a saved password</string>
     <string name="settings_clear_index_question">Clear the drive search index?</string>

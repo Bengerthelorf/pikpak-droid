@@ -39,7 +39,8 @@ internal data class Choice(
     val opensSubmenu: Boolean = false,
     val selected: Boolean? = null,
     val separated: Boolean = false,
-    val action: () -> Unit,
+    val submenu: (() -> List<Choice>)? = null,
+    val action: () -> Unit = {},
 )
 
 internal class CloudActions(private val context: AppCompatActivity, private val model: CloudModel) {
@@ -86,14 +87,13 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         next.show()
     }
 
-    fun choices(title: String, items: List<Choice>, allowWhileBusy: Boolean = false, navigateUp: (() -> Unit)? = null) {
+    fun choices(title: String, items: List<Choice>, allowWhileBusy: Boolean = false) {
         val manager = context.supportFragmentManager
         if ((model.busy != null && !allowWhileBusy) || items.isEmpty() || manager.isStateSaved) return
         dismissDialogs()
         CloudActionSheet().apply {
             heading = title
             actions = items
-            this.navigateUp = navigateUp
         }.showNow(manager, CloudActionSheet.TAG)
     }
 
@@ -133,6 +133,11 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     }
 
     fun refresh() = model.refreshFromUi()
+
+    fun showNotice(message: String) {
+        if (message.length < 45) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+        else result(context.getString(R.string.ui_action_result), message)
+    }
 
     var captureWorkspaceAnchor: () -> DriveWorkspaceAnchor? = { null }
 

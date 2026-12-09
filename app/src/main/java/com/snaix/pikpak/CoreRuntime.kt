@@ -29,7 +29,7 @@ class DroidApplication : Application() {
     private val cloudModelDelegate = lazy {
         CloudModel(this, api = CloudApi(this, accounts), transferHistory = TransferHistory(this), notifyTransfer = { tab, id, owner ->
             TransferService.watch(this, tab, id, owner)
-        })
+        }).also { it.watchLibraryProgress(this) }
     }
     internal val cloudModel by cloudModelDelegate
     internal val activeCloudModel get() = if (cloudModelDelegate.isInitialized()) cloudModel else null

@@ -30,7 +30,6 @@ import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatCheckBox
-import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.SeslProgressBar
 import androidx.appcompat.widget.Toolbar
@@ -39,6 +38,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -62,6 +62,7 @@ internal class WorkspaceView(
     private val activity: AppCompatActivity,
     private val model: CloudModel,
     private val actions: CloudActions,
+    private val window: LibraryWindow? = null,
 ) {
     val root: NavDrawerLayout = activity.layoutInflater.inflate(R.layout.workspace, null) as NavDrawerLayout
     val host = FrameLayout(activity).apply {
@@ -74,18 +75,8 @@ internal class WorkspaceView(
     private val gridLayout get() = listing.grid
     private val layout get() = list.layoutManager as LinearLayoutManager
     private val refresh: SwipeRefreshLayout = root.findViewById(R.id.workspace_refresh)
-    private val workspaceContent: View = root.findViewById(R.id.workspace_content)
+    private val workspaceContent: LinearLayout = root.findViewById(R.id.workspace_content)
     private val paneHost: LinearLayout = root.findViewById(R.id.workspace_panes)
-    private val normalRefreshLayout = refresh.layoutParams
-    private var savedLightStatusBar: Boolean? = null
-    private val libraryDetail by lazy {
-        LibraryDetailLayout(activity, ::completeBack) { anchor ->
-            PopupMenu(activity, anchor, Gravity.END).apply {
-                populateToolbar(menu, Page.Library)
-                show()
-            }
-        }
-    }
     private val folderPane: WideDrivePane = root.findViewById(R.id.workspace_folder_pane)
     private var paneWidth = 0
     private var paneEpoch = 0
@@ -100,13 +91,29 @@ internal class WorkspaceView(
     private val pathScroll: HorizontalScrollView = root.findViewById(R.id.workspace_path_scroll)
     private val pathBar: LinearLayout = root.findViewById(R.id.workspace_path)
     private val driveProgress: SeslProgressBar = root.findViewById(R.id.workspace_drive_progress)
-    private val libraryScanStatus = LibraryScanStatusView(activity).also {
-        root.findViewById<FrameLayout>(R.id.workspace_status).addView(it,
-            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+    private val libraryScanStatus = LibraryScanStatusView(activity) {
+        val owner = model.driveActivityOwner()
+        if (owner != null && activity.appPrivacy?.state?.value?.locked != true) {
+            LibraryCacheDetailsSheet.show(activity, owner)
+        }
     }
+    private val libraryScanOverlay: FrameLayout = root.findViewById<FrameLayout>(R.id.workspace_library_cache_overlay).apply {
+        addView(libraryScanStatus, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+    }
+    private val libraryScrollTail = libraryScanStatus.minimumHeight +
+        (libraryScanOverlay.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
     private val scrollPositions = LinkedHashMap<WorkspaceLocation, WorkspaceScroll>(16, 0.75f, true)
     private data class PagePreview(val rows: List<WorkspaceRow>, val spans: Int?, val scrollOffset: Int)
     private val backPreviews = LruCache<WorkspaceLocation, PagePreview>(12)
+    private val retainedListings = object : LruCache<WorkspaceLocation, Listing>(4) {
+        override fun entryRemoved(evicted: Boolean, key: WorkspaceLocation, oldValue: Listing, newValue: Listing?) {
+            if ((evicted || newValue != null && newValue !== oldValue) && oldValue.view.parent == null) {
+                oldValue.view.adapter = null
+            }
+        }
+    }
+    private var previewListing: Pair<WorkspaceLocation, Listing>? = null
+    private var awaitingRestoredRows: WorkspaceLocation? = null
     private var activeLocation: WorkspaceLocation? = null
     private var activeDriveOwner: String? = null
     private var pendingScroll: RowAnchor? = null
@@ -120,7 +127,6 @@ internal class WorkspaceView(
     private var backMotionView: View? = null
     private val observe: Job
     private val tmdbChanges: Job
-    private val originalFormatChanges: Job
     private val routeBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackStarted(backEvent: BackEventCompat) =
             startBack(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
@@ -129,29 +135,29 @@ internal class WorkspaceView(
         override fun handleOnBackCancelled() = cancelBack()
         override fun handleOnBackPressed() = completeBack()
     }
-    private val modeBack = if (Build.VERSION.SDK_INT >= 34) ToolbarModeBack() else null
-    private val modeBackObserver = ViewTreeObserver.OnPreDrawListener {
-        updateModeBack()
+    private val driveSearchBack = if (Build.VERSION.SDK_INT >= 34) DriveSearchBack() else null
+    private val backOwnershipObserver = ViewTreeObserver.OnPreDrawListener {
+        updateRouteBack()
         true
     }
     private val menuProvider = object : MenuProvider {
         override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
-            populateToolbar(menu, model.page)
+            val route = activeLocation ?: model.location
+            populateToolbar(menu, route.page, route)
         }
 
         override fun onMenuItemSelected(menuItem: MenuItem): Boolean = false
     }
 
     @RequiresApi(34)
-    private inner class ToolbarModeBack : OnBackAnimationCallback {
+    private inner class DriveSearchBack : OnBackAnimationCallback {
         private var registered = false
 
         fun setEnabled(enabled: Boolean) {
             if (registered == enabled) return
             val dispatcher = activity.onBackInvokedDispatcher
             if (enabled) {
-                // The toolbar can re-register its overlay on IME transitions. Keep the page
-                // preview in charge even when it registers after the workspace.
+                // Drive search has a parent listing to reveal beyond the native search toolbar.
                 dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY + 1, this)
             } else dispatcher.unregisterOnBackInvokedCallback(this)
             registered = enabled
@@ -166,6 +172,7 @@ internal class WorkspaceView(
     private val libraryShelfPositions = LruCache<String, Parcelable>(24)
 
     private inner class Listing(val view: RecyclerView) {
+        private val normalBottomPadding = view.paddingBottom
         val rows = WorkspaceAdapter(activity.lifecycleScope, model.previews, model.folderCovers, libraryShelfPositions)
         val linear = LinearLayoutManager(activity)
         val grid = GridLayoutManager(activity, 2).apply {
@@ -186,10 +193,6 @@ internal class WorkspaceView(
                 }
             }
             view.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                    if (view === list && savedLightStatusBar != null) libraryDetail.updateHeader(view)
-                }
-
                 override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                     if (view !== list) return
                     if (newState == RecyclerView.SCROLL_STATE_DRAGGING) pendingScroll = null
@@ -197,9 +200,18 @@ internal class WorkspaceView(
                 }
             })
         }
+
+        fun padForLibrary(location: WorkspaceLocation) {
+            val bottom = normalBottomPadding + if (location.page == Page.Library && location.libraryFileId == null) {
+                libraryScrollTail
+            } else 0
+            if (view.paddingBottom != bottom) view.updatePadding(bottom = bottom)
+        }
     }
 
     init {
+        if (window != null) root.setDrawerEnabled(false)
+        pages.retainOnDetach = { view -> retainedListings.snapshot().values.any { it.view === view } }
         actions.captureWorkspaceAnchor = ::captureWorkspaceAnchor
         paneHost.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
             paneWidth = r - l
@@ -231,6 +243,7 @@ internal class WorkspaceView(
         }
         refresh.setOnChildScrollUpCallback { _, _ -> list.canScrollVertically(-1) }
         refresh.setOnRefreshListener {
+            if (model.page == Page.Library) return@setOnRefreshListener
             if (model.page == Page.Files || model.page == Page.Favorites) refresh.isRefreshing = false
             actions.refresh()
         }
@@ -239,7 +252,7 @@ internal class WorkspaceView(
         root.lockNavRailOnSearchMode = true
         root.setDrawerLockListener(drawer::updateLock)
         root.setDrawerStateListener { updateRouteBack() }
-        root.viewTreeObserver.addOnPreDrawListener(modeBackObserver)
+        root.viewTreeObserver.addOnPreDrawListener(backOwnershipObserver)
         primaryDrawerPages.forEach { (id, page) -> drawer.findMenuItem(id)?.icon = activity.icon(page.icon) }
         drawer.findMenuItem(R.id.nav_offline_library)?.icon = activity.icon(Symbol.OfflineLibrary)
         val settingsLabel = activity.getString(R.string.workspace_settings_title)
@@ -274,11 +287,6 @@ internal class WorkspaceView(
         observe = activity.lifecycleScope.launch {
             model.observe { currentData() }.collect { data -> render(data) }
         }
-        originalFormatChanges = activity.lifecycleScope.launch {
-            LibraryOriginalFormats.changes.collect {
-                if (model.location.libraryFileId != null) render(currentData())
-            }
-        }
         tmdbChanges = activity.lifecycleScope.launch {
             var previous = TmdbCatalog.revision.value
             TmdbCatalog.revision.collect { next ->
@@ -307,9 +315,7 @@ internal class WorkspaceView(
         savedVideoQueue = model.savedVideoQueue, watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
         fileReveal = model.fileReveal,
         library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
-        libraryScanProgress = model.libraryScanProgress.takeIf {
-            model.page == Page.Library && model.location.libraryFileId == null
-        },
+        libraryScanProgress = model.libraryScanProgress.takeIf { model.page == Page.Library },
         libraryFilter = model.libraryCategory to model.libraryLabel,
         libraryRandomSeed = model.libraryRandomSeed.takeIf { model.page == Page.Library },
         libraryTerm = model.libraryTerm.takeIf { model.page == Page.Library }.orEmpty(),
@@ -318,18 +324,23 @@ internal class WorkspaceView(
         libraryNsfwExpanded = model.libraryNsfwExpanded,
         libraryNsfwInWatching = model.libraryNsfwInWatching,
         libraryNsfwFilter = model.libraryNsfwFilter,
-        librarySeason = model.librarySeason.takeIf { model.page == Page.Library },
-        libraryEpisodes = model.libraryEpisodes.takeIf { model.page == Page.Library }.orEmpty(),
-        libraryFormat = model.libraryFormat.takeIf { model.location.libraryFileId != null },
-        tmdbDetails = model.libraryRichDetails.takeIf { model.location.libraryFileId != null },
-        libraryMetadataLoading = model.location.libraryFileId != null && (model.libraryRichLoading || model.libraryMatchLoading),
-        adultCover = model.libraryAdultCover.takeIf { model.location.libraryFileId != null },
-        adultArtworkLoading = model.location.libraryFileId != null && model.libraryAdultArtworkLoading,
         driveOwner = model.driveActivityOwner(),
         localTransfers = if (model.page == Page.Tasks) model.localTransfers else emptyList(),
     )
 
     private fun render(data: ScreenData) {
+        if (window != null && !window.containsCurrentRoute()) {
+            activity.finish()
+            return
+        }
+        val ownRoute = window?.route ?: generateSequence(data.location) { it.parent }
+            .firstOrNull { it.libraryBrowse == null && it.libraryFileId == null } ?: data.location
+        if (data.location !== ownRoute) {
+            // Keep this window intact while a child is visible, including during a cancelled Back.
+            if (activeLocation !== ownRoute) render(data.copy(location = ownRoute))
+            openLibraryChildIfNeeded()
+            return
+        }
         val previousData = latestScreen
         latestScreen = data
         val scan = data.libraryScanProgress
@@ -344,19 +355,22 @@ internal class WorkspaceView(
         val libraryHome = location.libraryBrowse == null && data.libraryFilter == (LibraryCategory.All to null) &&
             data.libraryTerm.isBlank() && data.libraryRandomSeed == null &&
             (data.library?.collections?.selected ?: LibraryCollection.All) == LibraryCollection.All
-        val wantsGrid = location.page == Page.Library && location.libraryFileId == null && !libraryHome &&
-            location.libraryBrowse != LibraryBrowsePage.Watching && location.libraryBrowse != LibraryBrowsePage.Genres ||
+        val expandableToolbar = location.page != Page.Library || libraryHome
+        val wantsGrid = location.page == Page.Library && !libraryHome &&
+            location.libraryBrowse != LibraryBrowsePage.Watching ||
             location.page == Page.Files && data.presentation.view == DriveView.Icons
         val ownerChanged = activeDriveOwner != data.driveOwner
         if (ownerChanged) {
             activeDriveOwner = data.driveOwner
             scrollPositions.clear()
             backPreviews.evictAll()
+            retainedListings.evictAll()
+            previewListing = null
             libraryShelfPositions.evictAll()
         }
         val locationChanged = ownerChanged || location != activeLocation
         val presentationChanged = activePresentation != null && activePresentation != model.presentation
-        val libraryResultsChanged = !locationChanged && location.page == Page.Library && location.libraryFileId == null &&
+        val libraryResultsChanged = !locationChanged && location.page == Page.Library &&
             previousData != null && (previousData.libraryFilter != data.libraryFilter ||
             previousData.libraryTerm != data.libraryTerm || previousData.libraryRandomSeed != data.libraryRandomSeed ||
             previousData.libraryBrowseSort != data.libraryBrowseSort ||
@@ -371,6 +385,7 @@ internal class WorkspaceView(
             cancelPaneDrag()
             restoreBackMotion(animate = false)
             val previous = activeLocation
+            var restoredListing = false
             if (!ownerChanged && previous != null && previous.page != Page.Tasks && pendingScroll == null &&
                 rows.itemCount > 0 && (!root.isSearchMode || previous.search != null) && !root.isActionMode
             ) {
@@ -379,49 +394,56 @@ internal class WorkspaceView(
                     scrollPositions[previous] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout)
                 }
                 if (scrollPositions.size > 24) scrollPositions.remove(scrollPositions.keys.first())
+                retainedListings.put(previous, listing)
             }
-            pages.navigate(previous, location, animate = !drawerClosesOnBack(),
-                replaceContent = taskTab != null || previous?.page == Page.Tasks) {
+            pages.navigate(previous, location, animate = !drawerClosesOnBack(), replaceContent = true) {
                 if (taskTab != null) taskPanel().root else {
-                    val next = activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as RecyclerView
-                    listing = Listing(next)
-                    next
+                    val retained = retainedListings.remove(location)
+                    restoredListing = retained != null
+                    listing = previewListing?.takeIf { it.first == location }?.second ?: retained ?: newListing()
+                    listing.view.apply { id = R.id.workspace_list }
                 }
             }
+            configureToolbar(location)
+            previewListing = null
             if (root.isActionMode) root.endActionMode()
             if (root.isSearchMode) root.endSearchMode()
-            showLibraryDetail(location.libraryFileId != null, location.title)
-            configureToolbar(location)
             val saved = scrollPositions[location]
-            pendingScroll = saved?.let {
+            pendingScroll = if (restoredListing) null else saved?.let {
                 if (it.grid == wantsGrid) it.anchor
                 else it.anchor.takeIf { anchor -> anchor.fileId != null }?.copy(offset = 0)
             } ?: model.workspaceAnchor(location)?.let { RowAnchor(it.position, it.offset, it.fileId) }
-            root.isExpandable = location.page != Page.Library
-            if (root.isExpandable) root.setExpanded(saved?.toolbarExpanded ?: true, false)
+            awaitingRestoredRows = location.takeIf { restoredListing }
+            root.isExpandable = expandableToolbar
+            if (expandableToolbar) root.setExpanded(saved?.toolbarExpanded ?: true, false)
             activeLocation = location
             if (location.search != null) beginSearch(location.search.term)
             else if ((previous == null || location.workspaceTabId != null) && data.query.isNotBlank()) beginSearch(data.query)
 
-            // The One UI navigation layout also registers with the Activity's back dispatcher.
-            // Install the current route after its toolbar state is set so one Back reaches its parent.
+            // Drive search must close through the route callback on both gestures and button presses.
             routeBack.remove()
             activity.onBackPressedDispatcher.addCallback(activity, routeBack)
+        } else if (root.isExpandable != expandableToolbar) {
+            root.isExpandable = expandableToolbar
+            if (expandableToolbar) root.setExpanded(true, false)
         }
         if (location.search != null && data.query == model.query) {
             activeSearchView?.takeIf { it.query.toString() != data.query }?.setQuery(data.query, false)
         }
         val wantedLayout = if (wantsGrid) gridLayout else listing.linear
+        if (wantsGrid && (layout !== wantedLayout || locationChanged)) {
+            updateGridColumns(if (list.width > 0) list.width else pages.width)
+        }
         if (layout !== wantedLayout) {
             val side = if (wantsGrid) activity.dp(8) else 0
             list.setPaddingRelative(side, list.paddingTop, side, list.paddingBottom)
-            if (wantsGrid) updateGridColumns(if (list.width > 0) list.width else pages.width)
             list.layoutManager = wantedLayout
         }
+        if (taskTab == null) listing.padForLibrary(location)
         if (locationChanged || presentationChanged || libraryResultsChanged) {
             requestedAnchor = null
             if (!locationChanged) pendingScroll = null
-            if (pendingScroll == null && location.page != Page.Tasks) scrollTo(RowAnchor(0, 0))
+            if (pendingScroll == null && awaitingRestoredRows != location && location.page != Page.Tasks) scrollTo(RowAnchor(0, 0))
         }
         activePresentation = model.presentation
         updateFolderPane(data)
@@ -434,7 +456,7 @@ internal class WorkspaceView(
             }
         }
         drawerGroups.select(section)
-        refresh.isEnabled = taskTab == null && location.libraryFileId == null
+        refresh.isEnabled = taskTab == null && location.page != Page.Library
         renderWorkspaceProgress(data)
         val inSelection = data.selected.isNotEmpty()
         if (inSelection && !root.isActionMode) beginSelection()
@@ -455,21 +477,12 @@ internal class WorkspaceView(
             return
         }
         val items = items(data)
-        if (location.libraryFileId != null) {
-            val hasHero = items.firstOrNull()?.libraryHero != null
-            val adultMatch = data.library?.let { library ->
-                library.workContaining(location.libraryFileId)?.let(library::adultMetadata)
-            }
-            libraryDetail.showArtworkBehindHeader(hasHero)
-            libraryDetail.showLoading(data.busy ?: when {
-                data.adultArtworkLoading -> activity.getText(R.string.library_adult_artwork_loading)
-                data.libraryMetadataLoading && adultMatch == null -> activity.getText(R.string.library_metadata_loading_match)
-                !hasHero && data.loading -> activity.getText(R.string.library_loading)
-                else -> null
-            })
+        val keepRestoredRows = awaitingRestoredRows == location && data.loading && data.error == null &&
+            if (location.page == Page.Library) data.library == null else data.entries.isEmpty()
+        if (!keepRestoredRows) {
+            awaitingRestoredRows = null
+            rows.submit(items, incremental = location.page == Page.Library || rows.itemCount > 0)
         }
-        rows.submit(items, incremental = location.page == Page.Library)
-        if (location.libraryFileId != null) libraryDetail.updateHeader(list)
         if (lastReveal !== data.fileReveal) {
             lastReveal = data.fileReveal
             data.fileReveal?.let {
@@ -511,6 +524,15 @@ internal class WorkspaceView(
         }
     }
 
+    internal fun openLibraryChildIfNeeded() {
+        if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || activity.isFinishing ||
+            activity.appPrivacy?.state?.value?.locked == true) return
+        val child = generateSequence(model.location) { it.parent }.firstOrNull {
+            (it.libraryFileId != null || it.libraryBrowse != null) && it.parent === activeLocation
+        } ?: return
+        LibraryWindow.open(activity, model, child)
+    }
+
     private fun renderWorkspaceProgress(data: ScreenData) {
         val page = data.location.page
         val drivePage = page == Page.Files || page == Page.Favorites
@@ -518,18 +540,14 @@ internal class WorkspaceView(
         val topSpacing = if (drivePage) activity.dp(6) else 0
         if (workspaceContent.paddingTop != topSpacing) workspaceContent.updatePadding(top = topSpacing)
         val scan = data.libraryScanProgress
+        libraryScanOverlay.showWhen(scan != null)
         libraryScanStatus.bind(scan)
         val busy = data.busy
         progress.showWhen(scan == null && busy != null && data.localTransfers.none { it.status == TransferStatus.Running })
         if (progress.text != busy.orEmpty()) progress.text = busy.orEmpty()
-        refresh.isRefreshing = scan == null && !drivePage && data.taskTab == null && data.loading
+        refresh.isRefreshing = refresh.isEnabled && scan == null && !drivePage && data.loading
         if (scan != null) {
-            val total = scan.knownTotal
-            driveProgress.isIndeterminate = total == null
-            if (total != null) {
-                driveProgress.max = total.coerceAtLeast(1)
-                driveProgress.progress = if (total == 0) 1 else scan.filesProcessed.coerceIn(0, total)
-            }
+            driveProgress.bindLibraryScan(scan)
             driveProgress.contentDescription = activity.getString(scan.phase.title)
             driveProgress.showWhen(true)
             return
@@ -601,8 +619,14 @@ internal class WorkspaceView(
     }
 
     private fun createBackPreview(target: WorkspaceLocation): RecyclerView {
-        val view = activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as RecyclerView
-        val preview = Listing(view)
+        val retained = retainedListings.get(target)?.takeIf { it.view.parent == null }
+        if (retained != null) {
+            previewListing = target to retained
+            return retained.view
+        }
+        val preview = newListing()
+        previewListing = target to preview
+        val view = preview.view
         val saved = backPreviews.get(target)
         saved?.spans?.let {
             preview.grid.spanCount = it
@@ -610,15 +634,22 @@ internal class WorkspaceView(
             val side = activity.dp(8)
             view.setPaddingRelative(side, view.paddingTop, side, view.paddingBottom)
         }
+        preview.padForLibrary(target)
         preview.rows.submit(saved?.rows ?: listOf(WorkspaceRow(target.title, section = true)))
         (view.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, saved?.scrollOffset ?: 0)
         view.seslSetFastScrollerEnabled(false)
         return view
     }
 
+    private fun newListing() = Listing(activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as RecyclerView)
+
     private fun updateGridColumns(width: Int) {
         if (width <= 0) return
-        val minWidth = if (latestScreen?.location?.libraryBrowse != null) 112 else 135
+        val minWidth = when (latestScreen?.location?.libraryBrowse) {
+            LibraryBrowsePage.Genres -> 162
+            null -> 135
+            else -> 112
+        }
         val columns = ((width - activity.dp(16)) / activity.dp(minWidth)).coerceIn(1, 6)
         if (gridLayout.spanCount != columns) gridLayout.spanCount = columns
     }
@@ -673,35 +704,16 @@ internal class WorkspaceView(
         // The compact One UI drawer ignores setNavigationButtonOnClickListener on NavDrawerLayout.
         // Route its actual toolbar Up button directly to this workspace's parent.
         root.toolbar.setNavigationOnClickListener {
-            if (location.showsUp) location.parent?.let(model::openAncestor) else root.setDrawerOpen(root.drawerOffset == 0f)
+            when {
+                window != null -> activity.onBackPressedDispatcher.onBackPressed()
+                location.showsUp -> location.parent?.let(model::openAncestor)
+                else -> root.setDrawerOpen(root.drawerOffset == 0f)
+            }
         }
         activity.invalidateOptionsMenu()
     }
 
-    private fun showLibraryDetail(shown: Boolean, title: String = "") {
-        if (shown) libraryDetail.setPageTitle(title)
-        if (shown == (savedLightStatusBar != null)) return
-        val bars = WindowCompat.getInsetsController(activity.window, host)
-        if (shown) {
-            savedLightStatusBar = bars.isAppearanceLightStatusBars
-            bars.isAppearanceLightStatusBars = false
-            root.visibility = View.GONE
-            paneHost.removeView(refresh)
-            libraryDetail.show(refresh)
-            host.addView(libraryDetail, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            ViewCompat.requestApplyInsets(libraryDetail)
-        } else {
-            libraryDetail.detachBody()
-            host.removeView(libraryDetail)
-            paneHost.addView(refresh, normalRefreshLayout)
-            root.visibility = View.VISIBLE
-            bars.isAppearanceLightStatusBars = checkNotNull(savedLightStatusBar)
-            savedLightStatusBar = null
-            ViewCompat.requestApplyInsets(root)
-        }
-    }
-
-    private fun populateToolbar(menu: Menu, page: Page) {
+    private fun populateToolbar(menu: Menu, page: Page, route: WorkspaceLocation = model.location) {
         val filePage = page in setOf(Page.Files, Page.Favorites, Page.Trash, Page.SharedFiles)
         val fullWidthDrive = page == Page.Files && activity.resources.configuration.screenWidthDp >= 360
         val fileActionPlacement = if (fullWidthDrive) MenuItem.SHOW_AS_ACTION_ALWAYS else MenuItem.SHOW_AS_ACTION_IF_ROOM
@@ -716,36 +728,21 @@ internal class WorkspaceView(
                 TaskTab.Download -> Unit
             }
             Page.Library -> {
-                if (model.location.libraryFileId == null) {
-                    val browse = model.location.libraryBrowse
-                    if (browse.isNsfwBrowse) {
-                        menu.entry(appString(R.string.ui_view_options), Symbol.ViewOptions, icon = true, action = actions.library::sortBrowse)
-                    } else if (browse is LibraryBrowsePage.Genre || browse is LibraryBrowsePage.Category) {
-                        menu.entry(appString(R.string.ui_sort_by), Symbol.Sort, icon = true, action = actions.library::sortBrowse)
-                    }
-                    if (browse.isNsfwBrowse) {
-                        menu.entry(appString(R.string.library_nsfw_actors), Symbol.Person, action = actions.library::filterNsfwActors)
-                        menu.entry(appString(R.string.library_nsfw_tags), Symbol.Tag, action = actions.library::filterNsfwTags)
-                    }
-                    if (browse != null) return
-                    menu.entry(appString(R.string.ui_search), Symbol.Search, icon = true, action = actions.library::searchWall)
-                    menu.entry(appString(R.string.library_sources), Symbol.Folder, icon = true, action = actions.library::folders)
-                    menu.entry(appString(R.string.library_filter), Symbol.ViewOptions, action = actions.library::filters)
-                    menu.entry(appString(R.string.library_random), Symbol.Video, action = actions.library::randomOptions)
-                } else {
-                    if (model.libraryTmdbScope() != null && model.libraryMetaTubeMatch?.automatic != false) {
-                        menu.entry(appString(R.string.tmdb_correct_match), Symbol.Rename, action = actions.library::correctTmdbMatch)
-                        if (actions.library.canChangeTmdbArtwork()) {
-                            menu.entry(appString(R.string.tmdb_change_artwork), Symbol.Image, action = actions.library::changeTmdbArtwork)
-                        }
-                    }
-                    if (model.libraryMetaTubeScope() != null) {
-                        menu.entry(appString(R.string.metatube_match), Symbol.Search, action = actions.library.metaTube::match)
-                        if (model.libraryMetaTubeMatch != null) {
-                            menu.entry(appString(R.string.metatube_remove_match), Symbol.Trash, action = actions.library.metaTube::remove)
-                        }
-                    }
+                val browse = route.libraryBrowse
+                if (browse.isNsfwBrowse) {
+                    menu.entry(appString(R.string.ui_view_options), Symbol.ViewOptions, icon = true, action = actions.library::sortBrowse)
+                } else if (browse is LibraryBrowsePage.Genre || browse is LibraryBrowsePage.Category) {
+                    menu.entry(appString(R.string.ui_sort_by), Symbol.Sort, icon = true, action = actions.library::sortBrowse)
                 }
+                if (browse.isNsfwBrowse) {
+                    menu.entry(appString(R.string.library_nsfw_actors), Symbol.Person, action = actions.library::filterNsfwActors)
+                    menu.entry(appString(R.string.library_nsfw_tags), Symbol.Tag, action = actions.library::filterNsfwTags)
+                }
+                if (browse != null) return
+                menu.entry(appString(R.string.ui_search), Symbol.Search, icon = true, action = actions.library::searchWall)
+                menu.entry(appString(R.string.library_sources), Symbol.Folder, icon = true, action = actions.library::folders)
+                menu.entry(appString(R.string.library_filter), Symbol.ViewOptions, action = actions.library::filters)
+                menu.entry(appString(R.string.library_random), Symbol.Video, action = actions.library::randomOptions)
             }
             Page.Shares -> menu.entry(appString(R.string.ui_open_share), Symbol.Plus, icon = true) { actions.openShare() }
             Page.SharedFiles -> {
@@ -819,7 +816,7 @@ internal class WorkspaceView(
                 if (model.location == origin && origin.search != null && query.isNotBlank()) model.refresh()
                 return true
             }
-        }, ToolbarLayout.SearchModeOnBackBehavior.DISMISS, predictiveBackEnabled = false)
+        }, ToolbarLayout.SearchModeOnBackBehavior.DISMISS, predictiveBackEnabled = origin.search == null)
     }
 
     private fun beginSelection() {
@@ -832,7 +829,10 @@ internal class WorkspaceView(
                 }
                 item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
-            override fun onEndActionMode() { model.clearSelection() }
+            override fun onEndActionMode() {
+                model.clearSelection()
+                updateRouteBack()
+            }
             // One UI copies these items between its action bars and forwards clicks by ID.
             override fun onMenuItemClicked(item: MenuItem): Boolean {
                 when (item.itemId) {
@@ -865,19 +865,24 @@ internal class WorkspaceView(
 
     private fun backDestination() = model.location.returnTo ?: model.location.parent
 
-    private fun drawerClosesOnBack() = savedLightStatusBar == null && root.drawerOffset > 0f && !root.isDrawerLocked() &&
+    private fun drawerClosesOnBack() = root.drawerOffset > 0f && !root.isDrawerLocked() &&
         (!root.isLargeScreenMode || root.closeNavRailOnBack && !root.isSearchMode && !root.isActionMode)
 
-    private fun hasInPlaceBackMode() = root.isActionMode || (root.isSearchMode && model.location.search == null)
+    private fun usesNativeBack() = drawerClosesOnBack() || root.isActionMode ||
+        root.isSearchMode && model.location.search == null
+
+    private fun hasInPlaceBackMode() = model.selected.isNotEmpty() ||
+        model.location.search == null && model.query.isNotBlank()
 
     private fun startBack(progress: Float, fromRight: Boolean) {
-        if (drawerClosesOnBack()) return
+        if (usesNativeBack()) return
         if (hasInPlaceBackMode()) {
             backMotionView = list
         } else {
             val target = backDestination() ?: return
+            val direction = if (fromRight) -1f else 1f
             backMotionView = searchToolbar
-            pages.startBack(target, if (fromRight) -1f else 1f) { createBackPreview(target) }
+            pages.startBack(target, direction) { createBackPreview(target) }
         }
         progressBack(progress, fromRight)
     }
@@ -889,6 +894,7 @@ internal class WorkspaceView(
 
     private fun cancelBack() {
         pages.cancelBack()
+        previewListing = null
         restoreBackMotion(animate = true)
     }
 
@@ -899,24 +905,27 @@ internal class WorkspaceView(
 
     private fun completeBack() {
         restoreBackMotion(animate = hasInPlaceBackMode())
-        if (backDestination() == null || drawerClosesOnBack() || hasInPlaceBackMode()) pages.cancelBack()
+        if (backDestination() == null || usesNativeBack() || hasInPlaceBackMode()) pages.cancelBack()
         if (handleBack()) return
-        if (Build.VERSION.SDK_INT >= 34) modeBack?.setEnabled(false)
+        if (Build.VERSION.SDK_INT >= 34) driveSearchBack?.setEnabled(false)
         routeBack.isEnabled = false
         activity.onBackPressedDispatcher.onBackPressed()
     }
 
-    private fun updateModeBack() {
-        if (Build.VERSION.SDK_INT < 34) return
-        val ownsMode = (root.isSearchMode || root.isActionMode) && !drawerClosesOnBack()
-        val enabled = ownsMode && ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) != true
-        modeBack?.setEnabled(enabled)
-    }
-
     private fun updateRouteBack() {
-        routeBack.isEnabled = backDestination() != null || drawerClosesOnBack() ||
-            root.isActionMode || root.isSearchMode || model.selected.isNotEmpty() || model.query.isNotBlank()
-        updateModeBack()
+        if (window != null) return // Android owns cross-activity Back, including cancellation.
+        val nativeBack = usesNativeBack()
+        val previewDriveSearch = !nativeBack && root.isSearchMode && model.location.search != null
+        val imeVisible = (nativeBack || previewDriveSearch) &&
+            ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        // The native toolbar unregisters while the IME is visible. Retain commit-only fallback
+        // for Back dispatched directly to the Activity during this interval.
+        val enabled = (!nativeBack || imeVisible) &&
+            (nativeBack || backDestination() != null || root.isSearchMode || hasInPlaceBackMode())
+        if (routeBack.isEnabled != enabled) routeBack.isEnabled = enabled
+        if (Build.VERSION.SDK_INT >= 34) {
+            driveSearchBack?.setEnabled(previewDriveSearch && !imeVisible)
+        }
     }
 
     private fun handleBack(): Boolean = when {
@@ -929,17 +938,17 @@ internal class WorkspaceView(
     fun dispose() {
         cancelPaneDrag()
         latestScreen = null
-        showLibraryDetail(false)
         actions.captureWorkspaceAnchor = { null }
         restoreBackMotion(animate = false)
-        if (Build.VERSION.SDK_INT >= 34) modeBack?.setEnabled(false)
-        root.viewTreeObserver.removeOnPreDrawListener(modeBackObserver)
+        if (Build.VERSION.SDK_INT >= 34) driveSearchBack?.setEnabled(false)
+        root.viewTreeObserver.removeOnPreDrawListener(backOwnershipObserver)
         routeBack.remove()
         root.setDrawerStateListener(null)
         backPreviews.evictAll()
+        retainedListings.evictAll()
+        previewListing = null
         observe.cancel()
         tmdbChanges.cancel()
-        originalFormatChanges.cancel()
         drawerGroups.dispose()
         drawerAccount.dispose()
         tasks?.dispose()
@@ -993,7 +1002,7 @@ internal class WorkspaceView(
         val errorRow = data.error?.let {
             WorkspaceRow(if (data.hasDriveListing) appString(R.string.ui_refresh_error_retry) else appString(R.string.ui_load_failed), it, Symbol.Info, action = actions::refresh)
         }
-        if (data.location.libraryFileId == null && errorRow != null) add(errorRow)
+        if (errorRow != null) add(errorRow)
         when (page) {
             Page.Files, Page.Favorites, Page.Trash, Page.SharedFiles -> {
                 val search = data.location.search
@@ -1107,23 +1116,10 @@ internal class WorkspaceView(
                 }
             }
             Page.Tasks -> Unit
-            Page.Library -> {
-                val work = data.location.libraryFileId
-                if (work == null) addAll(actions.library.rows(data.library, data.libraryFilter, data.loading, data.error,
-                    data.showThumbnails, data.libraryRandomSeed, data.libraryTerm, data.location.libraryBrowse, data.libraryBrowseSort,
-                    data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization,
-                    scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files))
-                else {
-                    val detail = actions.library.detailRows(data.library, work, data.librarySeason, data.libraryEpisodes, data.libraryFormat,
-                        data.tmdbDetails, data.libraryMetadataLoading, data.loading, data.showThumbnails, data.adultCover)
-                    if (errorRow == null) addAll(detail)
-                    else if (detail.firstOrNull()?.libraryHero != null) {
-                        add(detail.first())
-                        add(errorRow)
-                        addAll(detail.drop(1))
-                    } else add(errorRow)
-                }
-            }
+            Page.Library -> addAll(actions.library.rows(data.library, data.libraryFilter, data.loading, data.error,
+                data.showThumbnails, data.libraryRandomSeed, data.libraryTerm, data.location.libraryBrowse, data.libraryBrowseSort,
+                data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization,
+                scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files))
             Page.Shares -> {
                 if (data.records.isEmpty() && !data.loading && data.error == null) {
                     add(WorkspaceRow(appString(R.string.ui_no_shares), appString(R.string.ui_create_share_hint), Symbol.Share))
@@ -1295,13 +1291,6 @@ private data class ScreenData(
     val libraryNsfwExpanded: Boolean,
     val libraryNsfwInWatching: Boolean,
     val libraryNsfwFilter: LibraryNsfwFilter,
-    val librarySeason: Int?,
-    val libraryEpisodes: Map<Int, TmdbEpisode>,
-    val libraryFormat: LibraryFormatResult?,
-    val tmdbDetails: TmdbDetails?,
-    val libraryMetadataLoading: Boolean,
-    val adultCover: Bitmap?,
-    val adultArtworkLoading: Boolean,
 )
 
 internal data class WorkspaceRow(
@@ -1325,6 +1314,7 @@ internal data class WorkspaceRow(
     val libraryHero: LibraryHero? = null,
     val libraryPlaceholder: Boolean = false,
     val libraryShelf: LibraryEpisodeShelf? = null,
+    val libraryGenre: LibraryGenreCard? = null,
     val groupKey: String? = null,
     val action: (() -> Unit)? = null,
 ) {
@@ -1336,6 +1326,7 @@ internal class WorkspaceAdapter(
     private val previews: CloudPreviews,
     private val covers: FolderCovers? = null,
     private val libraryShelfPositions: LruCache<String, Parcelable>? = null,
+    private val onLibraryColors: ((LibraryHeroArtworkKey, LibraryDetailColors?) -> Unit)? = null,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var rows: List<WorkspaceRow> = emptyList()
 
@@ -1357,6 +1348,8 @@ internal class WorkspaceAdapter(
                     before.libraryHero != null || after.libraryHero != null -> before.libraryHero != null && after.libraryHero != null
                     before.libraryShelf != null || after.libraryShelf != null ->
                         before.libraryShelf?.key == after.libraryShelf?.key
+                    before.libraryGenre != null || after.libraryGenre != null ->
+                        before.libraryGenre?.name == after.libraryGenre?.name
                     before.fileId != null || after.fileId != null -> before.fileId == after.fileId
                     else -> before.title == after.title && before.libraryPlaceholder == after.libraryPlaceholder &&
                         before.section == after.section
@@ -1375,21 +1368,29 @@ internal class WorkspaceAdapter(
         val first = start.coerceIn(0, rows.size)
         return rows.subList(first, (first + 40).coerceAtMost(rows.size)).map {
             // Previews are inert and use the existing icons without requesting any new images.
+            val shelf = it.libraryShelf?.let { shelf ->
+                shelf.copy(cards = shelf.cards.take(8).map { card ->
+                    card.copy(still = null, preview = null, adultPoster = null,
+                        genre = card.genre?.copy(posters = emptyList()))
+                }, open = {}, options = null, all = null, toggle = null)
+            }
             it.copy(onLongClick = null, overflow = null, thumbnail = null, previewThumbnail = null,
-                thumbnailBitmap = null, tile = it.tile?.copy(cover = null, tmdbPoster = null),
-                libraryHero = null, libraryShelf = null, toggleSelection = null, drag = null, action = null)
+                thumbnailBitmap = null, tile = it.tile?.copy(cover = null, tmdbPoster = null, adultPoster = null),
+                libraryHero = null, libraryShelf = shelf, libraryGenre = it.libraryGenre?.copy(posters = emptyList()),
+                toggleSelection = null, drag = null, action = null)
         }
     }
 
     override fun getItemCount() = rows.size
 
-    fun isTile(position: Int) = rows.getOrNull(position)?.tile != null
+    fun isTile(position: Int) = rows.getOrNull(position)?.let { it.tile != null || it.libraryGenre != null } == true
 
     fun groupKey(position: Int) = rows.getOrNull(position)?.groupKey
 
     fun shelfKey(position: Int) = rows.getOrNull(position)?.libraryShelf?.key
 
     override fun getItemViewType(position: Int) = when {
+        rows[position].libraryGenre != null -> 5
         isTile(position) -> 1
         rows[position].libraryHero != null -> 2
         rows[position].libraryShelf != null -> 3
@@ -1400,9 +1401,10 @@ internal class WorkspaceAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
         when (viewType) {
             1 -> DriveTileHolder(parent.context, scope, previews, checkNotNull(covers))
-            2 -> LibraryWorkHeroHolder(parent.context, scope)
+            2 -> LibraryWorkHeroHolder(parent.context, scope, onLibraryColors)
             3 -> LibraryEpisodeShelfHolder(parent.context, scope, previews, libraryShelfPositions)
             4 -> LibraryMetadataPlaceholderHolder(parent.context)
+            5 -> LibraryGenreHolder(parent.context, scope)
             else -> Holder(parent.context)
         }
 
@@ -1414,6 +1416,7 @@ internal class WorkspaceAdapter(
             is LibraryWorkHeroHolder -> holder.bind(checkNotNull(row.libraryHero))
             is LibraryEpisodeShelfHolder -> holder.bind(checkNotNull(row.libraryShelf))
             is LibraryMetadataPlaceholderHolder -> holder.bind(row.title)
+            is LibraryGenreHolder -> holder.bind(checkNotNull(row.libraryGenre), row.action ?: {})
             is Holder -> {
                 holder.bind(row, hasDivider(rows, position), scope, previews)
             }
@@ -1429,6 +1432,7 @@ internal class WorkspaceAdapter(
             is DriveTileHolder -> holder.recycle()
             is LibraryWorkHeroHolder -> holder.recycle()
             is LibraryEpisodeShelfHolder -> holder.recycle()
+            is LibraryGenreHolder -> holder.recycle()
             is Holder -> holder.recycle()
         }
     }

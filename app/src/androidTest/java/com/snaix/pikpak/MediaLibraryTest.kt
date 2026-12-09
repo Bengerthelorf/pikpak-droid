@@ -8,6 +8,8 @@ import android.view.View
 import android.view.inspector.WindowInspector
 import android.widget.ListView
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -248,8 +250,10 @@ class MediaLibraryTest {
             val presentation = LibraryPresentation("owner", emptyList(), listOf(matched, dedicatedWork) + generic,
                 mapOf(version.id to MediaAnnotation(MediaLabel.Blue)), emptyMap(), incomplete = false, nsfwBindings = bindings)
             assertEquals(LibraryCategory.Nsfw, presentation.categoryOf(matched))
-            assertEquals(LibraryCategory.Nsfw, presentation.categoryOf(dedicatedWork))
-            assertEquals(generic, presentation.collectionWorks(LibraryCategory.Films, null))
+            assertEquals(LibraryCategory.Unclassified, presentation.categoryOf(dedicatedWork))
+            assertTrue(presentation.isNsfw(dedicatedWork))
+            assertEquals(listOf(dedicatedWork) + generic, presentation.collectionWorks(LibraryCategory.Unclassified, null))
+            assertTrue(presentation.collectionWorks(LibraryCategory.Films, null).isEmpty())
             assertEquals(5, presentation.collectionWorks(LibraryCategory.All, null).size)
             val filtered = presentation.collectionWorks(LibraryCategory.Nsfw, MediaLabel.Blue).single()
             assertEquals(version.id, filtered.media.single().file.id)
@@ -259,6 +263,21 @@ class MediaLibraryTest {
             assertTrue(LibraryNsfwFilter(actor = "example actor", tag = "Example genre").matches(match))
             assertFalse(LibraryNsfwFilter(tag = "Unknown genre").matches(match))
         }
+    }
+
+    @Test fun libraryShelvesUseConfirmedProviderAndNotFileNameInference() {
+        fun work(id: String, name: String, category: LibraryCategory) = LibraryWork(name, null, category,
+            listOf(ScreenMedia(CloudFile(id, "$name.mkv", false), parseScreenTitle(name), null)))
+        val inferredMovie = work("movie", "Local film (2024)", LibraryCategory.Films)
+        val inferredSeries = work("series", "Local series S01E01", LibraryCategory.Series)
+        val linkedMovie = work("linked-film", "Known", LibraryCategory.Unclassified)
+        val linkedSeries = work("linked-tv", "Known series", LibraryCategory.Unclassified)
+        val data = LibraryPresentation("owner", emptyList(), listOf(inferredMovie, inferredSeries, linkedMovie, linkedSeries),
+            emptyMap(), emptyMap(), incomplete = false, tmdbLinks = mapOf(
+                "linked-film" to TmdbIdentity(TmdbKind.Movie, 1), "linked-tv" to TmdbIdentity(TmdbKind.Tv, 2)))
+        assertEquals(listOf(inferredMovie, inferredSeries), data.collectionWorks(LibraryCategory.Unclassified, null))
+        assertEquals(listOf(linkedMovie), data.collectionWorks(LibraryCategory.Films, null))
+        assertEquals(listOf(linkedSeries), data.collectionWorks(LibraryCategory.Series, null))
     }
 
     @Test fun metadataCacheClearKeepsMetaTubeLinksAndRejectsPreClearResults() {
@@ -320,11 +339,16 @@ class MediaLibraryTest {
             assertEquals(match.posterUrl, view.thePornDbPoster(work)?.url)
             assertTrue(LibraryNsfwFilter(actor = "Actor", tag = "Tag").matches(view.nsfwMetadata(work)))
             assertNull(view.tmdbIdentity(work))
-            assertEquals(identity, view.copy(tmdbManualFiles = setOf(file.id)).tmdbIdentity(work))
+            assertEquals(LibraryCategory.Nsfw, view.categoryOf(work))
+            val manualTmdb = view.copy(tmdbManualFiles = setOf(file.id))
+            assertEquals(identity, manualTmdb.tmdbIdentity(work))
+            assertEquals(LibraryCategory.Films, manualTmdb.categoryOf(work))
+            assertNull(manualTmdb.nsfwMetadata(work))
             val reordered = work.copy(metadata = LibraryMetadataPolicy(sourceIds = listOf(meta.id, tpdb.id)))
             assertEquals(metaMatch, view.metaTubeMatch(reordered))
             val removed = work.copy(metadata = LibraryMetadataPolicy(sourceIds = listOf(tmdb.id)))
             assertEquals(identity, view.tmdbIdentity(removed))
+            assertEquals(LibraryCategory.Unclassified, view.copy(works = listOf(removed), tmdbLinks = emptyMap()).categoryOf(removed))
             assertTrue(store.read("other-owner", sequenceOf(file.id), true).matches.isEmpty())
             assertTrue(store.read("owner", sequenceOf(file.id), false).matches.isEmpty())
             store.clearCache("owner")
@@ -335,6 +359,7 @@ class MediaLibraryTest {
                 metaTube = emptyMap())
             assertTrue(afterCleanup.isNsfw(work))
             assertNull(afterCleanup.thePornDbPoster(work))
+            assertEquals(LibraryCategory.Nsfw, afterCleanup.copy(tmdbLinks = emptyMap()).categoryOf(work))
         }
     }
 
@@ -458,6 +483,21 @@ class MediaLibraryTest {
             assertEquals(1, compact.getJSONArray("videos").length())
             assertEquals(legacy, store.read(owner))
             assertTrue(file.length() < oldSize)
+
+            val settings = LibraryMetadataPolicy(sourceIds = listOf(LibraryMetadataProvider.MetaTube.id))
+            val beforeClear = store.edit(owner) { previous ->
+                previous.copy(sources = previous.sources.map {
+                    it.copy(metadata = settings, excludedFolderIds = setOf("excluded"), folderParents = mapOf("nested" to "root"))
+                }, annotations = mapOf(movie.id to MediaAnnotation(MediaLabel.Blue, "Saved note")), seen = setOf(movie.id))
+            }
+            val cleared = store.clearSnapshots(owner)
+            assertEquals(beforeClear.annotations, cleared.annotations)
+            assertEquals(beforeClear.seen, cleared.seen)
+            for ((old, current) in beforeClear.sources.zip(cleared.sources)) {
+                assertNotEquals(old.revision, current.revision)
+                assertEquals(old.copy(files = null, folderParents = emptyMap(), revision = current.revision), current)
+            }
+            assertEquals(cleared, store.clearSnapshots(owner))
         }
     }
 
@@ -511,6 +551,14 @@ class MediaLibraryTest {
                 wait(screen, "two poster cards") {
                     model.page == Page.Library && !model.loading && row(it, "Bay") != null && row(it, "North Shore") != null
                 }
+                wait(screen, "scrolling bottom space with the large library title") { activity ->
+                    val toolbar = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
+                    val home = activity.findViewById<RecyclerView>(R.id.workspace_list)
+                    val overlay = activity.findViewById<View>(R.id.workspace_library_cache_overlay)
+                    val button = activity.findViewById<View>(R.id.library_cache_details_bar)
+                    toolbar.isExpanded && !overlay.isShown && overlay.parent is CoordinatorLayout &&
+                        !home.clipToPadding && home.paddingBottom > button.minimumHeight
+                }
                 screen.onActivity { activity ->
                     val home = activity.findViewById<RecyclerView>(R.id.workspace_list)
                     assertEquals(RecyclerView.VERTICAL, (home.layoutManager as LinearLayoutManager).orientation)
@@ -519,38 +567,41 @@ class MediaLibraryTest {
                         val shelf = generateSequence(poster) { it.parent as? View }.filterIsInstance<RecyclerView>().first()
                         assertEquals(RecyclerView.HORIZONTAL, (shelf.layoutManager as LinearLayoutManager).orientation)
                     }
-                    assertTrue(checkNotNull(row(activity, "Bay")).performClick())
                 }
-                val episode = context.getString(R.string.screen_season_value, 1) + " · " +
-                    context.getString(R.string.screen_episode_value, 2)
-                val versionsButton = context.getString(R.string.ui_item_actions, episode)
-                wait(screen, "work details opened") { model.location.libraryFileId != null }
-                screen.onActivity {
-                    val details = it.findViewById<RecyclerView>(R.id.workspace_list)
-                    if (details.allViews.none { view -> view.contentDescription == versionsButton && view.isShown }) {
-                        details.scrollToPosition(1)
-                    }
-                }
-                wait(screen, "episode versions on the work page") { activity ->
-                    activity.findViewById<RecyclerView>(R.id.workspace_list).allViews.any { it.contentDescription == versionsButton }
-                }
-                screen.onActivity { activity ->
-                    check(activity.findViewById<RecyclerView>(R.id.workspace_list).allViews
-                        .first { it.contentDescription == versionsButton }.performClick())
-                }
-                wait(screen, "two versions of the same episode") {
-                    choices(it).map(Choice::title).toSet() == setOf("Bay S01E02 1080p.mkv", "Bay S01E02 720p.mkv")
-                }
-                tap(screen, "Bay S01E02 720p.mkv")
-                tap(screen, context.getString(R.string.library_annotation))
-                wait(screen, "local note editor") { control(context.getString(R.string.library_no_label)) != null }
-                screen.onActivity { check(checkNotNull(control(context.getString(R.string.library_no_label))).performClick()) }
                 val blue = context.getString(R.string.library_blue)
-                tapMenuItem(screen, blue)
-                wait(screen, "saved color selection") { control(context.getString(R.string.library_blue)) != null }
-                screen.onActivity { check(checkNotNull(control(context.getString(R.string.ui_save))).performClick()) }
-                wait(screen, "saved note reflected in poster state") { model.library?.annotations?.get("two")?.label == MediaLabel.Blue }
-                screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitFixtureActivity(LibraryDetailActivity::class.java) {
+                    screen.onActivity { assertTrue(checkNotNull(row(it, "Bay")).performClick()) }
+                }.use { detail ->
+                    val episode = context.getString(R.string.screen_season_value, 1) + " · " +
+                        context.getString(R.string.screen_episode_value, 2)
+                    val versionsButton = context.getString(R.string.ui_item_actions, episode)
+                    wait(detail, "work details opened") { model.location.libraryFileId != null }
+                    detail.onActivity {
+                        val details = it.findViewById<RecyclerView>(R.id.workspace_list)
+                        if (details.allViews.none { view -> view.contentDescription == versionsButton && view.isShown }) {
+                            details.scrollToPosition(1)
+                        }
+                    }
+                    wait(detail, "episode versions on the work page") { activity ->
+                        activity.findViewById<RecyclerView>(R.id.workspace_list).allViews.any { it.contentDescription == versionsButton }
+                    }
+                    detail.onActivity { activity ->
+                        check(activity.findViewById<RecyclerView>(R.id.workspace_list).allViews
+                            .first { it.contentDescription == versionsButton }.performClick())
+                    }
+                    wait(detail, "two versions of the same episode") {
+                        choices(it).map(Choice::title).toSet() == setOf("Bay S01E02 1080p.mkv", "Bay S01E02 720p.mkv")
+                    }
+                    tap(detail, "Bay S01E02 720p.mkv")
+                    tap(detail, context.getString(R.string.library_annotation))
+                    wait(detail, "local note editor") { control(context.getString(R.string.library_no_label)) != null }
+                    detail.onActivity { check(checkNotNull(control(context.getString(R.string.library_no_label))).performClick()) }
+                    tapMenuItem(detail, blue)
+                    wait(detail, "saved color selection") { control(context.getString(R.string.library_blue)) != null }
+                    detail.onActivity { check(checkNotNull(control(context.getString(R.string.ui_save))).performClick()) }
+                    wait(detail, "saved note reflected in poster state") { model.library?.annotations?.get("two")?.label == MediaLabel.Blue }
+                    detail.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                }
                 wait(screen, "back on the poster wall") { model.location.libraryFileId == null && row(it, "Bay") != null }
                 toolbar(screen, R.string.library_filter)
                 tap(screen, context.getString(R.string.library_color))
@@ -636,7 +687,7 @@ class MediaLibraryTest {
         if (!visible) tapMenuItem(screen, name)
     }
 
-    private fun tapMenuItem(screen: FixtureActivity<MainActivity>, name: String) {
+    private fun <A : AppCompatActivity> tapMenuItem(screen: FixtureActivity<A>, name: String) {
         wait(screen, "menu action $name") { menuList(name) != null }
         screen.onActivity {
             val list = checkNotNull(menuList(name))
@@ -657,10 +708,10 @@ class MediaLibraryTest {
         .flatMap { it.allViews }.filterIsInstance<TextView>().firstOrNull { it.text.toString() == name && it.isShown }
         ?.let { label -> generateSequence<View>(label) { it.parent as? View }.firstOrNull(View::isClickable) }
 
-    private fun choices(activity: MainActivity): List<Choice> =
+    private fun choices(activity: AppCompatActivity): List<Choice> =
         (activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet)?.actions.orEmpty()
 
-    private fun tap(screen: FixtureActivity<MainActivity>, title: String) {
+    private fun <A : AppCompatActivity> tap(screen: FixtureActivity<A>, title: String) {
         wait(screen, title) {
             val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
             val list = sheet?.view?.findViewById<ListView>(R.id.cloud_sheet_actions)
@@ -674,7 +725,7 @@ class MediaLibraryTest {
         }
     }
 
-    private fun wait(screen: FixtureActivity<MainActivity>, label: String, condition: (MainActivity) -> Boolean) {
+    private fun <A : AppCompatActivity> wait(screen: FixtureActivity<A>, label: String, condition: (A) -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 9_000
         while (SystemClock.elapsedRealtime() < deadline) {
             if (screen.onActivity(condition)) return

@@ -14,6 +14,7 @@ import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatSpinner
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -46,16 +47,27 @@ internal class TmdbLibraryActions(
         val title = actions.textField(text(R.string.screen_title), normalizeTmdbTitle(work.title))
         val year = actions.textField(text(R.string.screen_year), (work.year ?: match?.year)?.toString().orEmpty(),
             InputType.TYPE_CLASS_NUMBER)
-        val initial = work.tmdbQuery()?.kind ?: data.tmdbIdentity(work)?.kind ?: TmdbKind.Movie
+        val initial = data.tmdbIdentity(work)?.kind ?: work.tmdbQuery()?.kind ?: TmdbKind.Movie
+        val kinds = listOf(text(R.string.screen_film), text(R.string.library_series))
         val kind = AppCompatSpinner(context).apply {
-            contentDescription = text(R.string.screen_type)
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
-                listOf(text(R.string.screen_film), text(R.string.library_series)))
+            id = View.generateViewId()
+            minimumHeight = context.controlTouchSize
+            adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, kinds) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    ((convertView as? AppCompatTextView) ?: parent.context.label().apply {
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        minimumHeight = context.controlTouchSize
+                    }).apply { text = getItem(position) }
+            }.apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setSelection(initial.ordinal)
         }
         val form = context.column().apply {
             addFullWidth(title.layout)
             addFullWidth(year.layout)
+            addFullWidth(context.label(text(R.string.screen_type), 13f, secondary = true).apply {
+                labelFor = kind.id
+                setPaddingRelative(year.edit.paddingStart, context.dp(8), 0, 0)
+            })
             addFullWidth(kind)
         }
         actions.editDialog(text(R.string.tmdb_correct_match), listOf(form), text(R.string.ui_search), listOf(title, year),
@@ -63,7 +75,7 @@ internal class TmdbLibraryActions(
                 normalizeTmdbTitle(title.value).isNotBlank() &&
                     (year.value.isBlank() || year.value.toIntOrNull()?.let { it in 1800..2199 } == true)
             }) {
-            val selected = TmdbKind.entries[kind.selectedItemPosition]
+            val selected = TmdbKind.entries.getOrNull(kind.selectedItemPosition) ?: initial
             val searchTitle = normalizeTmdbTitle(title.value)
             val searchYear = year.value.toIntOrNull()
             request(scope, text(R.string.tmdb_correct_match)) {
@@ -287,16 +299,7 @@ internal class TmdbLibraryActions(
 
     private fun request(scope: CloudModel.LibraryTmdbScope, title: String, block: suspend () -> Unit) {
         if (!model.libraryTmdbCurrent(scope)) return
-        val body = context.row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(24), context.dp(16), context.dp(24), context.dp(16))
-            addView(LoadingIndicator(context), LinearLayout.LayoutParams(context.dp(24), context.dp(24)))
-            addView(context.label(text(R.string.tmdb_loading_details), 15f).apply {
-                setPaddingRelative(context.dp(14), 0, 0, 0)
-            })
-        }
-        val progress = AlertDialog.Builder(context).setTitle(title).setView(body)
-            .setNegativeButton(R.string.ui_cancel, null).create()
+        val progress = context.pendingDialog(title, text(R.string.tmdb_loading_details))
         actions.show(progress)
         val task = model.launchLibraryTmdb(scope) {
             try {
@@ -312,7 +315,6 @@ internal class TmdbLibraryActions(
         }
         if (task == null) progress.dismiss()
         progress.setOnCancelListener { task?.cancel() }
-        progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { progress.cancel() }
     }
 
     private fun gallery(scope: CloudModel.LibraryTmdbScope, title: String, images: List<TmdbArtChoice>,

@@ -57,10 +57,18 @@ class SettingsNavigationTest {
                                 it.preferences().findPreference<SwitchPreferenceCompat>(key)?.isChecked)
                         }
                         if (section == SettingsSection.Cache) {
-                            assertNotNull(it.preferences().findPreference<Preference>("cache_previews_now"))
-                            assertNotNull(it.preferences().findPreference<Preference>(PreviewCacheLimits.SIZE_ENABLED_KEY))
-                            assertNull(it.preferences().findPreference<Preference>("clear_preview_cache"))
-                            assertNull(it.preferences().findPreference<Preference>("clear_drive_search_index"))
+                            val cache = it.preferences()
+                            assertNotNull(cache.findPreference<Preference>(PreviewCacheLimits.SIZE_ENABLED_KEY))
+                            for ((update, clear, title) in listOf(
+                                Triple("cache_directory_now", "clear_drive_search_index", R.string.ui_directory_cache),
+                                Triple("cache_previews_now", "clear_preview_cache", R.string.ui_preview_cache),
+                                Triple("cache_library_now", "clear_library_metadata_cache", R.string.ui_library_cache),
+                            )) {
+                                val updateRow = checkNotNull(cache.findPreference<Preference>(update))
+                                val clearRow = checkNotNull(cache.findPreference<Preference>(clear))
+                                assertSame(updateRow.parent, clearRow.parent)
+                                assertEquals(it.getString(title), updateRow.parent?.title)
+                            }
                         }
                         it.onBackPressedDispatcher.onBackPressed()
                     }

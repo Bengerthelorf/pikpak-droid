@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_cache_details_title">快取詳情</string>
+    <string name="library_cache_details_open">查看快取詳情，%1$s</string>
+    <string name="library_cache_details_count">%1$d/%2$d</string>
+    <string name="library_cache_details_waiting">等候中 %1$d</string>
+    <string name="library_cache_details_running">正在快取 %1$d</string>
+    <string name="library_cache_details_completed">已完成 %1$d</string>
+    <string name="library_cache_details_empty_waiting">沒有等候中的項目</string>
+    <string name="library_cache_details_empty_running">沒有正在快取的項目</string>
+    <string name="library_cache_details_empty_completed">還沒有已完成的項目</string>
+    <string name="library_cache_details_private_title">隱私影視項目</string>
+    <string name="library_cache_details_cached">已快取</string>
+    <string name="library_cache_details_matched">已配對</string>
+    <string name="library_cache_details_details_updated">已補齊詳情</string>
+    <string name="library_cache_details_checked">已檢查</string>
+    <string name="library_cache_details_unavailable">資料暫時無法取得</string>
+</resources>

@@ -8,9 +8,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.ProgressBar
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.SeslProgressBar
 import androidx.core.os.bundleOf
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.Lifecycle
@@ -62,7 +62,7 @@ class DroidUpdateDialog : DialogFragment() {
         val data = requireArguments()
         DroidRelease(requireNotNull(data.getString("tag")), data.getLong("bytes"), data.getString("digest"))
     }
-    private lateinit var progress: ProgressBar
+    private lateinit var progress: SeslProgressBar
     private var messageOverride: Int? = null
 
     private val allowInstall = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -91,7 +91,7 @@ class DroidUpdateDialog : DialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val builder = AlertDialog.Builder(requireContext())
         val themedContext = builder.context
-        progress = ProgressBar(themedContext, null, android.R.attr.progressBarStyleHorizontal)
+        progress = SeslProgressBar(themedContext, null, 0, androidx.appcompat.R.style.Widget_AppCompat_ProgressBar_Horizontal)
         return builder.setTitle(getString(R.string.app_update_available, release.version))
             .setMessage(getString(R.string.app_update_download_description, readableBytes(release.apkSize)))
             .setView(FrameLayout(themedContext).apply {

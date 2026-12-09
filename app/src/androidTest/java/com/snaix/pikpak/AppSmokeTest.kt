@@ -233,17 +233,26 @@ class AppSmokeTest {
                 })
                 check(search.performClick())
             }
-            expect(scenario, "search opens with entire drive scope") {
-                searchField(it) != null && model.location.search?.scope == DriveSearchScope.EntireDrive &&
-                    findText(it.window.decorView, it.getString(R.string.search_scope_all)) != null
+            expect(scenario, "search opens with entire drive scope") { activity ->
+                val scope = activity.getString(R.string.search_scope_all)
+                val namesOnly = activity.getString(R.string.search_names_only)
+                val list = activity.findViewById<View>(R.id.workspace_list)
+                searchField(activity) != null && model.location.search?.scope == DriveSearchScope.EntireDrive &&
+                    (findText(list, scope) != null || findText(list, "$scope · $namesOnly") != null)
             }
             assertEquals(0, gateway.driveSearchReads.get())
-            scenario.onActivity { clickRow(it, it.getString(R.string.search_scope)) }
-            scenario.onActivity { activity ->
-                val sheet = activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet
-                check(sheet.heading == activity.getString(R.string.search_scope))
-            }
+            scenario.onActivity { clickRow(it, it.getString(R.string.search_filters)) }
+            clickSheetChoice(scenario, strings.getString(R.string.search_filters), strings.getString(R.string.search_scope))
             clickSheetChoice(scenario, strings.getString(R.string.search_scope), strings.getString(R.string.search_scope_folder, "旅行归档"))
+            // Applying a scope returns to Filters so more criteria can be edited.
+            // Close that sheet before typing or interacting with the activity underneath.
+            expect(scenario, "updated search filters") { activity ->
+                val sheet = activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
+                sheet?.heading == strings.getString(R.string.search_filters) &&
+                    sheet.dialog?.window?.decorView?.hasWindowFocus() == true
+            }
+            sendSystemBack(scenario, allowDialog = true)
+            expect(scenario, "search regains focus") { it.hasWindowFocus() }
             scenario.onActivity { checkNotNull(searchField(it)).setQuery("行程笔记", false) }
             expect(scenario, "folder-local search") {
                 findText(it.window.decorView, "行程笔记.txt") != null && findText(it.window.decorView, "交通") == null
@@ -493,7 +502,9 @@ class AppSmokeTest {
         val owner = checkNotNull(history.verifiedAccountScope())
         launchDrawerFixture(app, FixtureGateway(extraFavorites = 5), history).use { screen ->
             val model = screen.onActivity { checkNotNull(it.fixtureCloudModel) }
-            expect(screen) { model.signedIn && model.hasDriveListing }
+            expect(screen, "drive loads with pull to refresh available") {
+                model.signedIn && model.hasDriveListing && it.findViewById<View>(R.id.workspace_refresh).isEnabled
+            }
             fun setDrawerOpen(open: Boolean) {
                 screen.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).setDrawerOpen(open, false) }
                 expect(screen, if (open) "open drawer" else "closed drawer") { activity ->
@@ -650,9 +661,44 @@ class AppSmokeTest {
             setDrawerOpen(true)
             state(expanded = true)
             clickDrawer(screen.onActivity { it.getString(Page.Library.titleRes) })
-            expect(screen, "media library selected") { model.page == Page.Library &&
-                it.fixtureDrawer().findMenuItem(R.id.nav_media_library)?.isChecked == true &&
-                drawerClosed(it.findViewById(R.id.workspace_toolbar_layout)) }
+            expect(screen, "media library has an expandable title and a Refresh menu") { activity ->
+                val workspace = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
+                val menu = workspace.toolbar.menu
+                model.page == Page.Library && activity.fixtureDrawer().findMenuItem(R.id.nav_media_library)?.isChecked == true &&
+                    drawerClosed(workspace) && workspace.isExpandable && !activity.findViewById<View>(R.id.workspace_refresh).isEnabled &&
+                    (0 until menu.size()).any { menu.getItem(it).title == activity.getString(R.string.ui_refresh) }
+            }
+            val home = screen.onActivity { it.findViewById<View>(R.id.workspace_list) }
+            awaitFixtureActivity(LibraryBrowseActivity::class.java) {
+                screen.onActivity { model.openLibraryBrowse(LibraryBrowsePage.Genres) }
+            }.use { genres ->
+                expect(genres, "media library browse pages keep the compact toolbar") { activity ->
+                    model.location.libraryBrowse == LibraryBrowsePage.Genres &&
+                        !activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).isExpandable &&
+                        !activity.findViewById<View>(R.id.workspace_refresh).isEnabled
+                }
+                val parent = genres.onActivity { it.findViewById<View>(R.id.workspace_list) }
+                awaitFixtureActivity(LibraryBrowseActivity::class.java) {
+                    genres.onActivity { model.openLibraryBrowse(LibraryBrowsePage.Genre("Drama")) }
+                }.use { genre ->
+                    expect(genre, "genre owns its window") { it.hasWindowFocus() &&
+                        it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar.title == "Drama" }
+                    genres.onActivity { check(parent.isAttachedToWindow && it.findViewById<View>(R.id.workspace_list) === parent) }
+                    sendSystemBack(genre)
+                    expect(genres, "system Back returns to the original genres window") {
+                        it.hasWindowFocus() && model.location.libraryBrowse == LibraryBrowsePage.Genres &&
+                            it.findViewById<View>(R.id.workspace_list) === parent
+                    }
+                }
+                sendSystemBack(genres)
+                expect(screen, "original library home regains focus") {
+                    it.hasWindowFocus() && it.findViewById<View>(R.id.workspace_list) === home
+                }
+            }
+            expect(screen, "back restores the expandable media library title") { activity ->
+                model.page == Page.Library && model.location.libraryBrowse == null &&
+                    activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).isExpandable
+            }
             setDrawerOpen(true)
             clickDrawer(screen.onActivity { it.getString(Page.Tasks.titleRes) })
             expect(screen, "tasks selected") { model.page == Page.Tasks &&
@@ -860,15 +906,16 @@ class AppSmokeTest {
         return !pane.isShown || !pane.getGlobalVisibleRect(android.graphics.Rect())
     }
 
-    private fun sendSystemBack(screen: FixtureActivity<MainActivity>, allowDialog: Boolean = false) {
+    private fun <T : androidx.appcompat.app.AppCompatActivity> sendSystemBack(screen: FixtureActivity<T>, allowDialog: Boolean = false) {
         if (Build.VERSION.SDK_INT < 29) {
             screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             return
         }
-        val display = screen.onActivity { activity ->
-            check(activity.hasWindowFocus() || allowDialog && activity.window.decorView.isShown)
-            checkNotNull(activity.window.decorView.display).displayId
+        // A dismissed menu can still own focus until its window exit finishes.
+        expect(screen, "target window ready for system Back") { activity ->
+            activity.hasWindowFocus() || allowDialog && activity.window.decorView.isShown
         }
+        val display = screen.onActivity { checkNotNull(it.window.decorView.display).displayId }
         val command = instrumentation.uiAutomation.executeShellCommand("input -d $display keyevent KEYCODE_BACK")
         val output = android.os.ParcelFileDescriptor.AutoCloseInputStream(command).bufferedReader().use { it.readText() }
         check(output.isBlank()) { "Back to fixture display $display failed: $output" }

@@ -273,12 +273,9 @@ class MainActivity : MiniPlayerHostActivity() {
             }
         }
         lifecycleScope.launch {
-            model.observe { model.notice }.collect { message ->
+            model.observe { model.notice.takeIf { model.location.libraryFileId == null && model.location.libraryBrowse == null } }.collect { message ->
                 if (message != null) {
-                    if (!appLocked) {
-                        if (message.length < 45) Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
-                        else actions.result(getString(R.string.ui_action_result), message)
-                    }
+                    if (!appLocked) actions.showNotice(message)
                     model.notice = null
                 }
             }
@@ -316,6 +313,7 @@ class MainActivity : MiniPlayerHostActivity() {
     override fun onPostResume() {
         super.onPostResume()
         updateMiniBack()
+        workspace?.openLibraryChildIfNeeded()
         if (!appLocked && !fixtureMode && fixtureCloudModel == null && !isInPictureInPictureMode) lifecycleScope.launch {
             val release = (application as DroidApplication).appUpdateChecks.automatic() ?: return@launch
             if (!appLocked && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isFinishing &&

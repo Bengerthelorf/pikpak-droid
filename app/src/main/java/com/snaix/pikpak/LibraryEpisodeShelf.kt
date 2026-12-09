@@ -33,6 +33,8 @@ internal data class LibraryEpisodeCard(
     val progressLabel: String?,
     val accessibilityLabel: String? = null,
     val adultPoster: AdultPoster? = null,
+    val genre: LibraryGenreCard? = null,
+    val loading: Boolean = false,
 )
 
 internal data class LibraryEpisodeShelf(
@@ -49,7 +51,7 @@ internal data class LibraryEpisodeShelf(
 )
 
 internal enum class LibraryShelfLayout(val width: Int, val height: Int) {
-    Landscape(172, 97), Portrait(96, 144), Person(94, 80), BrowsePoster(112, 168), Genre(134, 67),
+    Landscape(172, 97), Portrait(96, 144), Person(94, 80), BrowsePoster(112, 168), Genre(158, 95),
 }
 
 internal class LibraryEpisodeShelfHolder(
@@ -61,17 +63,28 @@ internal class LibraryEpisodeShelfHolder(
     layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
 }) {
     private var shown: LibraryEpisodeShelf? = null
-    private val cards = object : ListAdapter<LibraryEpisodeCard, Card>(object : DiffUtil.ItemCallback<LibraryEpisodeCard>() {
+    private val cards = object : ListAdapter<LibraryEpisodeCard, RecyclerView.ViewHolder>(object : DiffUtil.ItemCallback<LibraryEpisodeCard>() {
         override fun areItemsTheSame(old: LibraryEpisodeCard, new: LibraryEpisodeCard) = old.id == new.id
         override fun areContentsTheSame(old: LibraryEpisodeCard, new: LibraryEpisodeCard) = old == new
     }) {
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Card(parent.context, scope, previews)
-        override fun onBindViewHolder(holder: Card, position: Int) {
+        override fun getItemViewType(position: Int) = if (shown?.layout == LibraryShelfLayout.Genre) 1 else 0
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
+            if (viewType == 1) LibraryGenreHolder(parent.context, scope, rail = true) else Card(parent.context, scope, previews)
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             val item = getItem(position)
-            holder.bind(item, shown?.layout ?: LibraryShelfLayout.Landscape, { shown?.open?.invoke(item.id) },
-                shown?.options?.let { { shown?.options?.invoke(item.id) } })
+            val open: () -> Unit = { shown?.open?.invoke(item.id) }
+            when (holder) {
+                is LibraryGenreHolder -> holder.bind(checkNotNull(item.genre), open)
+                is Card -> holder.bind(item, shown?.layout ?: LibraryShelfLayout.Landscape, open,
+                    shown?.options?.let { { shown?.options?.invoke(item.id) } })
+            }
         }
-        override fun onViewRecycled(holder: Card) = holder.recycle()
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            when (holder) {
+                is LibraryGenreHolder -> holder.recycle()
+                is Card -> holder.recycle()
+            }
+        }
     }
     private val rail = RecyclerView(context).apply {
         layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false).apply { initialPrefetchItemCount = 2 }
@@ -157,6 +170,8 @@ internal class LibraryEpisodeShelfHolder(
 
     private fun bindHeader(value: LibraryEpisodeShelf) {
         heading.text = value.title ?: context.getString(R.string.library_available_episodes)
+        ViewCompat.setStateDescription(heading, context.getString(R.string.library_loading)
+            .takeIf { value.cards.firstOrNull()?.loading == true })
         val collapsible = value.toggle != null
         val open = value.all.takeUnless { collapsible }
         heading.setOnClickListener(open?.let { View.OnClickListener { it() } })
@@ -189,7 +204,7 @@ internal class LibraryEpisodeShelfHolder(
         shown = null
         rail.animate().cancel()
         rail.alpha = 1f
-        cards.submitList(emptyList())
+        cards.submitList(null)
     }
 
     private class Card(context: Context, private val scope: CoroutineScope, private val previews: CloudPreviews) :
@@ -200,17 +215,12 @@ internal class LibraryEpisodeShelfHolder(
         }) {
         private val local = FileThumbnailView(context, symbolSize = 28)
         private var posters: PosterLayers? = null
-        private val genreLabel = context.label(size = 15f).apply {
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            maxLines = 2
-            setPaddingRelative(context.dp(6), 0, context.dp(6), 0)
-        }
+        private val artForeground = View(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         private val art = FrameLayout(context).apply {
             clipToOutline = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             addView(local, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(genreLabel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(artForeground, FrameLayout.LayoutParams(0, 0))
         }
         private val title = context.label(size = 14f).apply {
             setTypeface(null, Typeface.BOLD)
@@ -243,7 +253,6 @@ internal class LibraryEpisodeShelfHolder(
 
         fun bind(card: LibraryEpisodeCard, layout: LibraryShelfLayout, open: () -> Unit, options: (() -> Unit)?) {
             val context = itemView.context
-            val genre = layout == LibraryShelfLayout.Genre
             itemView.layoutParams = itemView.layoutParams.apply { width = context.dp(layout.width) }
             art.layoutParams = (art.layoutParams as LinearLayout.LayoutParams).apply {
                 width = if (layout == LibraryShelfLayout.Person) context.dp(layout.height) else MATCH_PARENT
@@ -253,21 +262,15 @@ internal class LibraryEpisodeShelfHolder(
             art.background = context.libraryPosterBackground(card.title).apply {
                 if (layout == LibraryShelfLayout.Person) cornerRadius = context.dp(layout.height / 2).toFloat()
             }
-            if (genre) art.background = GradientDrawable().apply {
-                setColor(context.raisedSurfaceColor())
-                cornerRadius = context.dp(16).toFloat()
-            }
-            genreLabel.text = card.title
-            genreLabel.showWhen(genre)
-            local.showWhen(!genre)
-            posters = PosterLayers.bind(posters, art, genreLabel, scope, card.still, card.adultPoster)
+            posters = PosterLayers.bind(posters, art, artForeground, scope, card.still, card.adultPoster)
             val icon = if (layout == LibraryShelfLayout.Landscape && card.still == null) Symbol.Play else Symbol.Image
             local.bind(card.preview, previews, scope, context.icon(icon, context.contentTextColors(true)?.defaultColor),
                 fillFrame = true)
+            local.showWhen(!card.loading)
             val captionGravity = if (layout == LibraryShelfLayout.Person) Gravity.CENTER_HORIZONTAL else Gravity.START
             title.text = card.title
             title.gravity = captionGravity
-            title.showWhen(!genre && card.title.isNotBlank())
+            title.showWhen(card.title.isNotBlank())
             detail.text = card.detail
             detail.gravity = captionGravity
             detail.showWhen(card.detail.isNotBlank())
@@ -282,7 +285,9 @@ internal class LibraryEpisodeShelfHolder(
             overflow.showWhen(options != null)
             overflow.setOnClickListener(options?.let { action -> View.OnClickListener { action() } })
             itemView.contentDescription = card.accessibilityLabel
-            itemView.setOnClickListener { open() }
+            itemView.importantForAccessibility = if (card.loading) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            itemView.setOnClickListener(if (card.loading) null else View.OnClickListener { open() })
         }
 
         fun recycle() {

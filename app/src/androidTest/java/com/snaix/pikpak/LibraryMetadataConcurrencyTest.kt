@@ -1,16 +1,51 @@
 package com.snaix.pikpak
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryMetadataConcurrencyTest {
+    @Test fun cacheQueueRetainsFinishedItemsAndIgnoresReplacedRuns() = runBlocking(Dispatchers.Main.immediate) {
+        val queue = LibraryCacheQueue(this)
+        val old = queue.begin()
+        old.enqueue(listOf("same" to "Original"))
+        old.running("same")
+
+        val current = queue.begin()
+        current.enqueue(listOf("same" to "Current", "next" to "Next"), sensitiveIds = setOf("same"))
+        current.running("same")
+        old.complete("same", LibraryCacheOutcome.Unavailable)
+        old.finish()
+
+        val active = withTimeout(2_000) { queue.state.first { it.entries.isNotEmpty() } }
+        assertTrue(active.running)
+        assertEquals(listOf(LibraryCacheItemState.Running, LibraryCacheItemState.Waiting), active.entries.map { it.state })
+        assertTrue(active.entries.first().sensitive)
+        assertEquals("Current", active.entries.first().title)
+
+        current.complete("same", LibraryCacheOutcome.Matched)
+        current.running("next")
+        current.finish()
+        val finished = queue.state.value
+        assertFalse(finished.running)
+        assertEquals(listOf(LibraryCacheItemState.Completed, LibraryCacheItemState.Waiting), finished.entries.map { it.state })
+        assertEquals(LibraryCacheOutcome.Matched, finished.entries.first().outcome)
+
+        queue.clear()
+        current.enqueue(listOf("late" to "Late"))
+        assertTrue(queue.state.value.entries.isEmpty())
+    }
+
     @Test fun providersRunAtIndependentLimitsAndBothMakeProgress() = runBlocking {
         val metaTubeParallelism = 16
         val requests = LibraryMetadataRequests(metaTubeParallelism) { true }

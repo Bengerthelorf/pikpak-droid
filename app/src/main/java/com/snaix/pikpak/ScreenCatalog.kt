@@ -111,7 +111,13 @@ internal class ScreenBindings(context: Context) {
 
 internal data class ScreenChange(val expected: ScreenBinding?, val binding: ScreenBinding?)
 
-internal data class ScreenFileDetails(val width: Int?, val height: Int?, val codec: String?, val audioCodec: String? = null) {
+internal data class ScreenFileDetails(
+    val width: Int?,
+    val height: Int?,
+    val codec: String?,
+    val audioCodec: String? = null,
+    val durationSeconds: Double? = null,
+) {
     companion object {
         fun from(response: JSONObject): ScreenFileDetails? {
             val original = response.optJSONArray("medias").objects()
@@ -120,7 +126,9 @@ internal data class ScreenFileDetails(val width: Int?, val height: Int?, val cod
             val height = original.optInt("height").takeIf { it > 0 }
             val codec = original.stringOrNull("video_codec")?.takeIf(String::isNotBlank)
             val audio = original.stringOrNull("audio_codec")
-            return ScreenFileDetails(width, height, codec, audio).takeIf { height != null || codec != null || audio != null }
+            val duration = original.optDouble("duration").takeIf { it.isFinite() && it > 0 }
+            return ScreenFileDetails(width, height, codec, audio, duration)
+                .takeIf { width != null || height != null || codec != null || audio != null || duration != null }
         }
     }
 }

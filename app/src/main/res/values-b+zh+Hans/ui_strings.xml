@@ -16,6 +16,11 @@
     <string name="ui_bundled_core_version">内置核心 %1$s</string>
     <string name="ui_directory_cache">目录缓存</string>
     <string name="ui_cache_directory_now">建立或更新目录缓存</string>
+    <string name="ui_library_cache">影视库缓存</string>
+    <string name="ui_cache_library_now">建立或更新影视库缓存</string>
+    <string name="ui_cache_library_description">从已缓存的目录读取影片，匹配并更新海报与详情。</string>
+    <string name="ui_cache_library_clearing">正在清除影视库缓存…</string>
+    <string name="ui_cache_library_clear_busy">正在处理影视库缓存，请稍后再试。</string>
     <string name="ui_cache_directory">保存当前账号的文件和文件夹列表，供离线浏览</string>
     <string name="ui_preview_cache">图片缓存</string>
     <string name="ui_cache_previews_now">预载缩略图和封面</string>

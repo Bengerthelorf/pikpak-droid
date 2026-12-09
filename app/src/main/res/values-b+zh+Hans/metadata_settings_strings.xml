@@ -7,7 +7,9 @@
     <string name="metadata_tmdb_automatic_summary">为电影和剧集获取海报及简介。</string>
     <string name="metadata_cache_clear">清除影视资料缓存</string>
     <string name="metadata_cache_clear_question">清除影视资料缓存？</string>
-    <string name="metadata_cache_clear_summary">清除当前账号的海报与详情缓存。配对和连接设置会保留。</string>
+    <string name="metadata_cache_clear_summary">清除当前账号的影视库索引、海报与详情缓存。目录设置、配对和连接设置会保留。</string>
+    <string name="library_cache_ready">影视库缓存已就绪</string>
+    <string name="library_cache_directory_incomplete">文件树里缺少部分目录。请先更新目录缓存，再试一次。</string>
     <string name="metadata_cache_cleared">已清除影视资料缓存</string>
     <string name="metadata_cache_clear_failed">无法清除影视资料缓存</string>
     <string name="metadata_language_follow_app">跟随应用语言</string>

@@ -30,19 +30,22 @@ internal fun CloudActions.driveViewOptions(model: CloudModel) {
 
 internal fun CloudActions.libraryOrganizationOptions(
     presentation: LibraryBrowsePresentation,
+    nsfw: Boolean,
     apply: (LibraryBrowsePresentation) -> Unit,
 ) {
-    val options = listOf(
-        viewOption(R.string.ui_group_by, Symbol.GroupBy, presentation.grouping, { LibraryBrowseGrouping.entries },
-            LibraryBrowseGrouping::optionLabel, LibraryBrowseGrouping::optionIcon) { grouping ->
+    val fields = LibraryBrowseSort.entries.filterNot {
+        if (nsfw) it == LibraryBrowseSort.Rating else it == LibraryBrowseSort.Actor || it == LibraryBrowseSort.Tag
+    }
+    val options = buildList {
+        if (nsfw) add(viewOption(R.string.ui_group_by, Symbol.GroupBy, presentation.grouping,
+            { LibraryBrowseGrouping.entries }, LibraryBrowseGrouping::optionLabel, LibraryBrowseGrouping::optionIcon) { grouping ->
             apply(presentation.copy(grouping = grouping))
-        },
-        viewOption(R.string.ui_sort_by, Symbol.Sort, presentation.sort,
-            { LibraryBrowseSort.entries.filterNot { it == LibraryBrowseSort.Rating } },
+        })
+        add(viewOption(R.string.ui_sort_by, Symbol.Sort, presentation.sort, { fields },
             { appString(it.label) }, LibraryBrowseSort::optionIcon) { sort ->
             apply(presentation.copy(sort = sort))
-        },
-    )
+        })
+    }
     showViewOptions(options, presentation.descending) {
         apply(presentation.copy(descending = !presentation.descending))
     }
@@ -64,12 +67,11 @@ private fun <T> CloudActions.viewOption(
     optionIcon: (T) -> Symbol,
     select: (T) -> Unit,
 ): Choice {
-    val heading = appString(title)
-    return Choice(heading, icon, label(current), opensSubmenu = true) {
-        choices(heading, options().map { option ->
+    return Choice(appString(title), icon, label(current), submenu = {
+        options().map { option ->
             Choice(label(option), optionIcon(option), selected = option == current) { select(option) }
-        })
-    }
+        }
+    })
 }
 
 private val DriveGrouping.optionIcon: Symbol get() = when (this) {

@@ -40,6 +40,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -387,14 +388,17 @@ class CachedDriveListingTest {
         workspace(app, cloud) { screen, model ->
             expect(screen, "parent rows ready") { !model.loading && row(it, "folder") != null }
             val pages = screen.onActivity { it.findViewById<FolderPageLayout>(R.id.workspace_folder_pages) }
+            val parent = screen.onActivity { pages.findViewById<RecyclerView>(R.id.workspace_list) }
             screen.onActivity { clickRow(it, "folder") }
             expect(screen, "child slide settled") { row(it, "child.txt") != null && pages.childCount == 1 }
+            val child = screen.onActivity { pages.findViewById<RecyclerView>(R.id.workspace_list) }
             val left = BackEventCompat(8f, 120f, 0.5f, BackEventCompat.EDGE_LEFT)
             screen.onActivity {
                 it.onBackPressedDispatcher.dispatchOnBackStarted(left)
                 it.onBackPressedDispatcher.dispatchOnBackProgressed(left)
                 assertEquals("folder", model.folder.id)
-                assertTrue(pages.findViewById<View>(R.id.workspace_list).translationX > 0f)
+                assertSame(parent, pages.getChildAt(0))
+                assertTrue(child.translationX > 0f)
             }
             expect(screen, "parent text is visible during the gesture") {
                 (pages.getChildAt(0) as? ViewGroup)?.descendants?.filterIsInstance<TextView>()
@@ -402,7 +406,7 @@ class CachedDriveListingTest {
             }
             screen.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
             expect(screen, "cancel restores the open child") {
-                pages.childCount == 1 && pages.getChildAt(0).translationX == 0f &&
+                pages.childCount == 1 && pages.getChildAt(0) === child && child.translationX == 0f &&
                     model.folder.id == "folder" && row(it, "child.txt") != null
             }
             screen.onActivity {
@@ -410,13 +414,15 @@ class CachedDriveListingTest {
                 it.onBackPressedDispatcher.dispatchOnBackStarted(right)
                 it.onBackPressedDispatcher.dispatchOnBackProgressed(right)
                 assertEquals("folder", model.folder.id)
-                assertTrue(pages.findViewById<View>(R.id.workspace_list).translationX < 0f)
+                assertSame(parent, pages.getChildAt(0))
+                assertTrue(child.translationX < 0f)
                 it.onBackPressedDispatcher.onBackPressed()
             }
             expect(screen, "commit returns exactly one level") {
                 model.location.parent == null && pages.childCount == 1 &&
                     row(it, "parent.txt") != null && row(it, "child.txt") == null
             }
+            screen.onActivity { assertSame(parent, pages.findViewById<RecyclerView>(R.id.workspace_list)) }
         }
     }
 

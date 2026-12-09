@@ -40,8 +40,10 @@ class PreviewWarmupService : Service() {
         val privacy = (application as DroidApplication).appPrivacy
         scope.launch {
             privacy.state.map { it.enabled }.distinctUntilChanged().collect {
-                if (work != null) getSystemService(NotificationManager::class.java)
-                    .notify(CacheWarmupNotification.ID, CacheWarmupNotification.build(this@PreviewWarmupService, state.value))
+                val current = state.value
+                val target = current.target
+                if (work != null && target != null) getSystemService(NotificationManager::class.java)
+                    .notify(CacheWarmupNotification.id(target), CacheWarmupNotification.build(this@PreviewWarmupService, current))
             }
         }
     }
@@ -71,9 +73,10 @@ class PreviewWarmupService : Service() {
         }
         val target = CacheWarmupTarget.entries.firstOrNull { it.name == intent.getStringExtra(TARGET) }
             ?: CacheWarmupTarget.Directory
+        val notificationId = CacheWarmupNotification.id(target)
         val initial = CacheWarmupState(true, appString(R.string.model_cache_preparing), target = target)
         mutableState.value = initial
-        startForeground(CacheWarmupNotification.ID, CacheWarmupNotification.build(this, initial))
+        startForeground(notificationId, CacheWarmupNotification.build(this, initial))
         val history = TransferHistory(this)
         val owner = intent.getStringExtra(OWNER)
         stopping = null
@@ -97,7 +100,7 @@ class PreviewWarmupService : Service() {
                             val now = SystemClock.elapsedRealtime()
                             if (previous.stage != update.stage || previous.total != update.total || now - lastPosted >= 1000) {
                                 getSystemService(NotificationManager::class.java)
-                                    .notify(CacheWarmupNotification.ID, CacheWarmupNotification.build(this@PreviewWarmupService, update))
+                                    .notify(notificationId, CacheWarmupNotification.build(this@PreviewWarmupService, update))
                                 lastPosted = now
                             }
                         }
@@ -112,7 +115,8 @@ class PreviewWarmupService : Service() {
                 mutableState.value = CacheWarmupState(summary = summary, target = target)
                 warmup = null
                 work = null
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                val result = if (accounts.isCurrent(stamp)) CacheWarmupNotification.result(this@PreviewWarmupService, target, summary) else null
+                finishCacheForeground(notificationId, result)
                 stopSelfResult(latestStart)
             }
         }
@@ -224,6 +228,8 @@ class PreviewWarmupService : Service() {
 
         internal fun stopForAccountChange(context: Context) {
             context.stopService(Intent(context, PreviewWarmupService::class.java))
+            val manager = context.getSystemService(NotificationManager::class.java)
+            CacheWarmupTarget.entries.forEach { manager.cancel(CacheWarmupNotification.id(it)) }
             mutableState.value = CacheWarmupState()
         }
     }

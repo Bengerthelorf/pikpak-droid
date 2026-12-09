@@ -16,6 +16,11 @@
     <string name="ui_bundled_core_version">Bundled core %1$s</string>
     <string name="ui_directory_cache">Directory cache</string>
     <string name="ui_cache_directory_now">Update directory cache</string>
+    <string name="ui_library_cache">Media library cache</string>
+    <string name="ui_cache_library_now">Build or update media library cache</string>
+    <string name="ui_cache_library_description">Match titles and update artwork and details using the cached folders.</string>
+    <string name="ui_cache_library_clearing">Clearing media library cache…</string>
+    <string name="ui_cache_library_clear_busy">The media library cache is busy. Try again in a moment.</string>
     <string name="ui_cache_directory">Save this account’s file and folder listings for offline browsing</string>
     <string name="ui_preview_cache">Image cache</string>
     <string name="ui_cache_previews_now">Preload thumbnails and covers</string>

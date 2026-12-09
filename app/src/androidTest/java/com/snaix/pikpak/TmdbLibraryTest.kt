@@ -46,6 +46,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -221,6 +223,81 @@ class TmdbLibraryTest {
         evidence("LIBRARY_FIXTURE_INSETS left=11dp top=31dp right=6dp bottom=19dp")
     }
 
+    @Test fun detailArtworkTintFollowsThePosterAndKeepsBothThemesReadable() {
+        val artwork = Bitmap.createBitmap(20, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff239fb1.toInt()) }
+        val tint = LibraryArtworkColors.from(artwork)
+        for (night in listOf(Configuration.UI_MODE_NIGHT_YES, Configuration.UI_MODE_NIGHT_NO)) {
+            val configuration = Configuration(context.resources.configuration).apply {
+                uiMode = uiMode and Configuration.UI_MODE_NIGHT_MASK.inv() or night
+            }
+            val styled = ContextThemeWrapper(context.createConfigurationContext(configuration), R.style.AppTheme)
+            val colors = tint.forTheme(styled)
+            val hue = FloatArray(3)
+            androidx.core.graphics.ColorUtils.colorToHSL(colors.surface, hue)
+            assertTrue(hue[0] in 175f..205f)
+            val text = checkNotNull(styled.contentTextColors()).defaultColor
+            val secondary = styled.contentTextColors(secondary = true)?.defaultColor ?: text
+            for (surface in listOf(colors.surface, colors.bottom)) {
+                assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(text, surface) >= 4.5)
+                assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(secondary, surface) >= 4.5)
+            }
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 33)
+    fun genreCardsUseTheSharedGlassShaderOnTheDevice() {
+        val glass = LiquidGlassPane(context.resources.displayMetrics.density)
+        val backdrop = android.graphics.LinearGradient(0f, 0f, 320f, 190f,
+            0x4534758c, 0x19234353, android.graphics.Shader.TileMode.CLAMP)
+        val shader = checkNotNull(glass.shader(320f, 190f, 30f, backdrop))
+        assertTrue(shader is android.graphics.RuntimeShader)
+        assertTrue(shader === glass.shader(330f, 190f, 30f, backdrop, lightAngleDegrees = 90f, highlightStrength = .35f))
+        assertTrue(shader === glass.shader(330f, 190f, 30f, null, highlightsEnabled = false, edgeShadeStrength = .4f))
+    }
+
+    @Test fun genrePosterFanProjectsOnlyTheFrontPosterIntoTheReservedGutter() {
+        instrumentation.runOnMainSync {
+            val styled = ContextThemeWrapper(context, R.style.AppTheme)
+            val scope = CoroutineScope(Dispatchers.Main.immediate)
+            val client = TmdbClient { _, _, _ -> error("The detached genre card must not request artwork") }
+            val posters = listOf(TmdbPoster("fixture", "/one.jpg", client), TmdbPoster("fixture", "/two.jpg", client))
+            for (rail in listOf(true, false)) {
+                val holder = LibraryGenreHolder(styled, scope, rail)
+                val cell = holder.itemView as android.view.ViewGroup
+                val card = cell.getChildAt(0) as LibraryGenreCardView
+                for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+                    for (count in 1..2) {
+                        cell.layoutDirection = direction
+                        card.layoutDirection = direction
+                        holder.bind(LibraryGenreCard("Genre", "$count works", posters.take(count))) {}
+                        val width = styled.dp(if (rail) 166 else 196)
+                        cell.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                        cell.layout(0, 0, width, cell.measuredHeight)
+                        val fan = card.getChildAt(0) as android.view.ViewGroup
+                        assertEquals(3, fan.childCount)
+                        assertEquals(if (count == 1) View.INVISIBLE else View.VISIBLE, fan.getChildAt(1).visibility)
+                        for (index in 0 until fan.childCount) {
+                            val leaf = fan.getChildAt(index)
+                            val frame = android.graphics.RectF(0f, 0f, leaf.width.toFloat(), leaf.height.toFloat())
+                            leaf.matrix.mapRect(frame)
+                            frame.offset((fan.left + leaf.left).toFloat(), (fan.top + leaf.top).toFloat())
+                            if (index == 2) {
+                                assertTrue("The front poster should extend above the card", frame.top < 0)
+                                assertTrue("The front poster should extend past the card end",
+                                    if (fan.layoutDirection == View.LAYOUT_DIRECTION_RTL) frame.left < 0 else frame.right > card.width)
+                                frame.offset(card.left.toFloat(), card.top.toFloat())
+                                assertTrue("The projected poster must fit in its cell: $frame",
+                                    frame.left >= 0 && frame.top >= 0 && frame.right <= width && frame.bottom <= cell.height)
+                            } else assertTrue("The two rear layers stay contained: $frame",
+                                frame.left >= 0 && frame.top >= 0 && frame.right <= card.width && frame.bottom <= card.height)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun recordSystemTrustForOfficialEndpointsWithoutCredentials() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("tmdbProbe") == "true")
         val urls = mapOf(
@@ -304,6 +381,59 @@ class TmdbLibraryTest {
             store.removeAutomatic("owner", setOf("manual", file.id))
             assertEquals(mapOf("manual" to legacy.identity), store.library("owner", "en-US").links)
         }
+    }
+
+    @Test
+    fun datedShortTitleAndFilmEditionsProduceMovieQueries() {
+        val movieTitle = "Neon Genesis Evangelion The End of Evangelion"
+        val names = listOf(
+            "F1 (2025).mkv",
+            "$movieTitle (1997) [BD chs] - pt2.mp4",
+            "$movieTitle (1997) [BD chs] - pt1.mp4",
+            "$movieTitle (1997) [Death and Rebirth + End of Evangelion].mkv",
+        )
+        val files = names.mapIndexed { index, name -> CloudFile("film$index", name, false, parentId = "movie") }
+        val account = LibraryAccount(sources = listOf(LibrarySource(Folder("movie", "Films"), files = files)))
+        val works = account.works(emptyMap())
+        assertEquals(2, works.size)
+        assertEquals(TmdbQuery(TmdbKind.Movie, "F1", 2025), works.single { it.title == "F1" }.tmdbQuery())
+        val film = works.single { it.title == movieTitle }
+        assertEquals(TmdbQuery(TmdbKind.Movie, movieTitle, 1997), film.tmdbQuery())
+        assertEquals(listOf(null, 1, 2), film.seasons.single().slots.map { it.part?.episode })
+        assertEquals(names.last(), film.seasons.single().slots.first().versions.single().file.name)
+
+        val identity = TmdbIdentity(TmdbKind.Movie, 18491)
+        val cached = account.works(emptyMap(), mapOf("film1" to identity, "film2" to identity))
+        assertEquals(3, cached.single { it.title == movieTitle }.media.size)
+        val conflicting = account.works(emptyMap(), mapOf("film1" to identity, "film3" to TmdbIdentity(TmdbKind.Movie, 21832)))
+        assertEquals(2, conflicting.single { it.title == movieTitle }.media.size)
+        assertTrue(conflicting.single { it.media.singleOrNull()?.file?.name == names.last() }.title.contains("Death and Rebirth"))
+        assertNull(parseScreenTitle("$movieTitle (1997) [Trailer + Interview].mkv").filmEditionTitle())
+        assertNull(parseScreenTitle("$movieTitle (1997) [S01E02].mkv").filmEditionTitle())
+    }
+
+    @Test
+    fun sameTitleAndYearMoviesRequireAnUnambiguousSourceDuration() = runBlocking {
+        val query = TmdbQuery(TmdbKind.Movie, "Dogman", 2023)
+        val token = "synthetic-token-for-tests-only-00000000"
+        fun client(secondRuntime: Int = 20) = TmdbClient { url, _, _ ->
+            when (url.path) {
+                "/3/search/movie" -> """
+                    {"results":[
+                        {"id":1187474,"title":"Dogman","original_title":"Dogman","release_date":"2023-06-04"},
+                        {"id":944401,"title":"人犬","original_title":"Dogman","release_date":"2023-09-27"}
+                    ]}
+                """.trimIndent()
+                "/3/movie/1187474" -> """{"runtime":$secondRuntime}"""
+                "/3/movie/944401" -> """{"runtime":115}"""
+                else -> error("Unexpected TMDB path")
+            }.encodeToByteArray()
+        }
+        assertNull(client().match(token, query, "zh-TW"))
+        assertEquals(944401, client().match(token, query, "zh-TW") { 6870.0 }?.id)
+        assertEquals(1187474, client().match(token, query, "zh-TW") { 1200.0 }?.id)
+        assertNull(client(112).match(token, query, "zh-TW") { 6870.0 })
+        assertNull(client(0).match(token, query, "zh-TW") { 6870.0 })
     }
 
     @Test
@@ -676,6 +806,97 @@ class TmdbLibraryTest {
     }
 
     @Test
+    fun detailActivityReturnsToTheSameScrolledLibraryBrowse() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            fixture.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false)
+                .putBoolean(APPEARANCE_THUMBNAILS, false).commit()
+            TmdbCatalog(fixture).setApplicationTokenEnabled(false)
+            val history = TransferHistory(fixture).apply { activate("library-back-fixture") }
+            val owner = checkNotNull(history.verifiedAccountScope())
+            val root = Folder("", "Fixture library")
+            val files = (1..48).map { number ->
+                CloudFile("back-$number", "Continuity $number (2024).mp4", folder = false, parentId = root.id)
+            }
+            MediaLibraryStore(fixture).edit(owner) {
+                it.copy(sources = listOf(LibrarySource(root, files = files)))
+            }
+            val gateway = object : Gateway {
+                override fun call(operation: String, vararg args: Pair<String, Any?>): Any = when (operation) {
+                    "init" -> true
+                    "files" -> JSONArray(files.map(CloudFile::listingJson))
+                    "starred", "events", "watch_history" -> JSONArray()
+                    else -> JSONObject()
+                }
+            }
+            launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { screen ->
+                val model = screen.onActivity { activity ->
+                    ViewModelProvider(activity, viewModelFactory {
+                        initializer { CloudModel(fixture, gateway, CloudPreviews { null }, history) }
+                    })["library-back", CloudModel::class.java].also { activity.showFixture(it) }
+                }
+                await(screen, "signed-in library fixture") { model.signedIn && !model.loading }
+                screen.onActivity { model.open(Page.Library) }
+                await(screen, "library works are ready") { !model.loading && model.library?.works?.size == files.size }
+                val browse = LibraryBrowsePage.Category(LibraryCategory.Unclassified)
+                awaitFixtureActivity(LibraryBrowseActivity::class.java) {
+                    screen.onActivity { model.openLibraryBrowse(browse) }
+                }.use { grid ->
+                    await(grid, "the unclassified grid is ready") {
+                        list(it).layoutManager is GridLayoutManager && list(it).adapter?.itemCount == files.size &&
+                            it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar.isShown
+                    }
+                    val parent = grid.onActivity { list(it) }
+                    val toolbar = grid.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar }
+                    val parentLayout = grid.onActivity { parent.layoutManager as GridLayoutManager }
+                    fun anchor(): Pair<Int, Int> {
+                        val first = parentLayout.findFirstVisibleItemPosition()
+                        return first to parentLayout.getDecoratedTop(checkNotNull(parentLayout.findViewByPosition(first)))
+                    }
+                    grid.onActivity { parentLayout.scrollToPositionWithOffset(parentLayout.spanCount * 3, it.dp(12)) }
+                    await(grid, "scrolled works are visible") { parentLayout.findFirstVisibleItemPosition() > 0 && !parent.isLayoutRequested }
+                    val parentAnchor = grid.onActivity { anchor() }
+                    val parentTitle = grid.onActivity { toolbar.title }
+                    val route = grid.onActivity { model.location }
+                    val task = grid.onActivity { it.taskId }
+                    val file = files[files.size / 2]
+                    for (useToolbar in listOf(false, true)) {
+                        awaitFixtureActivity(LibraryDetailActivity::class.java) {
+                            grid.onActivity { model.openLibraryWork(file.id) }
+                        }.use { detail ->
+                            await(detail, "work detail is in its own Activity") {
+                                model.location.libraryFileId == file.id &&
+                                    it.findViewById<View>(R.id.library_detail_screen)?.isShown == true
+                            }
+                            detail.onActivity {
+                                assertEquals(task, it.taskId)
+                                assertNull(it.findViewById<View>(R.id.workspace_toolbar_layout))
+                            }
+                            grid.onActivity {
+                                assertTrue(parent.isAttachedToWindow && toolbar.isAttachedToWindow)
+                                assertSame(parent, list(it))
+                                assertEquals(parentTitle, toolbar.title)
+                                assertEquals(parentAnchor, anchor())
+                            }
+                            detail.onActivity {
+                                if (useToolbar) assertTrue(it.findViewById<View>(R.id.library_detail_back).performClick())
+                                else it.onBackPressedDispatcher.onBackPressed()
+                            }
+                            await(grid, "return shows the original unclassified grid") {
+                                it.hasWindowFocus() && model.location == route && toolbar.isShown
+                            }
+                        }
+                        grid.onActivity {
+                            assertSame(parent, list(it))
+                            assertEquals(parentTitle, toolbar.title)
+                            assertEquals(parentAnchor, anchor())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 29)
     fun publicPostersOpenDetailSeasonsVersionsAndPlayback() {
         val arguments = InstrumentationRegistry.getArguments()
@@ -841,17 +1062,18 @@ class TmdbLibraryTest {
                             val bars = WindowCompat.getInsetsController(it.window, it.window.decorView)
                             bars.isAppearanceLightStatusBars.also { _ -> bars.isAppearanceLightStatusBars = true }
                         }
-                        tapWallWork(screen, "qa-iron")
-                        await(screen, "local movie details without a token") {
-                            model.location.libraryFileId == "qa-iron" && label(it, it.getString(R.string.library_play)) != null &&
-                                model.library?.tmdb?.isEmpty() == true
+                        openWorkDetails(screen, "qa-iron").use { detail ->
+                            await(detail, "local movie details without a token") {
+                                model.location.libraryFileId == "qa-iron" && label(it, it.getString(R.string.library_play)) != null &&
+                                    model.library?.tmdb?.isEmpty() == true
+                            }
+                            await(detail, "local movie source specs are shown") { label(it, "H.264") != null && label(it, "64 × 64") != null }
+                            assertEquals(listOf("qa-iron"), detailFiles.toList())
+                            edgeGeometry(detail, "movie-unmatched")
+                            capture(detail, run, "movie-local")
+                            assertTrue(requests.isEmpty())
+                            detail.onActivity { check(it.findViewById<View>(R.id.library_detail_back).performClick()) }
                         }
-                        await(screen, "local movie source specs are shown") { label(it, "H.264") != null && label(it, "64 × 64") != null }
-                        assertEquals(listOf("qa-iron"), detailFiles.toList())
-                        edgeGeometry(screen, "movie-unmatched")
-                        capture(screen, run, "movie-local")
-                        assertTrue(requests.isEmpty())
-                        screen.onActivity { check(it.findViewById<View>(R.id.library_detail_back).performClick()) }
                         await(screen, "local wall restored before enabling TMDB") {
                             model.location.libraryFileId == null && list(it).layoutManager is GridLayoutManager
                         }
@@ -875,49 +1097,50 @@ class TmdbLibraryTest {
                         assertTrue("The two works provide different art", moviePoster != seriesPoster)
                         wallArtwork(screen, mapOf("qa-iron" to moviePoster, "qa-s1e1" to seriesPoster))
                         if (live) evidence("TMDB_ANDROID_AUTOMATIC_POSTERS_OK 10386 63639")
-                        tapWallWork(screen, "qa-iron")
-                        await(screen, "matched movie detail stays linked to the parsed film") {
-                            model.location.libraryFileId == "qa-iron" &&
-                                model.library?.tmdb?.get("qa-iron")?.backdrop != null &&
-                                label(it, it.getString(R.string.library_play)) != null
+                        openWorkDetails(screen, "qa-iron").use { detail ->
+                            await(detail, "matched movie detail stays linked to the parsed film") {
+                                model.location.libraryFileId == "qa-iron" &&
+                                    model.library?.tmdb?.get("qa-iron")?.backdrop != null &&
+                                    label(it, it.getString(R.string.library_play)) != null
+                            }
+                            artworkPaths(detail, "portrait movie header", setOf(moviePoster))
+                            play(detail, R.string.library_play, "qa-iron", checkpoint = 24_000)
+                            await(detail, "movie exposes its real local checkpoint") {
+                                model.library?.history?.get("qa-iron")?.resumeMs?.let { position -> position >= 24_000 } == true &&
+                                    label(it, it.getString(R.string.library_continue)) != null
+                            }
+                            await(detail, "the original Media3 input contributes the 80-second file duration") {
+                                label(it, it.getString(R.string.library_format_duration, elapsedPlaybackTime(80_000))) != null
+                            }
+                            assertTrue(WatchHistory(fixture).legacyPosition(owner, "qa-iron") >= 24_000)
+                            assertTrue(WatchHistory(fixture).cached(null).isEmpty())
+                            assertTrue(detail.onActivity { label(it, it.getString(R.string.library_available_versions)) == null })
+                            edgeGeometry(detail, "movie")
+                            capture(detail, run, "movie")
+                            detail.onActivity { check(it.findViewById<View>(R.id.library_detail_more).performClick()) }
+                            await(detail, "detail menu preserves original refresh action") {
+                                control(it, it.getString(R.string.ui_refresh)) != null &&
+                                    control(it, it.getString(R.string.tmdb_correct_match)) != null &&
+                                    control(it, it.getString(R.string.tmdb_change_artwork)) != null
+                            }
+                            val detailDisplay = detail.onActivity { checkNotNull(it.display).displayId }
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation
+                                .executeShellCommand("input -d $detailDisplay keyevent KEYCODE_BACK")).use { it.readBytes() }
+                            await(detail, "closing the overflow retains the detail") {
+                                model.location.libraryFileId == "qa-iron" && control(it, it.getString(R.string.ui_refresh)) == null
+                            }
+                            tapRow(detail, detail.onActivity { it.getString(R.string.library_film_file) })
+                            await(detail, "film file shows the original filename and location action") {
+                                control(it, "The Iron Giant (1999).mp4") != null &&
+                                    (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet)
+                                        ?.actions?.any { choice -> choice.title == it.getString(R.string.search_show_in_folder) } == true
+                            }
+                            detail.onActivity {
+                                (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet).dismissNow()
+                            }
+                            detail.onActivity { check(it.findViewById<View>(R.id.library_detail_back).performClick()) }
                         }
-                        artworkPaths(screen, "portrait movie header", setOf(moviePoster))
-                        play(screen, R.string.library_play, "qa-iron", checkpoint = 24_000)
-                        await(screen, "movie exposes its real local checkpoint") {
-                            model.library?.history?.get("qa-iron")?.resumeMs?.let { position -> position >= 24_000 } == true &&
-                                label(it, it.getString(R.string.library_continue)) != null
-                        }
-                        await(screen, "the original Media3 input contributes the 80-second file duration") {
-                            label(it, it.getString(R.string.library_format_duration, elapsedPlaybackTime(80_000))) != null
-                        }
-                        assertTrue(WatchHistory(fixture).legacyPosition(owner, "qa-iron") >= 24_000)
-                        assertTrue(WatchHistory(fixture).cached(null).isEmpty())
-                        assertTrue(screen.onActivity { label(it, it.getString(R.string.library_available_versions)) == null })
-                        edgeGeometry(screen, "movie")
-                        capture(screen, run, "movie")
-                        screen.onActivity { check(it.findViewById<View>(R.id.library_detail_more).performClick()) }
-                        await(screen, "overlay menu preserves original refresh action") {
-                            control(it, it.getString(R.string.ui_refresh)) != null &&
-                                control(it, it.getString(R.string.tmdb_correct_match)) != null &&
-                                control(it, it.getString(R.string.tmdb_change_artwork)) != null
-                        }
-                        val detailDisplay = screen.onActivity { checkNotNull(it.display).displayId }
-                        android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation
-                            .executeShellCommand("input -d $detailDisplay keyevent KEYCODE_BACK")).use { it.readBytes() }
-                        await(screen, "closing the overflow retains the detail") {
-                            model.location.libraryFileId == "qa-iron" && control(it, it.getString(R.string.ui_refresh)) == null
-                        }
-                        tapRow(screen, screen.onActivity { it.getString(R.string.library_film_file) })
-                        await(screen, "film file shows the original filename and location action") {
-                            control(it, "The Iron Giant (1999).mp4") != null &&
-                                (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet)
-                                    ?.actions?.any { choice -> choice.title == it.getString(R.string.search_show_in_folder) } == true
-                        }
-                        screen.onActivity {
-                            (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet).dismissNow()
-                        }
-                        screen.onActivity { check(it.findViewById<View>(R.id.library_detail_back).performClick()) }
-                        await(screen, "overlay Back restores poster grid, toolbar and incoming status-bar appearance") {
+                        await(screen, "detail Up restores poster grid, toolbar and incoming status-bar appearance") {
                             val workspace = it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
                             model.location.libraryFileId == null && list(it).layoutManager is GridLayoutManager &&
                                 workspace.toolbar.isShown && workspace.toolbar.height > 0 &&
@@ -926,131 +1149,132 @@ class TmdbLibraryTest {
                         screen.onActivity {
                             WindowCompat.getInsetsController(it.window, it.window.decorView).isAppearanceLightStatusBars = priorLightStatusBar
                         }
-                        try {
-                            val started = SystemClock.elapsedRealtime()
-                            tapWallWork(screen, "qa-s1e1")
-                            check(richSeriesStarted.await(5, TimeUnit.SECONDS))
-                            await(screen, "local title, play and Back render before rich metadata") {
-                                val hero = (list(it).adapter as WorkspaceAdapter).previewRows(0)
-                                model.libraryRichLoading && model.libraryRichDetails == null &&
-                                    it.findViewById<View>(R.id.library_detail_back).isShown &&
-                                    list(it).findViewHolderForAdapterPosition(0) is LibraryWorkHeroHolder &&
-                                    hero.any { row -> row.libraryPlaceholder }
+                        val started = SystemClock.elapsedRealtime()
+                        openWorkDetails(screen, "qa-s1e1").use { detail ->
+                            try {
+                                check(richSeriesStarted.await(5, TimeUnit.SECONDS))
+                                await(detail, "local title, play and Back render before rich metadata") {
+                                    val hero = (list(it).adapter as WorkspaceAdapter).previewRows(0)
+                                    model.libraryRichLoading && model.libraryRichDetails == null &&
+                                        it.findViewById<View>(R.id.library_detail_back).isShown &&
+                                        list(it).findViewHolderForAdapterPosition(0) is LibraryWorkHeroHolder &&
+                                        hero.any { row -> row.libraryPlaceholder }
+                                }
+                                evidence("DETAIL_UI_WHILE_RICH_HELD ${SystemClock.elapsedRealtime() - started}ms")
+                                await(detail, "season one names are visible while rich metadata is still held") {
+                                    model.libraryRichLoading && model.libraryRichDetails == null &&
+                                        model.libraryEpisodeNames[1]?.let { name -> label(it, name) != null } == true
+                                }
+                                capture(detail, run, "detail-loading")
+                            } finally {
+                                releaseRichSeries.countDown()
                             }
-                            evidence("DETAIL_UI_WHILE_RICH_HELD ${SystemClock.elapsedRealtime() - started}ms")
-                            await(screen, "season one names are visible while rich metadata is still held") {
-                                model.libraryRichLoading && model.libraryRichDetails == null &&
+                            await(detail, "rich details replace loading rows") {
+                                model.libraryRichDetails != null && !model.libraryRichLoading &&
+                                    (list(it).adapter as WorkspaceAdapter).previewRows(0).none { row -> row.libraryPlaceholder }
+                            }
+                            val firstEpisode = checkNotNull(detail.onActivity { model.libraryEpisodeNames[1] })
+                            await(detail, "season one shows both owned episodes side by side") { activity ->
+                                val first = label(activity, firstEpisode)
+                                val second = model.libraryEpisodeNames[2]?.let { label(activity, it) }
+                                val firstBounds = Rect()
+                                val secondBounds = Rect()
+                                first?.getGlobalVisibleRect(firstBounds) == true &&
+                                    second?.getGlobalVisibleRect(secondBounds) == true &&
+                                    firstBounds.left != secondBounds.left &&
+                                    kotlin.math.abs(firstBounds.top - secondBounds.top) <= activity.dp(3)
+                            }
+                            val seasonArt = detail.onActivity {
+                                (1..2).map { number -> checkNotNull(model.libraryEpisodes[number]?.still) }.toSet()
+                            }
+                            assertEquals(2, seasonArt.size)
+                            artworkPaths(detail, "portrait series header and both first-season stills", seasonArt + seriesPoster)
+                            edgeGeometry(detail, "season-one")
+                            assertTrue(detail.onActivity { label(it, "H.264") == null && label(it, "HEVC") == null })
+                            capture(detail, run, "season-one")
+                            val firstInsets = detail.onActivity { activity ->
+                                val recycler = list(activity)
+                                val oldPadding = recycler.paddingBottom
+                                recycler.setPadding(recycler.paddingLeft, recycler.paddingTop, recycler.paddingRight, activity.dp(670))
+                                oldPadding
+                            }
+                            try {
+                                await(detail, "detail list can scroll in the shortened viewport fixture") { list(it).canScrollVertically(1) }
+                                detail.onActivity { list(it).scrollBy(0, it.dp(382)) }
+                                await(detail, "back control remains available after the artwork scrolls away") {
+                                    val backButton = it.findViewById<View>(R.id.library_detail_back)
+                                    val artwork = it.findViewById<View>(R.id.library_detail_artwork)
+                                    val imageTop = artwork?.let { image -> IntArray(2).also(image::getLocationOnScreen)[1] }
+                                    backButton.isShown && list(it).canScrollVertically(-1) && (imageTop == null || imageTop < 0)
+                                }
+                            } finally {
+                                detail.onActivity { activity ->
+                                    val recycler = list(activity)
+                                    recycler.setPadding(recycler.paddingLeft, recycler.paddingTop, recycler.paddingRight, firstInsets)
+                                    recycler.scrollToPosition(0)
+                                }
+                            }
+                            expectPlayback("qa-s1e1", checkpoint = 14_000) { tapRow(detail, firstEpisode) }
+                            await(detail, "season one records a checkpoint") {
+                                it.hasWindowFocus() && model.library?.history?.get("qa-s1e1")?.resumeMs?.let { p -> p >= 14_000 } == true
+                            }
+                            tapRow(detail, detail.onActivity { it.getString(R.string.screen_season_value, 2) })
+                            await(detail, "season two has its matching episode title") {
+                                model.librarySeason == 2 &&
                                     model.libraryEpisodeNames[1]?.let { name -> label(it, name) != null } == true
                             }
-                            capture(screen, run, "detail-loading")
-                        } finally {
-                            releaseRichSeries.countDown()
-                        }
-                        await(screen, "rich details replace loading rows") {
-                            model.libraryRichDetails != null && !model.libraryRichLoading &&
-                                (list(it).adapter as WorkspaceAdapter).previewRows(0).none { row -> row.libraryPlaceholder }
-                        }
-                        val firstEpisode = checkNotNull(screen.onActivity { model.libraryEpisodeNames[1] })
-                        await(screen, "season one shows both owned episodes side by side") { activity ->
-                            val first = label(activity, firstEpisode)
-                            val second = model.libraryEpisodeNames[2]?.let { label(activity, it) }
-                            val firstBounds = Rect()
-                            val secondBounds = Rect()
-                            first?.getGlobalVisibleRect(firstBounds) == true &&
-                                second?.getGlobalVisibleRect(secondBounds) == true &&
-                                firstBounds.left != secondBounds.left &&
-                                kotlin.math.abs(firstBounds.top - secondBounds.top) <= activity.dp(3)
-                        }
-                        val seasonArt = screen.onActivity {
-                            (1..2).map { number -> checkNotNull(model.libraryEpisodes[number]?.still) }.toSet()
-                        }
-                        assertEquals(2, seasonArt.size)
-                        artworkPaths(screen, "portrait series header and both first-season stills", seasonArt + seriesPoster)
-                        edgeGeometry(screen, "season-one")
-                        assertTrue(screen.onActivity { label(it, "H.264") == null && label(it, "HEVC") == null })
-                        capture(screen, run, "season-one")
-                        val firstInsets = screen.onActivity { activity ->
-                            val recycler = list(activity)
-                            val oldPadding = recycler.paddingBottom
-                            recycler.setPadding(recycler.paddingLeft, recycler.paddingTop, recycler.paddingRight, activity.dp(670))
-                            oldPadding
-                        }
-                        try {
-                            await(screen, "detail list can scroll in the shortened viewport fixture") { list(it).canScrollVertically(1) }
-                            screen.onActivity { list(it).scrollBy(0, it.dp(382)) }
-                            await(screen, "back control remains available after the artwork scrolls away") {
-                                val backButton = it.findViewById<View>(R.id.library_detail_back)
-                                val artwork = it.findViewById<View>(R.id.library_detail_artwork)
-                                val imageTop = artwork?.let { image -> IntArray(2).also(image::getLocationOnScreen)[1] }
-                                backButton.isShown && list(it).canScrollVertically(-1) && (imageTop == null || imageTop < 0)
+                            await(detail, "season two shows two versions") { activity ->
+                                val versions = activity.resources.getQuantityString(R.plurals.library_versions, 2, 2)
+                                list(activity).allViews.filterIsInstance<TextView>().any { it.text.toString().contains(versions) }
                             }
-                        } finally {
-                            screen.onActivity { activity ->
-                                val recycler = list(activity)
-                                recycler.setPadding(recycler.paddingLeft, recycler.paddingTop, recycler.paddingRight, firstInsets)
-                                recycler.scrollToPosition(0)
+                            artwork(detail, "series header and episode still", images = 2)
+                            tapRow(detail, detail.onActivity { it.getString(R.string.library_all_episodes) })
+                            await(detail, "the full selected season lists only owned episodes") {
+                                val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
+                                sheet?.actions?.singleOrNull()?.title == model.libraryEpisodeNames[1]
                             }
-                        }
-                        expectPlayback("qa-s1e1", checkpoint = 14_000) { tapRow(screen, firstEpisode) }
-                        await(screen, "season one records a checkpoint") {
-                            it.hasWindowFocus() && model.library?.history?.get("qa-s1e1")?.resumeMs?.let { p -> p >= 14_000 } == true
-                        }
-                        tapRow(screen, screen.onActivity { it.getString(R.string.screen_season_value, 2) })
-                        await(screen, "season two has its matching episode title") {
-                            model.librarySeason == 2 &&
-                                model.libraryEpisodeNames[1]?.let { name -> label(it, name) != null } == true
-                        }
-                        await(screen, "season two shows two versions") { activity ->
-                            val versions = activity.resources.getQuantityString(R.plurals.library_versions, 2, 2)
-                            list(activity).allViews.filterIsInstance<TextView>().any { it.text.toString().contains(versions) }
-                        }
-                        artwork(screen, "series header and episode still", images = 2)
-                        tapRow(screen, screen.onActivity { it.getString(R.string.library_all_episodes) })
-                        await(screen, "the full selected season lists only owned episodes") {
-                            val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
-                            sheet?.actions?.singleOrNull()?.title == model.libraryEpisodeNames[1]
-                        }
-                        screen.onActivity {
-                            (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet).dismissNow()
-                        }
-                        assertTrue(screen.onActivity { list(it).allViews.none { view ->
-                            view is TextView && view.text.toString().startsWith(it.getString(R.string.screen_episode_value, 3))
-                        } })
-                        val episode = checkNotNull(screen.onActivity { model.libraryEpisodeNames[1] })
-                        expectPlayback("qa-s2e1", checkpoint = 18_000) { tapRow(screen, episode) }
-                        await(screen, "episode playback returns to season two") { it.hasWindowFocus() && model.librarySeason == 2 }
-                        val episodeMenu = screen.onActivity { it.getString(R.string.ui_item_actions, episode) }
-                        fun openEpisodeOptions() {
-                            await(screen, "season two episode actions") { activity ->
-                                list(activity).allViews.any { it.isShown && it.contentDescription == episodeMenu }
+                            detail.onActivity {
+                                (it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet).dismissNow()
                             }
-                            screen.onActivity { activity ->
-                                check(list(activity).allViews.first { it.isShown && it.contentDescription == episodeMenu }.performClick())
+                            assertTrue(detail.onActivity { list(it).allViews.none { view ->
+                                view is TextView && view.text.toString().startsWith(it.getString(R.string.screen_episode_value, 3))
+                            } })
+                            val episode = checkNotNull(detail.onActivity { model.libraryEpisodeNames[1] })
+                            expectPlayback("qa-s2e1", checkpoint = 18_000) { tapRow(detail, episode) }
+                            await(detail, "episode playback returns to season two") { it.hasWindowFocus() && model.librarySeason == 2 }
+                            val episodeMenu = detail.onActivity { it.getString(R.string.ui_item_actions, episode) }
+                            fun openEpisodeOptions() {
+                                await(detail, "season two episode actions") { activity ->
+                                    list(activity).allViews.any { it.isShown && it.contentDescription == episodeMenu }
+                                }
+                                detail.onActivity { activity ->
+                                    check(list(activity).allViews.first { it.isShown && it.contentDescription == episodeMenu }.performClick())
+                                }
                             }
+                            if (live) {
+                                openEpisodeOptions()
+                                tapChoice(detail, R.string.tmdb_episode_images)
+                                checkEpisodeGallery(detail, run)
+                            }
+                            expectPlayback("qa-s2e1-alt", checkpoint = 36_000) {
+                                openEpisodeOptions()
+                                tapChoice(detail, "The Expanse S02E01 720p.mp4")
+                                tapChoice(detail, R.string.screen_play_version)
+                            }
+                            await(detail, "the latest played version wins across both seasons and both versions") {
+                                val work = model.library?.workContaining("qa-s1e1")
+                                val resume = work?.let { workItem -> model.library?.resumeFor(workItem.media) }
+                                it.hasWindowFocus() && resume?.fileId == "qa-s2e1-alt" && resume.resumeMs >= 36_000
+                            }
+                            await(detail, "source specs follow the newest 720p version without a transcoded track record") {
+                                label(it, "720p") != null && label(it, "HEVC") != null &&
+                                    label(it, "1080p") == null &&
+                                    label(it, it.getString(R.string.library_format_duration, elapsedPlaybackTime(80_000))) == null
+                            }
+                            edgeGeometry(detail, "season-two")
+                            capture(detail, run, "series")
+                            detail.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         }
-                        if (live) {
-                            openEpisodeOptions()
-                            tapChoice(screen, R.string.tmdb_episode_images)
-                            checkEpisodeGallery(screen, run)
-                        }
-                        expectPlayback("qa-s2e1-alt", checkpoint = 36_000) {
-                            openEpisodeOptions()
-                            tapChoice(screen, "The Expanse S02E01 720p.mp4")
-                            tapChoice(screen, R.string.screen_play_version)
-                        }
-                        await(screen, "the latest played version wins across both seasons and both versions") {
-                            val work = model.library?.workContaining("qa-s1e1")
-                            val resume = work?.let { workItem -> model.library?.resumeFor(workItem.media) }
-                            it.hasWindowFocus() && resume?.fileId == "qa-s2e1-alt" && resume.resumeMs >= 36_000
-                        }
-                        await(screen, "source specs follow the newest 720p version without a transcoded track record") {
-                            label(it, "720p") != null && label(it, "HEVC") != null &&
-                                label(it, "1080p") == null &&
-                                label(it, it.getString(R.string.library_format_duration, elapsedPlaybackTime(80_000))) == null
-                        }
-                        edgeGeometry(screen, "season-two")
-                        capture(screen, run, "series")
-                        screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         await(screen, "back restores both poster cards and dismisses detail") {
                             model.location.libraryFileId == null && list(it).layoutManager is GridLayoutManager &&
                                 it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar.isShown &&
@@ -1075,18 +1299,20 @@ class TmdbLibraryTest {
                                 it.getString(R.string.library_continue) && label(it, it.getString(R.string.library_continue)) != null
                         }
                         capture(screen, run, "wall")
-                        tapWallWork(screen, "qa-s1e1")
-                        await(screen, "the recently watched season is selected when reopening the work") {
-                            model.librarySeason == 2 &&
-                                model.libraryEpisodeNames[1]?.let { name -> label(it, name) != null } == true
+                        openWorkDetails(screen, "qa-s1e1").use { detail ->
+                            await(detail, "the recently watched season is selected when reopening the work") {
+                                model.librarySeason == 2 &&
+                                    model.libraryEpisodeNames[1]?.let { name -> label(it, name) != null } == true
+                            }
+                            play(detail, null, "qa-s2e1-alt", expectedResume = 36_000)
+                            await(detail, "alternate version returns to the same season") { it.hasWindowFocus() && model.librarySeason == 2 }
+                            detail.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         }
-                        play(screen, null, "qa-s2e1-alt", expectedResume = 36_000)
-                        await(screen, "alternate version returns to the same season") { it.hasWindowFocus() && model.librarySeason == 2 }
-                        screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         await(screen, "back to poster wall after S02E01") { model.location.libraryFileId == null }
-                        tapWallWork(screen, "qa-iron")
-                        play(screen, R.string.library_continue, "qa-iron", expectedResume = 24_000)
-                        await(screen, "film playback returns to details") { it.hasWindowFocus() && model.location.libraryFileId == "qa-iron" }
+                        openWorkDetails(screen, "qa-iron").use { detail ->
+                            play(detail, R.string.library_continue, "qa-iron", expectedResume = 24_000)
+                            await(detail, "film playback returns to details") { it.hasWindowFocus() && model.location.libraryFileId == "qa-iron" }
+                        }
                         await(screen, "the newest series episode survives a different work taking over the queue") {
                             val data = model.library
                             val series = data?.workContaining("qa-s1e1")
@@ -1120,6 +1346,7 @@ class TmdbLibraryTest {
                         }
                     }
                 } finally {
+                    releaseRichSeries.countDown()
                     instrumentation.runOnMainSync { app.unregisterActivityLifecycleCallbacks(callback) }
                     tmdb.clear()
                 }
@@ -1127,7 +1354,7 @@ class TmdbLibraryTest {
         }
     }
 
-    private fun play(screen: FixtureActivity<MainActivity>, button: Int?, mediaId: String, checkpoint: Long? = null,
+    private fun play(screen: FixtureActivity<LibraryDetailActivity>, button: Int?, mediaId: String, checkpoint: Long? = null,
                      expectedResume: Long? = null) {
         expectPlayback(mediaId, checkpoint, expectedResume) {
             if (button != null) tapRow(screen, screen.onActivity { it.getString(button) })
@@ -1169,12 +1396,12 @@ class TmdbLibraryTest {
         }
     }
 
-    private fun list(activity: MainActivity): RecyclerView = activity.findViewById(R.id.workspace_list)
+    private fun list(activity: Activity): RecyclerView = activity.findViewById(R.id.workspace_list)
 
-    private fun label(activity: MainActivity, title: String) =
+    private fun label(activity: Activity, title: String) =
         list(activity).allViews.filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == title }
 
-    private fun tapRow(screen: FixtureActivity<MainActivity>, title: String) {
+    private fun tapRow(screen: FixtureActivity<LibraryDetailActivity>, title: String) {
         if (screen.onActivity { label(it, title) == null }) screen.onActivity {
             list(it).scrollToPosition(checkNotNull(list(it).adapter).itemCount - 1)
         }
@@ -1185,20 +1412,20 @@ class TmdbLibraryTest {
         }
     }
 
-    private fun control(activity: MainActivity, title: String): TextView? =
+    private fun control(activity: Activity, title: String): TextView? =
         WindowInspector.getGlobalWindowViews().asSequence()
             .filter { it !== activity.window.decorView && it.display?.displayId == activity.display?.displayId }
             .flatMap { it.allViews }.filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == title }
 
-    private fun candidateList(activity: MainActivity): ListView? =
+    private fun candidateList(activity: LibraryDetailActivity): ListView? =
         activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG)?.view?.findViewById(R.id.cloud_sheet_actions)
 
-    private fun checkEpisodeGallery(screen: FixtureActivity<MainActivity>, run: String) {
-        fun pager(activity: MainActivity): RecyclerView? = WindowInspector.getGlobalWindowViews().asSequence()
+    private fun checkEpisodeGallery(screen: FixtureActivity<LibraryDetailActivity>, run: String) {
+        fun pager(activity: LibraryDetailActivity): RecyclerView? = WindowInspector.getGlobalWindowViews().asSequence()
             .filter { it !== activity.window.decorView && it.display?.displayId == activity.display?.displayId }
             .flatMap { it.allViews }.filterIsInstance<RecyclerView>()
             .firstOrNull { it.isShown && (it.adapter?.itemCount ?: 0) > 1 && it.layoutManager?.canScrollHorizontally() == true }
-        fun shownImage(activity: MainActivity, index: Int): TmdbPosterView? =
+        fun shownImage(activity: LibraryDetailActivity, index: Int): TmdbPosterView? =
             (pager(activity)?.layoutManager?.findViewByPosition(index) as? TmdbPosterView)
                 ?.takeIf { it.isShown && it.renderedPoster != null }
 
@@ -1216,11 +1443,11 @@ class TmdbLibraryTest {
         }
     }
 
-    private fun tapChoice(screen: FixtureActivity<MainActivity>, id: Int) {
+    private fun tapChoice(screen: FixtureActivity<LibraryDetailActivity>, id: Int) {
         tapChoice(screen, screen.onActivity { it.getString(id) })
     }
 
-    private fun tapChoice(screen: FixtureActivity<MainActivity>, title: String) {
+    private fun tapChoice(screen: FixtureActivity<LibraryDetailActivity>, title: String) {
         await(screen, "visible choice $title") { candidateList(it)?.childCount?.let { count -> count > 0 } == true }
         screen.onActivity {
             val list = checkNotNull(candidateList(it))
@@ -1241,6 +1468,9 @@ class TmdbLibraryTest {
         }
     }
 
+    private fun openWorkDetails(screen: FixtureActivity<MainActivity>, id: String): FixtureActivity<LibraryDetailActivity> =
+        awaitFixtureActivity(LibraryDetailActivity::class.java) { tapWallWork(screen, id) }
+
     private fun tapWallWork(screen: FixtureActivity<MainActivity>, id: String) {
         scrollToWallWork(screen, id)
         await(screen, "visible poster card for $id") { wallCard(it, id)?.getGlobalVisibleRect(Rect()) == true }
@@ -1259,7 +1489,7 @@ class TmdbLibraryTest {
         }
     }
 
-    private fun artworkPaths(screen: FixtureActivity<MainActivity>, what: String, paths: Set<String>) =
+    private fun artworkPaths(screen: FixtureActivity<LibraryDetailActivity>, what: String, paths: Set<String>) =
         await(screen, what, 18_000) {
             val decoded = list(it).allViews.filterIsInstance<TmdbPosterView>().mapNotNull { image ->
                 image.renderedPoster?.path?.takeIf {
@@ -1269,13 +1499,13 @@ class TmdbLibraryTest {
             decoded.containsAll(paths)
         }
 
-    private fun artwork(screen: FixtureActivity<MainActivity>, what: String, images: Int = 1) = await(screen, what, 18_000) {
+    private fun artwork(screen: FixtureActivity<LibraryDetailActivity>, what: String, images: Int = 1) = await(screen, what, 18_000) {
         list(it).allViews.filterIsInstance<TmdbPosterView>().count { image ->
             image.isShown && image.drawable != null && image.alpha == 1f
         } >= images
     }
 
-    private fun edgeGeometry(screen: FixtureActivity<MainActivity>, label: String) {
+    private fun edgeGeometry(screen: FixtureActivity<LibraryDetailActivity>, label: String) {
         val proof = screen.onActivity { activity ->
             val detail = activity.findViewById<LibraryDetailLayout>(R.id.library_detail_screen)
             val hero = activity.findViewById<View>(R.id.library_detail_artwork)
@@ -1291,7 +1521,7 @@ class TmdbLibraryTest {
             assertTrue(hero.height >= activity.dp(if (landscape) 140 else 300))
             assertTrue(back.isShown && more.isShown && back.width >= activity.controlTouchSize)
             assertTrue(controls[0] >= safe.left + activity.dp(14) && controls[1] >= safe.top + activity.dp(6))
-            assertFalse(activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar.isShown)
+            assertNull(activity.findViewById<View>(R.id.workspace_toolbar_layout))
             assertFalse(WindowCompat.getInsetsController(activity.window, detail).isAppearanceLightStatusBars)
             "LIBRARY_EDGE $label x=${bounds[0]} y=${bounds[1]} w=${hero.width} h=${hero.height} " +
                 "statusVisible=${insets.isVisible(WindowInsetsCompat.Type.statusBars())} safe=$safe back=${controls.toList()}"
@@ -1299,8 +1529,8 @@ class TmdbLibraryTest {
         evidence(proof)
     }
 
-    private fun capture(screen: FixtureActivity<MainActivity>, run: String, part: String,
-        content: (MainActivity) -> View = {
+    private fun <A : Activity> capture(screen: FixtureActivity<A>, run: String, part: String,
+        content: (A) -> View = {
             it.findViewById<View>(R.id.library_detail_screen)
                 ?: it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout)
         }) {
@@ -1322,8 +1552,8 @@ class TmdbLibraryTest {
         instrumentation.sendStatus(0, Bundle().apply { putString("stream", "\n$message\n") })
     }
 
-    private fun await(screen: FixtureActivity<MainActivity>, what: String, timeout: Long = 12_000,
-                      condition: (MainActivity) -> Boolean) {
+    private fun <A : Activity> await(screen: FixtureActivity<A>, what: String, timeout: Long = 12_000,
+                      condition: (A) -> Boolean) {
         val limit = SystemClock.elapsedRealtime() + timeout
         do {
             if (screen.onActivity(condition)) return

@@ -23,7 +23,12 @@ import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class AboutGlassSurface(context: Context) : Drawable() {
+internal class AboutGlassSurface(
+    context: Context,
+    lightAngleDegrees: Float = 0f,
+    highlightsEnabled: Boolean = true,
+    highlightStrength: Float = 1f,
+) : Drawable() {
     private val resources = context.resources
     private val pageColor = context.raisedSurfaceColor()
     private val density = resources.displayMetrics.density
@@ -43,7 +48,9 @@ internal class AboutGlassSurface(context: Context) : Drawable() {
     private var opaque = false
     private val glass by lazy {
         if (Build.VERSION.SDK_INT >= 33) {
-            runCatching { GlassShader(density, bodyColor, buttonColor, darkTheme) }.onFailure {
+            runCatching {
+                GlassShader(density, bodyColor, buttonColor, darkTheme, lightAngleDegrees, highlightsEnabled, highlightStrength)
+            }.onFailure {
                 Log.w("AboutGlass", "Using the static glass surface", it)
             }.getOrNull()
         } else null
@@ -176,9 +183,14 @@ internal class AboutGlassSurface(context: Context) : Drawable() {
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 
     @RequiresApi(33)
-    private class GlassShader(density: Float, bodyColor: Int, buttonColor: Int, dark: Boolean) {
+    private class GlassShader(
+        density: Float, bodyColor: Int, buttonColor: Int, dark: Boolean, lightAngleDegrees: Float,
+        highlightsEnabled: Boolean, highlightStrength: Float,
+    ) {
         private val lens = RuntimeShader(LIQUID_GLASS).apply {
             setFloatUniform("dp", density)
+            setGlassLightDirection(lightAngleDegrees)
+            setGlassHighlights(highlightsEnabled, highlightStrength)
             setColorUniform("bodyColor", bodyColor)
             setColorUniform("buttonColor", buttonColor)
             setFloatUniform("dark", if (dark) 1f else 0f)
@@ -218,6 +230,7 @@ internal class AboutGlassSurface(context: Context) : Drawable() {
             uniform float2 frame;
             uniform float2 drift;
             uniform float2 touch;
+            uniform float2 lightDirection;
             uniform float4 button;
             uniform float dp;
             uniform float radius;
@@ -226,27 +239,17 @@ internal class AboutGlassSurface(context: Context) : Drawable() {
             uniform float pressure;
             uniform float dark;
             uniform float opaque;
+            uniform float highlightStrength;
             layout(color) uniform half4 bodyColor;
             layout(color) uniform half4 buttonColor;
 
-            float3 roundedEdge(float2 p, float2 halfSize, float r) {
-                float2 q = abs(p) - halfSize + r;
-                float2 corner = max(q, 0.0);
-                float cornerLength = length(corner);
-                float2 direction = cornerLength > .001 ? corner / cornerLength :
-                    (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
-                return float3(sign(p) * direction, cornerLength + min(max(q.x, q.y), 0.0) - r);
-            }
+            $LIQUID_GLASS_OPTICS
 
             half3 scene(float2 point) {
                 float y = max(point.y - artwork, 0.0);
                 // The lower glass sees more of the source image as it bends in from the artwork.
                 point.y -= foldScene * (y + artwork * .42 * (1.0 - exp(-y / (artwork * .56))));
                 return rawScene.eval(point + drift).rgb;
-            }
-
-            float rimDepth(float depth, float width) {
-                return pow(clamp(1.0 - depth / width, 0.0, 1.0), 2.6);
             }
 
             float touchLight(float2 point) {
@@ -257,14 +260,9 @@ internal class AboutGlassSurface(context: Context) : Drawable() {
                 if (opaque > .5) return backdrop.eval(point + drift).rgb;
                 float3 edge = roundedEdge(point - frame * .5, frame * .5, radius);
                 float depth = max(-edge.z, 0.0);
-                float rim = 12.0 * dp;
-                float reach = rimDepth(depth, rim);
-                float2 bend = -edge.xy * rim * reach * (.27 + .06 * touchLight(point));
+                float2 bend = glassBend(edge.xy, depth, 12.0 * dp, .27 + .06 * touchLight(point));
                 half3 sceneColor = backdrop.eval(point + drift + bend).rgb;
-                float lightDir = dot(edge.xy, float2(-.56, -.83));
-                float highlight = (1.0 - smoothstep(.16 * dp, 1.20 * dp, abs(depth - .68 * dp))) *
-                    (.21 + .12 * lightDir);
-                return mix(sceneColor, half3(1.0), .025 + highlight);
+                return mix(sceneColor, half3(1.0), .30 * thinGlassHighlight(edge.xy, depth));
             }
 
             half3 glass(float2 point, float3 edge, float rim, half3 surface, float raised, float mode) {
@@ -296,12 +294,13 @@ internal class AboutGlassSurface(context: Context) : Drawable() {
                     half limit = .795 - .026 * raised;
                     center = mix(center, half3(1.0), clamp((limit - luminance) / max(.001, 1.0 - luminance), 0.0, 1.0));
                 }
-                float direction = dot(edge.xy, float2(-.56, -.83));
+                float direction = dot(edge.xy, lightDirection);
+                float facingLight = max(direction, 0.0);
                 float line = 1.0 - smoothstep(.14 * dp, 1.35 * dp, abs(depth - .75 * dp));
                 float inner = exp(-depth / (5.6 * dp));
-                float glint = (line * (.32 + .23 * direction) + inner * (.11 + .08 * direction)) * mix(1.0, .42, mode);
-                center *= 1.0 - inner * (.05 + max(-direction, 0.0) * .13);
-                return mix(center, half3(1.0), glint + .10 * hotspot * inner);
+                float glint = line * facingLight * facingLight * (.48 * mix(1.0, .42, mode) + .10 * hotspot);
+                center *= 1.0 - inner * .18 * max(-direction, 0.0);
+                return mix(center, half3(1.0), glint * highlightStrength);
             }
 
             half4 main(float2 point) {

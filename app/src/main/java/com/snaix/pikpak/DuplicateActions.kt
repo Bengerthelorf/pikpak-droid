@@ -2,8 +2,6 @@ package com.snaix.pikpak
 
 import android.content.DialogInterface
 import android.text.format.DateFormat
-import android.widget.ArrayAdapter
-import android.widget.ListView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -117,26 +115,27 @@ internal class DuplicateActions(
 
     private fun choose(access: BatchAccess, group: DuplicateGroup, files: List<DuplicateMember>, back: () -> Unit) {
         val remove = mutableSetOf<Int>()
-        val labels = ArrayAdapter(activity, android.R.layout.simple_list_item_multiple_choice, files.map { it.label() })
+        val labels = files.map { it.label() }.toTypedArray()
+        val checked = BooleanArray(files.size)
         val dialog = AlertDialog.Builder(activity).setTitle(R.string.duplicate_keep_title)
-            .setAdapter(labels, null)
+            .setMultiChoiceItems(labels, checked) { opened, row, markForRemoval ->
+                val choices = opened as AlertDialog
+                if (!markForRemoval) remove -= row
+                else if (remove.size < files.size - 1) remove += row
+                else {
+                    checked[row] = false
+                    choices.listView.setItemChecked(row, false)
+                    model.notice = text(R.string.duplicate_keep_one)
+                }
+                choices.setTitle(text(R.string.duplicate_keep_selected, files.size - remove.size,
+                    remove.size, estimate(group, remove.size)))
+                choices.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = remove.isNotEmpty()
+            }
             .setNegativeButton(R.string.search_previous_page) { _, _ -> back() }
             .setPositiveButton(R.string.ui_preview) { _, _ -> review(access, group, files, remove, back) }
             .create()
         actions.show(dialog)
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = false
-        dialog.listView.apply {
-            choiceMode = ListView.CHOICE_MODE_MULTIPLE
-            setOnItemClickListener { _, _, row, _ ->
-                if (row in remove) remove -= row
-                else if (remove.size < files.size - 1) remove += row
-                else model.notice = text(R.string.duplicate_keep_one)
-                // ListView also toggles rows during a click. Render the reviewed selection after it settles.
-                post { if (dialog.isShowing) setItemChecked(row, row in remove) }
-                dialog.setTitle(text(R.string.duplicate_keep_selected, files.size - remove.size, remove.size, estimate(group, remove.size)))
-                dialog.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = remove.isNotEmpty()
-            }
-        }
     }
 
     private fun review(

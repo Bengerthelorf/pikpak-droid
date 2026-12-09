@@ -80,23 +80,62 @@ class CacheIntegrationTest {
         val images = CacheWarmupNotification.build(context, working.copy(stage = CacheWarmupTarget.Previews))
         val library = LibraryScanNotification.build(context, LibraryScanProgress(2, 5, phase = LibraryScanPhase.Metadata),
             redact = false, promote = true)
+        val details = LibraryScanNotification.build(context, LibraryScanProgress(5, resultsFound = 2, phase = LibraryScanPhase.Details),
+            redact = false, promote = true)
         assertEquals(appString(R.string.model_cache_building_directory), notification.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals(appString(R.string.model_notification_cache_previews), images.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals(appString(R.string.library_scan_metadata), library.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(appString(R.string.library_scan_details), details.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals(R.drawable.ic_cache_notification, notification.smallIcon.resId)
         assertEquals(R.drawable.ic_image_cache_notification, images.smallIcon.resId)
         assertEquals(R.drawable.ic_library_notification, library.smallIcon.resId)
-        assertTrue(CacheWarmupNotification.ID != LibraryScanNotification.ID)
+        val activeIds = CacheWarmupTarget.entries.map(CacheWarmupNotification::id) +
+            listOf(LibraryScanNotification.ID, LibraryScanNotification.AUTOMATIC_ID)
+        assertEquals(activeIds.size, activeIds.toSet().size)
+        val summary = "Cache update finished"
+        val results = listOf(
+            CacheWarmupNotification.result(context, CacheWarmupTarget.Directory, summary) to R.string.ui_directory_cache,
+            CacheWarmupNotification.result(context, CacheWarmupTarget.Previews, summary) to R.string.ui_preview_cache,
+            LibraryScanNotification.result(context, summary) to R.string.ui_library_cache,
+        )
+        for ((result, title) in results) {
+            assertEquals(appString(title), result.extras.getCharSequence(Notification.EXTRA_TITLE))
+            assertEquals(summary, result.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals(Notification.CATEGORY_STATUS, result.category)
+            assertTrue(result.flags and Notification.FLAG_AUTO_CANCEL != 0)
+            assertFalse(result.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            assertFalse(result.extras.getBoolean("android.requestPromotedOngoing"))
+            assertTrue(Notification.Builder.recoverBuilder(context, result).style is Notification.BigTextStyle)
+            assertTrue(result.actions.isNullOrEmpty())
+        }
         if (Build.VERSION.SDK_INT >= 36) {
             val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
             assertTrue("android.permission.POST_PROMOTED_NOTIFICATIONS" in info.requestedPermissions.orEmpty())
             assertTrue(notification.hasPromotableCharacteristics())
             assertTrue(notification.extras.getBoolean("android.requestPromotedOngoing"))
             val style = Notification.Builder.recoverBuilder(context, notification).style as Notification.ProgressStyle
-            assertEquals(3, style.progress)
-            assertEquals(8, style.progressMax)
+            assertEquals(37, style.progress)
+            assertEquals(100, style.progressMax)
+            val libraryStyle = Notification.Builder.recoverBuilder(context, library).style as Notification.ProgressStyle
+            assertEquals(40, libraryStyle.progress)
+            assertEquals(100, libraryStyle.progressMax)
+            val imageStyle = Notification.Builder.recoverBuilder(context, images).style as Notification.ProgressStyle
+            assertEquals(37, imageStyle.progress)
+            assertEquals(100, imageStyle.progressMax)
+            for (cacheStyle in listOf(style, imageStyle, libraryStyle)) {
+                assertTrue(cacheStyle.progressSegments.isEmpty())
+                assertEquals(null, cacheStyle.progressTrackerIcon)
+            }
+            assertEquals("40%", library.shortCriticalText)
+            val beginning = LibraryScanNotification.build(context, LibraryScanProgress(0, 699, phase = LibraryScanPhase.Metadata),
+                redact = false, promote = true)
+            assertEquals(appString(R.string.library_scan_short), beginning.shortCriticalText)
+            assertEquals(0, beginning.extras.getInt(Notification.EXTRA_PROGRESS))
+            assertEquals(100, beginning.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
             val discovery = CacheWarmupNotification.build(context, CacheWarmupState(true, "正在更新目录统计"))
             assertTrue((Notification.Builder.recoverBuilder(context, discovery).style as Notification.ProgressStyle).isProgressIndeterminate)
+            assertTrue(details.hasPromotableCharacteristics())
+            assertTrue((Notification.Builder.recoverBuilder(context, details).style as Notification.ProgressStyle).isProgressIndeterminate)
         }
     }
 

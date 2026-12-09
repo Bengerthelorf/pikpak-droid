@@ -26,6 +26,10 @@ import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.ChipGroup
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class LibraryHero(
     val backdrop: TmdbPoster?,
@@ -39,14 +43,26 @@ internal data class LibraryHero(
     val formats: List<String> = emptyList(),
     val selectedHero: TmdbPoster? = null,
     val adultCover: Bitmap? = null,
+    val fileId: String? = null,
 ) {
+    val artworkKey = LibraryHeroArtworkKey(fileId, poster, backdrop, selectedHero, adultCover)
+
     fun primaryArtwork(landscape: Boolean) =
         selectedHero ?: if (landscape) backdrop ?: poster else poster ?: backdrop
 }
 
+internal data class LibraryHeroArtworkKey(
+    val fileId: String?,
+    val poster: TmdbPoster?,
+    val backdrop: TmdbPoster?,
+    val selected: TmdbPoster?,
+    val adultCover: Bitmap?,
+)
+
 internal class LibraryWorkHeroHolder(
     private val context: Context,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
+    private val publishColors: ((LibraryHeroArtworkKey, LibraryDetailColors?) -> Unit)? = null,
 ) : RecyclerView.ViewHolder(context.column().apply {
     layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
 }) {
@@ -54,15 +70,23 @@ internal class LibraryWorkHeroHolder(
     private var topInset = 0
     private var headerArtworkType: TmdbArt? = null
     private val shadeColor = 0xff08090a.toInt()
-    private val artwork = TmdbPosterView(context, scope, topAlignedPortrait = true)
+    private var artworkKey: LibraryHeroArtworkKey? = null
+    private var sampledPoster: TmdbPoster? = null
+    private var sampledBitmap: Bitmap? = null
+    private var colorJob: Job? = null
+    private var palette: LibraryArtworkColors? = null
+    private val artwork = TmdbPosterView(context, scope, topAlignedPortrait = true) { poster, bitmap ->
+        if (artworkKey?.adultCover == null) sampleArtwork(poster, bitmap)
+    }
     private val alternateArtwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val artworkShade = View(context).apply {
+    private val artworkShade = LibraryArtworkFade(context)
+    private val neutralFade = View(context).apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.TRANSPARENT, 0x0808090a, 0x5708090a, 0xe708090a.toInt(), shadeColor))
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.TRANSPARENT,
+            context.themeColor(android.R.attr.colorBackground)))
     }
     private val headline = context.label(size = 29f).apply {
         setTypeface(null, Typeface.BOLD)
@@ -102,29 +126,25 @@ internal class LibraryWorkHeroHolder(
             // landscape backdrop all the way to the bottom of a tall portrait hero.
             val artworkHeight = if (headerArtworkType == TmdbArt.Backdrop) minOf(height, width * 7 / 10) else height
             artwork.layoutParams.height = artworkHeight
-            artworkShade.layoutParams.height = artworkHeight
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            artworkShade.position(artwork.height, caption.top)
         }
     }.apply {
         id = R.id.library_detail_artwork
         addView(artwork, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(alternateArtwork, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addView(artworkShade, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addView(View(context).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, context.themeColor(android.R.attr.colorBackground)))
-        }, FrameLayout.LayoutParams(MATCH_PARENT, context.dp(19), Gravity.BOTTOM))
+        addView(neutralFade, FrameLayout.LayoutParams(MATCH_PARENT, context.dp(19), Gravity.BOTTOM))
         addView(caption, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
     }
+    private val playShape = GradientDrawable().apply { cornerRadius = context.dp(16).toFloat() }
     private val play = AppCompatButton(context).apply {
         isAllCaps = false
-        val accent = context.accentColor()
-        val ink = if (ColorUtils.calculateContrast(Color.BLACK, accent) > ColorUtils.calculateContrast(Color.WHITE, accent))
-            Color.BLACK else Color.WHITE
-        setTextColor(ink)
-        background = RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(ink, 34)),
-            GradientDrawable().apply { setColor(accent); cornerRadius = context.dp(16).toFloat() }, null)
+        background = RippleDrawable(ColorStateList.valueOf(Color.TRANSPARENT), playShape, null)
         setPaddingRelative(context.dp(15), context.dp(6), context.dp(15), context.dp(6))
         minimumHeight = context.controlTouchSize
         maxLines = 2
@@ -192,16 +212,24 @@ internal class LibraryWorkHeroHolder(
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val primaryArt = info.primaryArtwork(landscape)
         val fallbackArt = listOfNotNull(info.poster, info.backdrop).firstOrNull { it != primaryArt }
-        val artworkType = primaryArt?.type ?: TmdbArt.Poster.takeIf { info.adultCover != null }
+        val artworkType = if (info.adultCover != null) TmdbArt.Poster else primaryArt?.type
         if (headerArtworkType != artworkType) {
             headerArtworkType = artworkType
             frame.requestLayout()
         }
-        if (artworkType != null) frame.setBackgroundColor(shadeColor)
-        else frame.background = context.libraryPosterBackground(info.title).apply { cornerRadius = 0f }
+        if (artworkKey != info.artworkKey) {
+            artworkKey = info.artworkKey
+            colorJob?.cancel()
+            sampledPoster = null
+            sampledBitmap = null
+            palette = null
+            applyColors()
+        }
+        if (artworkType == null) frame.background = context.libraryPosterBackground(info.title).apply { cornerRadius = 0f }
         artwork.bind(primaryArt, fallbackArt)
         alternateArtwork.setImageBitmap(info.adultCover)
         alternateArtwork.showWhen(info.adultCover != null)
+        info.adultCover?.let { sampleArtwork(null, it) }
         play.text = info.playLabel
         play.setOnClickListener { info.play() }
         val position = info.resume?.resumeMs ?: 0L
@@ -245,7 +273,55 @@ internal class LibraryWorkHeroHolder(
         }
     }
 
+    private fun sampleArtwork(poster: TmdbPoster?, bitmap: Bitmap?) {
+        val key = artworkKey ?: return
+        if (bitmap === sampledBitmap || poster != null && poster == sampledPoster) return
+        sampledPoster = poster
+        sampledBitmap = bitmap
+        colorJob?.cancel()
+        if (bitmap == null) {
+            palette = null
+            applyColors()
+            publishColors?.invoke(key, null)
+            return
+        }
+        fun apply(appearance: LibraryArtworkColors) {
+            if (key != artworkKey || bitmap !== sampledBitmap || context.appPrivacy?.state?.value?.locked == true) return
+            palette = appearance
+            publishColors?.invoke(key, applyColors())
+        }
+        val cached = LibraryArtworkColors.cached(bitmap)
+        if (cached != null) apply(cached)
+        else colorJob = scope.launch {
+            apply(withContext(Dispatchers.Default) { LibraryArtworkColors.from(bitmap) })
+        }
+    }
+
+    private fun applyColors(): LibraryDetailColors? {
+        val colors = palette?.forTheme(context)
+        val surface = colors?.surface ?: shadeColor
+        frame.setBackgroundColor(surface)
+        artworkShade.setArtwork(palette?.softArtwork, sampledPoster?.type == TmdbArt.Poster, surface)
+        neutralFade.showWhen(colors == null)
+        headline.setTextColor(if (colors == null) Color.WHITE
+            else context.contentTextColors()?.defaultColor ?: Color.WHITE)
+        subtitle.setTextColor(if (colors == null) 0xffe5e5e7.toInt()
+            else context.contentTextColors(secondary = true)?.defaultColor ?: Color.WHITE)
+        val button = colors?.let { ColorUtils.blendARGB(Color.WHITE, it.surface, .07f) } ?: context.accentColor()
+        val ink = colors?.header ?: if (ColorUtils.calculateContrast(Color.BLACK, button) >
+            ColorUtils.calculateContrast(Color.WHITE, button)) Color.BLACK else Color.WHITE
+        playShape.setColor(button)
+        play.setTextColor(ink)
+        (play.background as RippleDrawable).setColor(ColorStateList.valueOf(ColorUtils.setAlphaComponent(ink, 34)))
+        return colors
+    }
+
     fun recycle() {
+        colorJob?.cancel()
+        artworkKey = null
+        sampledPoster = null
+        sampledBitmap = null
+        palette = null
         artwork.bind(null)
         alternateArtwork.setImageDrawable(null)
     }

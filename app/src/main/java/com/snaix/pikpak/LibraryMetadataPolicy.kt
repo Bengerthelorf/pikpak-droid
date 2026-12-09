@@ -22,6 +22,9 @@ internal data class LibraryMetadataPolicy(
 ) {
     val usesDefaults get() = sourceIds == null
     val effectiveSourceIds get() = sourceIds ?: defaultSources
+    val isAdultOnly get() = sourceIds?.takeIf { it.isNotEmpty() }?.all {
+        it == LibraryMetadataProvider.MetaTube.id || it == LibraryMetadataProvider.ThePornDb.id
+    } == true
 
     val searchOrder: List<LibraryMetadataProvider>
         get() = if (automatic) effectiveSourceIds.mapNotNull(LibraryMetadataProvider::fromId) else emptyList()

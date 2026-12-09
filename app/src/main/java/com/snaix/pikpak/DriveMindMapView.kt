@@ -326,7 +326,6 @@ internal class DriveMindMapView(context: Context) : View(context) {
         val item = byKey[id / 2]?.item ?: return false
         if (id % 2 == 1) {
             if (!item.folder) return false
-            confirmHapticFeedback()
             toggleFolder(item.key)
         } else {
             if (item.symbol == null) return false

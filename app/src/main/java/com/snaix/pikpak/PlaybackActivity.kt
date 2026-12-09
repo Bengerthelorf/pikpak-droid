@@ -260,7 +260,7 @@ class PlaybackActivity : PrivacyActivity() {
     }
     private val fullscreenBack = object : PreviewBackCallback({ playerRoot }) {
         override fun handleOnBackPressed() {
-            restorePreview()
+            restorePreview(animate = false)
             toggleFullscreen(false)
         }
     }
@@ -525,6 +525,9 @@ class PlaybackActivity : PrivacyActivity() {
         val priorHosts = restored?.getParcelableArrayList<ComponentName>("miniHosts")
             ?: listOfNotNull(restored?.getParcelable<ComponentName>("miniHost"))
         miniHosts.addAll(priorHosts.filter { it.packageName == packageName })
+        @Suppress("DEPRECATION")
+        val callingHost = intent.getParcelableExtra<ComponentName>(CALLING_MINI_HOST)
+        if (miniHosts.isEmpty() && callingHost?.packageName == packageName) miniHosts.add(callingHost)
         intent.removeExtra(InAppPlayback.EXTRA_RECOVER)
         intent.removeExtra(InAppPlayback.EXTRA_HOST)
         sources = playable
@@ -1313,7 +1316,10 @@ class PlaybackActivity : PrivacyActivity() {
     private fun openMiniHost(host: ComponentName) {
         if (openingMiniHost) return
         openingMiniHost = true
-        startMiniTransition(Intent().setComponent(host))
+        val destination = if (host.className == LibraryDetailActivity::class.java.name && !LibraryDetailActivity.hasActiveRoute()) {
+            ComponentName(this, MainActivity::class.java)
+        } else host
+        startMiniTransition(Intent().setComponent(destination))
     }
 
     override fun onAppLocked() {
@@ -2835,6 +2841,7 @@ class PlaybackActivity : PrivacyActivity() {
         private val WATCH_PROCESS = UUID.randomUUID().toString()
         private const val VIDEO_CONTROLS_TIMEOUT_MS = 3_500
         private const val SIDECAR_ID = "pikpak-sidecar"
+        private const val CALLING_MINI_HOST = "calling_mini_host"
 
         internal fun localIntent(context: Context, uri: Uri, title: String) =
             Intent(context, PlaybackActivity::class.java)
@@ -2857,6 +2864,7 @@ class PlaybackActivity : PrivacyActivity() {
             cacheVersion: String = file.modified,
         ) =
             Intent(context, PlaybackActivity::class.java)
+                .apply { if (context is LibraryDetailActivity) putExtra(CALLING_MINI_HOST, context.componentName) }
                 .putExtra("id", file.id)
                 .putExtra("videoQueue", queueId)
                 .putExtra("playbackOpenedAt", openedAt ?: android.os.SystemClock.elapsedRealtime())

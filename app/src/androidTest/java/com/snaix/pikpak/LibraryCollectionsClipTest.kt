@@ -41,7 +41,8 @@ class LibraryCollectionsClipTest {
         val history = mapOf("zero" to watch("zero", 0L), "watching" to watch("watching", 13_000L))
         val data = LibraryPresentation("a", emptyList(), listOf(work),
             mapOf("absent" to MediaAnnotation(MediaLabel.Red), "watching" to MediaAnnotation(MediaLabel.Blue)),
-            history, incomplete = true, finishedLocally = setOf("ended"))
+            history, incomplete = true, finishedLocally = setOf("ended"),
+            tmdbLinks = mapOf("absent" to TmdbIdentity(TmdbKind.Movie, 1)))
         fun result(choice: LibraryCollection, custom: LibraryRule? = null) =
             data.copy(collections = LibraryCollections(choice, custom)).collectionWorks(LibraryCategory.All, null, now)
                 .flatMap { it.media.map { item -> item.file.id } }

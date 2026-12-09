@@ -12,6 +12,7 @@
     <string name="library_other_parts">其他分集</string>
     <string name="library_available_episodes">可播放分集</string>
     <string name="library_available_versions">可播放版本</string>
+    <string name="library_film_parts">影片分段</string>
     <string name="tmdb_settings">影視庫與來源</string>
     <string name="tmdb_settings_summary">連線至 TMDB，尋找海報和簡介</string>
     <string name="tmdb_online_title">線上影視資料</string>

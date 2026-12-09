@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_cache_details_title">Cache details</string>
+    <string name="library_cache_details_open">Show cache details, %1$s</string>
+    <string name="library_cache_details_count">%1$d/%2$d</string>
+    <string name="library_cache_details_waiting">Waiting %1$d</string>
+    <string name="library_cache_details_running">In progress %1$d</string>
+    <string name="library_cache_details_completed">Completed %1$d</string>
+    <string name="library_cache_details_empty_waiting">No items waiting</string>
+    <string name="library_cache_details_empty_running">Nothing in progress</string>
+    <string name="library_cache_details_empty_completed">No completed items</string>
+    <string name="library_cache_details_private_title">Private library item</string>
+    <string name="library_cache_details_cached">Cached</string>
+    <string name="library_cache_details_matched">Matched</string>
+    <string name="library_cache_details_details_updated">Details updated</string>
+    <string name="library_cache_details_checked">Checked</string>
+    <string name="library_cache_details_unavailable">Could not load</string>
+</resources>

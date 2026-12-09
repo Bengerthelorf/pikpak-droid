@@ -1,6 +1,7 @@
 package com.snaix.pikpak
 
 import android.annotation.SuppressLint
+import android.content.DialogInterface
 import android.content.res.Configuration
 import android.os.Bundle
 import android.text.SpannableString
@@ -13,7 +14,6 @@ import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
-import androidx.activity.addCallback
 import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.R as AppCompatResources
 import androidx.core.view.ViewCompat
@@ -29,7 +29,37 @@ import dev.oneuiproject.oneui.app.SemBottomSheetDialogFragment
 internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_action_sheet) {
     var heading: String = ""
     var actions: List<Choice> = emptyList()
-    var navigateUp: (() -> Unit)? = null
+
+    private data class Page(val title: String, val actions: List<Choice>, val position: Int = 0, val top: Int = 0)
+
+    private var parents = emptyList<Page>()
+    private var position = 0
+    private var offset = 0
+
+    private fun Page.sheet(ancestors: List<Page>) = CloudActionSheet().also {
+        it.heading = title
+        it.actions = actions
+        it.parents = ancestors
+        it.position = position
+        it.offset = top
+    }
+
+    // Let the SESL dialog own entry, dismissal and predictive Back. Only retain menu data.
+    private fun replaceWith(next: CloudActionSheet) {
+        if (!isAdded || parentFragmentManager.isStateSaved) return
+        val manager = parentFragmentManager
+        dismissNow()
+        next.showNow(manager, TAG)
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        super.onCancel(dialog)
+        // Back, swipe down and outside taps dismiss one level. A selection or programmatic
+        // dismissal never calls onCancel. Queue the parent outside the dialog cancellation.
+        val parent = parents.lastOrNull() ?: return
+        if (!isAdded || parentFragmentManager.isStateSaved || activity?.isFinishing != false) return
+        parent.sheet(parents.dropLast(1)).show(parentFragmentManager, TAG)
+    }
 
     override fun getTheme() = R.style.CloudActionSheetDialog
 
@@ -87,59 +117,56 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
             insets
         }
 
-        ViewCompat.setAccessibilityPaneTitle(view, heading)
-        view.findViewById<TextView>(R.id.cloud_sheet_title).text = heading
-        view.findViewById<AppCompatImageButton>(R.id.cloud_sheet_up).apply {
-            val up = navigateUp
-            isVisible = up != null
-            if (up != null) {
-                fun openParent() {
-                    dismissNow()
-                    up()
-                }
-                setImageDrawable(context.icon(Symbol.Back)?.apply { isAutoMirrored = true })
-                setOnClickListener {
-                    it.confirmHapticFeedback()
-                    openParent()
-                }
-                sheet.onBackPressedDispatcher.addCallback(viewLifecycleOwner) { openParent() }
-            }
-        }
+        val title = view.findViewById<TextView>(R.id.cloud_sheet_title)
+        val up = view.findViewById<AppCompatImageButton>(R.id.cloud_sheet_up)
+        val list = view.findViewById<ListView>(R.id.cloud_sheet_actions)
+        list.isNestedScrollingEnabled = true
         val rowInset = resources.getDimensionPixelSize(R.dimen.cloud_sheet_content_inset) -
             resources.getDimensionPixelSize(R.dimen.cloud_sheet_list_inset)
-        view.findViewById<ListView>(R.id.cloud_sheet_actions).apply {
-            isNestedScrollingEnabled = true
-            adapter = object : ArrayAdapter<Choice>(context, AppCompatResources.layout.sesl_select_dialog_item, actions) {
-                override fun getViewTypeCount() = 2
-
-                override fun getItemViewType(position: Int) = if (checkNotNull(getItem(position)).separated) 1 else 0
-
-                override fun getView(position: Int, old: View?, parent: ViewGroup): View {
-                    val choice = checkNotNull(getItem(position))
-                    val recycled = old?.findViewById<TextView>(android.R.id.text1)
-                    val row = super.getView(position, recycled, parent) as TextView
-                    // ListView measures detached rows. Resolve their relative padding and
-                    // compound icons before line wrapping is used to determine row height.
-                    row.layoutDirection = parent.layoutDirection
-                    row.bindChoice(choice, rowInset)
-                    if (old != null || !choice.separated) return old ?: row
-                    return context.column().apply {
-                        val divider = View(context).apply {
-                            setBackgroundColor(context.themeColor(AppCompatResources.attr.seslDialogDivderColor))
-                        }
-                        addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)).apply {
-                            marginStart = rowInset
-                            marginEnd = rowInset
-                        })
-                        addFullWidth(row)
+        ViewCompat.setAccessibilityPaneTitle(view, heading)
+        title.text = heading
+        up.isVisible = parents.isNotEmpty()
+        if (parents.isNotEmpty()) {
+            up.setImageDrawable(view.context.icon(Symbol.Back)?.apply { isAutoMirrored = true })
+            up.setOnClickListener { replaceWith(parents.last().sheet(parents.dropLast(1))) }
+        }
+        list.adapter = object : ArrayAdapter<Choice>(view.context, AppCompatResources.layout.sesl_select_dialog_item, actions) {
+            override fun getViewTypeCount() = 2
+            override fun getItemViewType(position: Int) = if (checkNotNull(getItem(position)).separated) 1 else 0
+            override fun getView(position: Int, old: View?, parent: ViewGroup): View {
+                val choice = checkNotNull(getItem(position))
+                val recycled = old?.findViewById<TextView>(android.R.id.text1)
+                val row = super.getView(position, recycled, parent) as TextView
+                // ListView measures detached rows. Resolve their relative padding and
+                // compound icons before line wrapping is used to determine row height.
+                row.layoutDirection = parent.layoutDirection
+                row.bindChoice(choice, rowInset)
+                if (old != null || !choice.separated) return old ?: row
+                return context.column().apply {
+                    val divider = View(context).apply {
+                        setBackgroundColor(context.themeColor(AppCompatResources.attr.seslDialogDivderColor))
                     }
+                    addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)).apply {
+                        marginStart = rowInset
+                        marginEnd = rowInset
+                    })
+                    addFullWidth(row)
                 }
             }
-            setOnItemClickListener { _, row, index, _ ->
-                val perform = actions[index].action
-                row.confirmHapticFeedback()
+        }
+        list.setSelectionFromTop(position, offset)
+        list.setOnItemClickListener { _, _, index, _ ->
+            val choice = actions[index]
+            val submenu = choice.submenu
+            if (submenu == null) {
                 dismissNow()
-                perform()
+                choice.action()
+            } else {
+                val children = submenu()
+                if (children.isEmpty()) return@setOnItemClickListener
+                val current = Page(heading, actions, list.firstVisiblePosition,
+                    (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop)
+                replaceWith(Page(choice.title, children).sheet(parents + current))
             }
         }
     }
@@ -164,7 +191,7 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
         compoundDrawablePadding = context.dp(12)
         val icon = context.icon(choice.icon, color)?.apply { setBounds(0, 0, context.dp(22), context.dp(22)) }
         val indicator = when {
-            choice.opensSubmenu -> context.icon(Symbol.ChevronEnd, hintColor)?.apply { isAutoMirrored = true }
+            choice.opensSubmenu || choice.submenu != null -> context.icon(Symbol.ChevronEnd, hintColor)?.apply { isAutoMirrored = true }
             choice.selected == true -> context.icon(Symbol.Check, color)
             else -> null
         }?.apply { setBounds(0, 0, context.dp(20), context.dp(20)) }

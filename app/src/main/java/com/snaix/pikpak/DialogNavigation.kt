@@ -1,11 +1,15 @@
 package com.snaix.pikpak
 
 import android.content.Context
+import android.content.DialogInterface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatImageButton
+import androidx.lifecycle.lifecycleScope
+import dev.oneuiproject.oneui.dialog.ProgressDialog
 
 internal class FolderPathBar(context: Context, onUp: () -> Unit) : LinearLayout(context) {
     private val breadcrumb = context.label(size = 14f, secondary = true).apply {
@@ -50,3 +54,11 @@ internal class LoadingMessage(context: Context) : LinearLayout(context) {
     }
 
 }
+
+internal fun AppCompatActivity.pendingDialog(title: CharSequence, message: CharSequence) =
+    ProgressDialog(this, coroutineScope = lifecycleScope).apply {
+        setTitle(title)
+        setMessage(message)
+        isIndeterminate = true
+        setButton(DialogInterface.BUTTON_NEGATIVE, getString(R.string.ui_cancel)) { _, _ -> cancel() }
+    }

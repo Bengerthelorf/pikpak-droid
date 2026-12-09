@@ -12,6 +12,7 @@
     <string name="library_other_parts">其他分集</string>
     <string name="library_available_episodes">可播放分集</string>
     <string name="library_available_versions">可播放版本</string>
+    <string name="library_film_parts">影片分段</string>
     <string name="tmdb_settings">影视库与来源</string>
     <string name="tmdb_settings_summary">连接 TMDB，查找海报和简介</string>
     <string name="tmdb_online_title">在线影视资料</string>
