@@ -1,0 +1,6 @@
+<resources>
+    <string name="stream_cache_clear">清除播放快取</string>
+    <string name="stream_cache_cleared">已清除播放快取</string>
+    <string name="stream_cache_busy">正在讀取播放快取，請暫停後重試。</string>
+    <string name="stream_range_unavailable">此伺服器不支援跳到該位置。</string>
+</resources>

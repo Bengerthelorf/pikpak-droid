@@ -1,0 +1,34 @@
+<resources>
+    <string name="screen_catalog">作品与版本</string>
+    <string name="screen_edit">修正识别</string>
+    <string name="screen_join">绑定到另一版本</string>
+    <string name="screen_split">拆分为独立版本</string>
+    <string name="screen_reset">撤回人工修正</string>
+    <string name="screen_play_version">播放此文件</string>
+    <string name="screen_file_details">读取原文件详情</string>
+    <string name="screen_original_unknown">PikPak 未返回原始视频参数。</string>
+    <string name="screen_original_info">PikPak 返回的原始视频参数：%1$s</string>
+    <string name="screen_find">查找当前目录中的文件</string>
+    <string name="screen_query">片名或文件名</string>
+    <string name="screen_join_confirm">将「%1$s」与「%2$s」归为同一版本组？\n\n%3$s</string>
+    <string name="screen_title">片名</string>
+    <string name="screen_year">年份（可留空）</string>
+    <string name="screen_type">类型</string>
+    <string name="screen_season">季号（可留空）</string>
+    <string name="screen_episode">集</string>
+    <string name="screen_last">末集（可留空）</string>
+    <string name="screen_film">电影</string>
+    <string name="screen_special">特别篇</string>
+    <string name="screen_ova">OVA</string>
+    <string name="screen_oad">OAD</string>
+    <string name="screen_collection">合集</string>
+    <string name="screen_filename">文件名推断</string>
+    <string name="screen_unconfirmed">待确认</string>
+    <string name="screen_manual">人工确认</string>
+    <string name="screen_group">文件名组别：%1$s</string>
+    <string name="screen_season_value">第 %1$d 季</string>
+    <string name="screen_episode_value">第 %1$d 集</string>
+    <string name="screen_episode_range">第 %1$d–%2$d 集</string>
+    <string name="screen_saved">识别结果已保存到本机</string>
+    <string name="screen_changed">识别结果已变化，请核对当前值。</string>
+</resources>

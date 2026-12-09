@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.opengl.GLES20
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.inspector.WindowInspector
 import android.widget.RadioButton
@@ -15,13 +16,16 @@ import androidx.media3.common.C
 import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.Player
 import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.DefaultGlObjectsProvider
 import androidx.media3.effect.GlShaderProgram
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
@@ -31,6 +35,97 @@ import kotlin.math.sin
 class FrameInterpolationTest {
     @get:org.junit.Rule val qualityPreferences = IsolatedQualitySettings()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun measureOldAndNewGlCompletionForTwoInsertedFrames() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pictureGpu") == "true")
+        val context = instrumentation.targetContext
+        val fixture = File(context.cacheDir, "qa-picture18")
+        val display = GlUtil.getDefaultEglDisplay()
+        val gl = GlUtil.createEglContext(display)
+        val surface = GlUtil.createFocusedPlaceholderEglSurface(gl, display)
+        val width = 1280
+        val height = 720
+        try {
+            fun texture(name: String): Int = GlUtil.createTexture(width, height, false).also { id ->
+                val bytes = File(fixture, name).readBytes()
+                check(bytes.size == width * height * 4)
+                val rgba = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { rewind() }
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
+                GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, width, height,
+                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, rgba)
+                GlUtil.checkGlError()
+            }
+            val vertex = context.resources.openRawResource(R.raw.anime4k_vertex).bufferedReader().use { it.readText() }
+            val old = listOf("frame_motion.glsl", "frame_interpolate.glsl")
+                .map { GlProgram(vertex, File(fixture, it).readText()) }
+            val new = listOf(R.raw.frame_motion, R.raw.frame_interpolate)
+                .map { GlProgram(context, R.raw.anime4k_vertex, it) }
+            val a = texture("gpu-a.rgba")
+            val b = texture("gpu-b.rgba")
+            val provider = DefaultGlObjectsProvider()
+            val forward = createProcessingTexture(provider, 64, 36)
+            val backward = createProcessingTexture(provider, 64, 36)
+            val first = createProcessingTexture(provider, width, height)
+            val second = createProcessingTexture(provider, width, height)
+            try {
+                for (program in old + new) {
+                    program.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
+                    program.setFloatsUniform("uTexel", floatArrayOf(1f / width, 1f / height))
+                }
+                fun draw(program: GlProgram, target: GlTextureInfo) {
+                    GlUtil.focusFramebufferUsingCurrentContext(target.fboId, target.width, target.height)
+                    program.bindAttributesAndUniforms()
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                }
+                fun pair(programs: List<GlProgram>) {
+                    val (motion, render) = programs
+                    motion.use()
+                    motion.setFloatUniform("uSearchStep", 4f)
+                    motion.setSamplerTexIdUniform("uFrom", a, 0)
+                    motion.setSamplerTexIdUniform("uTo", b, 1)
+                    draw(motion, forward)
+                    motion.setSamplerTexIdUniform("uFrom", b, 0)
+                    motion.setSamplerTexIdUniform("uTo", a, 1)
+                    draw(motion, backward)
+                    render.use()
+                    render.setSamplerTexIdUniform("uA", a, 0)
+                    render.setSamplerTexIdUniform("uB", b, 1)
+                    render.setSamplerTexIdUniform("uForward", forward.texId, 2)
+                    render.setSamplerTexIdUniform("uBackward", backward.texId, 3)
+                    render.setFloatUniform("uPhase", 1f / 3)
+                    draw(render, first)
+                    render.setFloatUniform("uPhase", 2f / 3)
+                    draw(render, second)
+                    GLES20.glFinish()
+                    GlUtil.checkGlError()
+                }
+                repeat(12) { pair(old); pair(new) }
+                val samples = List(2) { mutableListOf<Long>() }
+                repeat(80) { iteration ->
+                    val order = if (iteration % 2 == 0) listOf(0, 1) else listOf(1, 0)
+                    for (version in order) {
+                        val start = System.nanoTime()
+                        pair(if (version == 0) old else new)
+                        samples[version] += System.nanoTime() - start
+                    }
+                }
+                Log.i("PictureGpu", "renderer=${GLES20.glGetString(GLES20.GL_RENDERER)} width=$width height=$height")
+                for ((index, times) in samples.withIndex()) {
+                    val ordered = times.sorted()
+                    Log.i("PictureGpu", "version=${if (index == 0) "old" else "new"} n=${times.size} " +
+                        "medianMs=${ordered[39] / 1e6} p95Ms=${ordered[75] / 1e6}")
+                }
+            } finally {
+                for (program in old + new) program.delete()
+                for (target in listOf(forward, backward, first, second)) target.release()
+                GlUtil.deleteTexture(a)
+                GlUtil.deleteTexture(b)
+            }
+        } finally {
+            GlUtil.destroyEglSurface(display, surface)
+            GlUtil.destroyEglContext(display, gl)
+        }
+    }
 
     @Test fun generatesAMotionCompensatedFrameAndKeepsMediaTimestamps() {
         val display = GlUtil.getDefaultEglDisplay()

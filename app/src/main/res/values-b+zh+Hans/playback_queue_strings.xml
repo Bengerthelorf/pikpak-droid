@@ -1,0 +1,16 @@
+<resources>
+    <string name="queue_title">播放队列</string>
+    <string name="queue_add">添加到播放队列</string>
+    <string name="queue_added">已添加到播放队列</string>
+    <string name="queue_no_available">这个方向没有可播放的视频</string>
+    <string name="queue_save_failed">无法保存播放队列</string>
+    <string name="queue_skipped">已跳过 %d 个失效视频</string>
+    <string name="queue_disable_auto">关闭连播</string>
+    <string name="queue_enable_auto">开启连播</string>
+    <string name="queue_move_up">上移</string>
+    <string name="queue_move_down">下移</string>
+    <string name="queue_remove">从队列移除</string>
+    <string name="queue_previous">上一集</string>
+    <string name="queue_next">下一集</string>
+    <string name="queue_continue">继续观看</string>
+</resources>

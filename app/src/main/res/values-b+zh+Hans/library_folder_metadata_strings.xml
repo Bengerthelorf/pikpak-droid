@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_metadata_loading_match">正在加载影片资料…</string>
+    <string name="library_metadata_folders">目录配对</string>
+    <string name="library_metadata_folders_summary">为每个影视目录设置自动配对和资料来源顺序</string>
+    <string name="library_metadata_folder_policy">目录配对设置</string>
+    <string name="library_metadata_folders_loading">正在读取影视目录…</string>
+    <string name="library_metadata_folders_locked">解锁应用后可查看影视目录</string>
+    <string name="library_metadata_folders_account">登录后可设置当前账户的影视目录</string>
+    <string name="library_metadata_folders_empty">在影视库添加目录后即可在这里设置</string>
+    <string name="library_metadata_folders_unavailable">无法读取影视目录</string>
+    <string name="library_metadata_folders_retry">重试</string>
+    <string name="library_metadata_folder_unavailable">当前账户无法访问此影视目录</string>
+    <string name="library_metadata_folder_save_failed">无法保存目录设置</string>
+    <string name="library_metadata_automatic">自动配对</string>
+    <string name="library_metadata_automatic_summary">浏览影视库时自动查找影片资料。</string>
+    <string name="library_metadata_automatic_on">自动配对已开启</string>
+    <string name="library_metadata_automatic_off">自动配对已关闭</string>
+    <string name="library_metadata_metatube_disabled">在「资料来源」中启用成人影片资料后，即可使用 MetaTube。</string>
+    <string name="library_metadata_metatube_not_configured">在「资料来源」中配置 MetaTube 服务后，即可在这里使用。</string>
+    <string name="library_metadata_tmdb">TMDB</string>
+    <string name="library_metadata_metatube">MetaTube</string>
+    <string name="library_metadata_add_sources">添加来源</string>
+    <string name="library_metadata_move_source">调整 %1$s 顺序</string>
+    <string name="library_metadata_delete_source">移除 %1$s</string>
+    <string name="library_metadata_move_source_up">上移</string>
+    <string name="library_metadata_move_source_down">下移</string>
+</resources>

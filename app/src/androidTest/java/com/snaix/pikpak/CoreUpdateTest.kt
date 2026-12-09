@@ -2,6 +2,7 @@ package com.snaix.pikpak
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -12,6 +13,19 @@ import java.io.File
 
 class CoreUpdateTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun bundledCoreReportsCompatibleApi() {
+        assumeTrue(CoreRuntime.active.sha256.isEmpty())
+        val info = JSONObject(NativeClient.request("""{"op":"core_info"}""")).getJSONObject("value")
+        val bundled = CoreRuntime.bundled(context)
+        assertEquals(1, info.getInt("api"))
+        assertEquals(bundled.version, info.getString("version").removePrefix("v"))
+        assertEquals(bundled.revision, info.getString("upstream"))
+        assertTrue(info.getJSONArray("capabilities").length() > 0)
+        InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+            putString("bundledCoreInfo", info.toString())
+        })
+    }
 
     @Test fun corruptImportKeepsSelectedCore() {
         val prior = CoreRuntime.pending(context)

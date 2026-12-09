@@ -1,0 +1,33 @@
+<resources>
+    <item name="playback_marks_action" type="id" />
+    <item name="playback_export_action" type="id" />
+    <string name="playback_marks">Bookmarks and A–B loop</string>
+    <string name="playback_bookmark_add">Bookmark %1$s</string>
+    <string name="playback_bookmark_at">Bookmark at %1$s</string>
+    <string name="playback_bookmark_jump">Jump to bookmark</string>
+    <string name="playback_bookmark_remove">Remove bookmark</string>
+    <string name="playback_loop_a">Set A at current time · %1$s</string>
+    <string name="playback_loop_b">Set B at current time · %1$s</string>
+    <string name="playback_loop_none">Unset</string>
+    <string name="playback_loop_on">Loop %1$s–%2$s</string>
+    <string name="playback_loop_off">Stop looping</string>
+    <string name="playback_loop_clear">Clear A and B</string>
+    <string name="playback_loop_invalid">A must be at least 0.25 seconds before B. Both points must be within the video.</string>
+    <string name="playback_export">Screenshot and clip</string>
+    <string name="playback_export_photo">Save a frame as JPEG</string>
+    <string name="playback_export_clip">Export an MP4 clip</string>
+    <string name="playback_export_start">Start in seconds</string>
+    <string name="playback_export_end">End in seconds</string>
+    <string name="playback_export_check">Check boundaries</string>
+    <string name="playback_export_interval_desc">Use a range of up to 60 seconds. Export aligns both ends to keyframes.</string>
+    <string name="playback_export_photo_desc">JPEG · nearest decoded frame to %1$s s. Subtitles, comments, and video effects are excluded.</string>
+    <string name="playback_export_clip_desc">MP4 · %1$s–%2$s s. Copies H.264 video and the first AAC audio track when present. Overlays and effects are excluded.</string>
+    <string name="playback_export_folder">Save to a folder on this device</string>
+    <string name="playback_export_space">Estimated space %1$s · Available %2$s</string>
+    <string name="playback_export_space_unknown">Estimated space %1$s · Available space unknown</string>
+    <string name="playback_export_working">Processing local video…</string>
+    <string name="playback_export_saved">Saved to the selected folder</string>
+    <string name="playback_export_failed">Could not save the export</string>
+    <string name="playback_export_bad_interval">Choose an in-video interval that fits within 60 seconds after keyframe alignment.</string>
+    <string name="playback_export_unavailable">Export requires a readable, unprotected local video and Android 10 or later.</string>
+</resources>

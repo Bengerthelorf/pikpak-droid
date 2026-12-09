@@ -1,0 +1,499 @@
+package com.snaix.pikpak
+
+import android.app.job.JobScheduler
+import android.content.Intent
+import android.os.Process
+import android.os.SystemClock
+import android.view.View
+import android.view.inspector.WindowInspector
+import android.widget.ListView
+import android.widget.TextView
+import androidx.core.view.allViews
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.oneuiproject.oneui.layout.NavDrawerLayout
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentLinkedQueue
+
+class MediaLibraryTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun completeSnapshotsAreQuietFirstAndDeduplicateRenamesMovesAndOverlaps() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val store = MediaLibraryStore(fixture)
+            val alpha = LibrarySource(Folder("a", "Test A"), follow = true)
+            val beta = LibrarySource(Folder("b", "Test B"), follow = true)
+            val initial = CloudFile("known", "Sea S01E01.mkv", false, parentId = "a")
+            val fresh = CloudFile("fresh", "Sea S01E02.mkv", false, parentId = "b")
+            fun read() = store.read("one")
+            fun apply(a: List<CloudFile>, b: List<CloudFile>, expected: List<LibrarySource> = read().sources) =
+                store.apply("one", expected, mapOf("a" to LibrarySnapshot(alpha.folder, a), "b" to LibrarySnapshot(beta.folder, b)))
+            store.edit("one") { it.copy(sources = listOf(alpha, beta)) }
+            assertTrue(apply(listOf(initial), emptyList()).isEmpty())
+            assertTrue(read().sources.all(LibrarySource::baseline))
+
+            val renamed = initial.copy(name = "Renamed S01E01.mkv", parentId = "b")
+            val notice = apply(listOf(fresh), listOf(renamed, fresh)).single()
+            assertEquals(1, notice.count)
+            assertEquals("a", notice.source)
+            assertTrue(apply(emptyList(), listOf(renamed, fresh)).isEmpty())
+            assertTrue(apply(emptyList(), emptyList()).isEmpty())
+            assertTrue(apply(listOf(initial), listOf(fresh)).isEmpty())
+
+            val stale = read().sources
+            store.edit("one") { it.copy(sources = listOf(it.sources[0].copy(follow = false, revision = "disabled"), it.sources[1])) }
+            assertTrue(apply(listOf(initial, initial.copy(id = "later")), listOf(fresh), stale).isEmpty())
+            assertFalse(read().seen.contains("later"))
+            assertTrue(store.read("two").seen.isEmpty())
+
+            store.edit("one") { it.copy(sources = listOf(it.sources[0].copy(follow = true, baseline = false, revision = "new"), it.sources[1])) }
+            val missed = initial.copy(id = "while-disabled")
+            assertTrue(apply(listOf(initial, missed), listOf(fresh)).isEmpty())
+            assertTrue(read().seen.contains("while-disabled"))
+        }
+    }
+
+    @Test fun recursiveSnapshotsRejectBrokenOrPartialTreesAndKeepOriginalIds() = runBlocking {
+        val folder = Folder("root", "Test")
+        val parents = mutableListOf<String>()
+        val scanned = snapshotLibraryFolder(folder) { parent ->
+            parents += parent
+            when (parent) {
+                "root" -> JSONArray().put(entry("season", "Season One", "Folder")).put(entry("movie", "Sea (2024).mkv"))
+                else -> JSONArray().put(entry("episode", "Sea S01E01 1080p.mkv"))
+            }
+        }
+        assertEquals(listOf("root", "season"), parents)
+        assertEquals(listOf("movie", "episode"), scanned?.files?.map { it.id })
+        assertEquals("season", scanned?.files?.last()?.parentId)
+        assertEquals(mapOf("season" to "root"), scanned?.folderParents)
+        assertNull(snapshotLibraryFolder(folder) {
+            JSONArray().put(entry("loop", "Loop", "Folder")).put(entry("loop", "Again", "Folder"))
+        })
+        assertNull(snapshotLibraryFolder(folder) { parent ->
+            if (parent == "root") JSONArray().put(entry("season", "Season", "Folder")) else JSONArray().put("invalid")
+        })
+        assertNull(snapshotLibraryFolder(folder) { JSONArray().put(entry("bad", "Movie.mkv").put("parent_id", "wrong")) })
+    }
+
+    @Test fun nestedDirectoryRuleSurvivesStorageAndSeparatesIncompatibleGroups() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val store = MediaLibraryStore(fixture)
+            val outer = LibrarySource(Folder("outer", "Outer"))
+            val policy = LibraryMetadataPolicy(sourceIds = listOf(LibraryMetadataProvider.MetaTube.id))
+            val inner = LibrarySource(Folder("inner", "Inner"), metadata = policy)
+            val outerFile = CloudFile("outer-file", "Sea (2024) 720p.mkv", false, parentId = "outer")
+            val innerFile = CloudFile("inner-file", "Sea (2024) 1080p.mkv", false, parentId = "nested")
+            val group = ScreenBinding("Sea", 2024, ScreenPart(ScreenKind.Film), "shared")
+            val overrides = mapOf(outerFile.id to group, innerFile.id to group)
+            fun metadataByFile() = store.read("owner").works(overrides).associate { it.media.single().file.id to it.metadata }
+            val expected = mapOf(outerFile.id to outer.metadata, innerFile.id to policy)
+            store.edit("owner") { it.copy(sources = listOf(outer, inner)) }
+            store.apply("owner", listOf(outer), mapOf("outer" to LibrarySnapshot(outer.folder, listOf(outerFile, innerFile),
+                mapOf("inner" to "outer", "nested" to "inner"))))
+            assertEquals(expected, metadataByFile())
+            store.edit("owner") { it.copy(sources = it.sources.reversed()) }
+            store.apply("owner", listOf(inner), mapOf("inner" to LibrarySnapshot(inner.folder, listOf(innerFile),
+                mapOf("nested" to "inner"))))
+            assertEquals(expected, metadataByFile())
+        }
+    }
+
+    @Test fun legacyOverlapsDoNotAutomaticallySearchWhileRulesConflict() {
+        val video = CloudFile("video", "Sea (2024).mkv", false, parentId = "unrecorded")
+        val outer = LibrarySource(Folder("outer", "Outer"), files = listOf(video))
+        val policy = LibraryMetadataPolicy(sourceIds = listOf(LibraryMetadataProvider.MetaTube.id))
+        val inner = LibrarySource(Folder("inner", "Inner"), files = listOf(video), metadata = policy)
+        for (sources in listOf(listOf(outer, inner), listOf(inner, outer))) {
+            val work = LibraryAccount(sources).works(emptyMap()).single()
+            assertEquals(policy.copy(automatic = false), work.metadata)
+            assertTrue(work.metadata.searchOrder.isEmpty())
+            assertFalse(work.metadata.allows(LibraryMetadataProvider.Tmdb))
+        }
+        val direct = video.copy(parentId = "inner")
+        val directSources = listOf(outer.copy(files = listOf(direct)), inner.copy(files = listOf(direct)))
+        assertEquals(policy, LibraryAccount(directSources).works(emptyMap()).single().metadata)
+    }
+
+    @Test fun providerListsMigrateAndPreserveOrderForSourcesThatAreNotInstalled() {
+        val tmdb = LibraryMetadataProvider.Tmdb
+        val metaTube = LibraryMetadataProvider.MetaTube
+        val legacy = mapOf(
+            "Default" to null,
+            "TmdbOnly" to listOf(tmdb.id),
+            "MetaTubeOnly" to listOf(metaTube.id),
+            "TmdbFirst" to listOf(tmdb.id, metaTube.id),
+            "MetaTubeFirst" to listOf(metaTube.id, tmdb.id),
+        )
+        for ((order, expected) in legacy) {
+            val migrated = LibraryMetadataPolicy.from(JSONObject().put("order", order).put("automatic", false))
+            assertFalse(migrated.automatic)
+            assertEquals(expected, migrated.sourceIds)
+            assertEquals(migrated, LibraryMetadataPolicy.from(migrated.json()))
+        }
+        val plan = LibraryMetadataPolicy(sourceIds = listOf(metaTube.id, "custom:catalog", tmdb.id))
+        assertEquals(plan, LibraryMetadataPolicy.from(plan.json()))
+        assertEquals(listOf(metaTube, tmdb), plan.searchOrder)
+        assertTrue(plan.priority(metaTube) < plan.priority(tmdb))
+
+        val empty = LibraryMetadataPolicy(sourceIds = emptyList())
+        assertEquals(empty, LibraryMetadataPolicy.from(empty.json()))
+        assertFalse(empty.allows(tmdb))
+        assertFalse(empty.allows(metaTube))
+        assertTrue(empty.searchOrder.isEmpty())
+    }
+
+    @Test fun nsfwClassificationSurvivesDisconnectAndFilteringWithoutLeakingCachedDetails() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val store = MetaTubeMatchStore(fixture)
+            val endpoint = android.net.Uri.parse("https://metadata.example")
+            val match = MetaTubeMatch(MetaTubeCandidate("source", "movie", "SSIS-448", "Example metadata title"),
+                "", "", null, "", listOf("Example actor"), listOf("Example genre"))
+            fun file(id: String, name: String = "Local title (2024).mkv") =
+                CloudFile(id, name, false, parentId = "outer")
+            val bound = file("bound")
+            val version = file("version")
+            val codeOnly = file("code", "SSIS-448.mkv")
+            val stale = file("stale", "SSIS-449.mkv")
+            val dedicated = file("dedicated")
+            val removed = file("removed")
+            store.bind("owner", bound.id, endpoint, match)
+            store.bind("owner", stale.id, endpoint, match.copy(automatic = true))
+            store.unbind("owner", listOf(removed.id), endpoint)
+            val files = listOf(bound, version, codeOnly, stale, dedicated, removed)
+            val bindings = store.nsfwBindings("owner", files.asSequence().map(CloudFile::id))
+            assertEquals(setOf(bound.id, stale.id), bindings.keys)
+            assertTrue(store.nsfwBindings("other-owner", files.asSequence().map(CloudFile::id)).isEmpty())
+
+            fun work(vararg items: CloudFile, metadata: LibraryMetadataPolicy = LibraryMetadataPolicy()) =
+                LibraryWork("Local title", 2024, LibraryCategory.Films,
+                    items.map { ScreenMedia(it, parseScreenTitle(it.name), null) }, metadata)
+            val matched = work(bound, version)
+            val dedicatedWork = work(dedicated, metadata = LibraryMetadataPolicy(sourceIds = listOf(LibraryMetadataProvider.MetaTube.id)))
+            val generic = listOf(work(codeOnly), work(stale), work(removed))
+            val presentation = LibraryPresentation("owner", emptyList(), listOf(matched, dedicatedWork) + generic,
+                mapOf(version.id to MediaAnnotation(MediaLabel.Blue)), emptyMap(), incomplete = false, nsfwBindings = bindings)
+            assertEquals(LibraryCategory.Nsfw, presentation.categoryOf(matched))
+            assertEquals(LibraryCategory.Nsfw, presentation.categoryOf(dedicatedWork))
+            assertEquals(generic, presentation.collectionWorks(LibraryCategory.Films, null))
+            assertEquals(5, presentation.collectionWorks(LibraryCategory.All, null).size)
+            val filtered = presentation.collectionWorks(LibraryCategory.Nsfw, MediaLabel.Blue).single()
+            assertEquals(version.id, filtered.media.single().file.id)
+            assertTrue(presentation.isNsfw(filtered))
+            assertEquals("Local title", presentation.displayTitle(filtered))
+            assertNull(presentation.metaTubeBinding(filtered))
+            assertTrue(LibraryNsfwFilter(actor = "example actor", tag = "Example genre").matches(match))
+            assertFalse(LibraryNsfwFilter(tag = "Unknown genre").matches(match))
+        }
+    }
+
+    @Test fun nsfwBrowseGroupsStayIndependentOfTheSortAndIncludeEveryActorAndTag() {
+        val latest = CloudFile("new-version", "Alpha.mkv", false, created = "2024-03-03T06:00:00+08:00")
+        val older = CloudFile("old-version", "Alpha.mkv", false, created = "2023-12-01T00:00:00Z")
+        val other = CloudFile("other", "Zulu.mkv", false, created = "2024-03-02T00:00:00Z")
+        val unmatched = CloudFile("unmatched", "No tags.mkv", false)
+        val policy = LibraryMetadataPolicy(sourceIds = listOf(LibraryMetadataProvider.MetaTube.id))
+        fun work(title: String, vararg versions: CloudFile) = LibraryWork(title, null, LibraryCategory.Unclassified,
+            versions.map { ScreenMedia(it, parseScreenTitle(it.name), null) }, policy)
+        fun match(id: String, title: String, release: String, cast: List<String>, genres: List<String>) =
+            MetaTubeMatch(MetaTubeCandidate("provider", id, "MOV-123", title), "", release, null, "", cast, genres)
+        val alpha = work("Alpha", latest, older)
+        val zulu = work("Zulu", other)
+        val unknown = work("No tags", unmatched)
+        val works = listOf(zulu, unknown, alpha)
+        val data = LibraryPresentation("owner", emptyList(), works, emptyMap(), emptyMap(), incomplete = false,
+            metaTube = mapOf(
+                latest.id to match("a", alpha.title, "2023-04-13", listOf("Riley", "Avery"), listOf("4K", "Drama", "4k")),
+                other.id to match("b", zulu.title, "2021-08-02", listOf("Riley"), listOf("Drama")),
+            ))
+        val byTitle = LibraryBrowsePresentation(LibraryBrowseGrouping.Actor, LibraryBrowseSort.Title, descending = false)
+        val actor = data.browseSections(works, byTitle)
+        val descending = data.browseSections(works, byTitle.copy(descending = true))
+        assertEquals(listOf("actor:value:avery", "actor:value:riley", "actor:missing"), actor.map { it.key })
+        assertEquals(actor.map { it.key }, descending.map { it.key })
+        assertEquals(listOf(listOf(alpha), listOf(alpha, zulu), listOf(unknown)), actor.map { it.works })
+        assertEquals(listOf(zulu, alpha), descending[1].works)
+
+        val tag = data.browseSections(works, byTitle.copy(grouping = LibraryBrowseGrouping.Tag))
+        assertEquals(listOf("tag:value:4k", "tag:value:drama", "tag:missing"), tag.map { it.key })
+        assertEquals(listOf(listOf(alpha), listOf(alpha, zulu), listOf(unknown)), tag.map { it.works })
+        val release = data.browseSections(works, byTitle.copy(grouping = LibraryBrowseGrouping.Released))
+        assertEquals(listOf("2023", "2021"), release.take(2).map { it.label })
+        assertEquals(listOf(listOf(alpha), listOf(zulu), listOf(unknown)), release.map { it.works })
+
+        val added = data.browseSections(works, byTitle.copy(grouping = LibraryBrowseGrouping.Added))
+        assertEquals(listOf(listOf(alpha, zulu), listOf(unknown)), added.map { it.works })
+        val byNewest = byTitle.copy(grouping = LibraryBrowseGrouping.None, sort = LibraryBrowseSort.Added, descending = true)
+        assertEquals(listOf(alpha, zulu, unknown), data.browseSections(works, byNewest).single().works)
+
+        WorkspaceFixtureApplication(context).use { fixture ->
+            val prefs = fixture.getSharedPreferences("nsfw-organization", android.content.Context.MODE_PRIVATE)
+            assertEquals(LibraryBrowsePresentation(), LibraryBrowsePresentation.load(prefs))
+            byTitle.save(prefs)
+            assertEquals(byTitle, LibraryBrowsePresentation.load(prefs))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 28)
+    fun optedInTrackingRegistersAndCancelsThePeriodicSystemJob() {
+        assumeTrue(context.packageName.endsWith(".qa"))
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        fun jobs() = scheduler.allPendingJobs.filter { it.service.className == LibraryFollowJob::class.java.name }
+        assumeTrue(jobs().isEmpty())
+        try {
+            LibraryFollowJob.schedule(context, "isolated-scheduler-fixture")
+            val job = jobs().single()
+            assertTrue(job.isPeriodic)
+            assertEquals(60 * 60 * 1000L, job.intervalMillis)
+            assertTrue(job.requiredNetwork != null)
+            assertNotEquals("isolated-scheduler-fixture", job.extras.getString("owner"))
+            LibraryFollowJob.schedule(context, null)
+            assertTrue(jobs().isEmpty())
+        } finally {
+            LibraryFollowJob.schedule(context, null)
+        }
+    }
+
+    @Test fun aNewProcessReadsLocalLabelsAndNotesByTheOwningFileIdentity() {
+        val arguments = InstrumentationRegistry.getArguments()
+        val phase = arguments.getString("libraryPhase")
+        val run = arguments.getString("libraryRun")
+        assumeTrue(phase in listOf("seed", "reopen") && run?.matches(Regex("[a-zA-Z0-9-]+")) == true)
+        val fixture = WorkspaceFixtureApplication(context, File(context.cacheDir, "library-restart-$run"))
+        val store = MediaLibraryStore(fixture)
+        val pid = File(fixture.filesDir, "pid")
+        val local = MediaAnnotation(MediaLabel.Blue, "Synthetic note")
+        val file = CloudFile("stable", "Sea S01E01.mkv", false, parentId = "old")
+        val source = LibrarySource(Folder("library", "Synthetic folder"),
+            files = listOf(file))
+        if (phase == "seed") {
+            store.edit("owner-a") { it.copy(sources = listOf(source), annotations = mapOf(file.id to local)) }
+            store.edit("owner-b") { it.copy(annotations = mapOf(file.id to MediaAnnotation(MediaLabel.Orange, "Other"))) }
+            pid.writeText(Process.myPid().toString())
+        } else fixture.use {
+            assertNotEquals(pid.readText(), Process.myPid().toString())
+            val old = store.read("owner-a")
+            assertEquals(listOf(file.id), old.works(emptyMap()).flatMap { it.media }.map { it.file.id })
+            val moved = old.sources.single().files.orEmpty().single().copy(parentId = "new", name = "Moved.mkv")
+            store.edit("owner-a") { account -> account.copy(sources = listOf(source.copy(files = listOf(moved)))) }
+            assertEquals(local, store.read("owner-a").annotations[moved.id])
+            assertEquals(MediaLabel.Orange, store.read("owner-b").annotations[moved.id]?.label)
+            store.clear("owner-a")
+            assertTrue(store.read("owner-a").annotations.isEmpty())
+            assertEquals("Other", store.read("owner-b").annotations[moved.id]?.note)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun drawerLibraryRendersPosterShelvesAndKeepsCachedVersionsDuringAnInterruptedScan() {
+        WorkspaceFixtureApplication(context).use { fixture ->
+            fixture.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
+            val invalid = AtomicBoolean(false)
+            val unsupportedRequests = ConcurrentLinkedQueue<String>()
+            val history = TransferHistory(fixture).apply { activate("fixture-library") }
+            val owner = checkNotNull(history.verifiedAccountScope())
+            val catalog = MediaLibraryStore(fixture)
+            val source = Folder("chosen", "Synthetic collection")
+            catalog.edit(owner) { it.copy(sources = listOf(LibrarySource(source))) }
+            val gateway = object : Gateway {
+                override fun call(operation: String, vararg args: Pair<String, Any?>): Any = when (operation) {
+                    "init" -> true
+                    "info" -> entry("chosen", source.name, "Folder")
+                    "account" -> JSONObject()
+                    "starred" -> JSONArray()
+                    "files" -> when (args.toMap()["parent"]) {
+                        "" -> JSONArray().put(entry("chosen", source.name, "Folder"))
+                        "chosen" -> JSONArray().put(entry("nested", "Season", "Folder")).put(entry("film", "North Shore (2024).mkv"))
+                        "nested" -> if (invalid.get()) JSONArray().put("partial") else JSONArray()
+                            .put(entry("one", "Bay S01E02 1080p.mkv")).put(entry("two", "Bay S01E02 720p.mkv"))
+                        else -> JSONArray()
+                    }
+                    else -> {
+                        unsupportedRequests.add(operation)
+                        error("Unexpected fixture operation $operation")
+                    }
+                }
+            }
+            launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { screen ->
+                val model = screen.onActivity { activity ->
+                    ViewModelProvider(activity, viewModelFactory {
+                        initializer { CloudModel(fixture, gateway, CloudPreviews { null }, history) }
+                    })["library-fixture", CloudModel::class.java].also { activity.showFixture(it) }
+                }
+                wait(screen, "signed-in file list") { model.entries.any { file -> file.id == "chosen" } && !model.loading }
+                screen.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).setDrawerOpen(true, animate = false) }
+                val title = context.getString(R.string.library_title)
+                revealDrawerItem(screen, title)
+                screen.onActivity { check(checkNotNull(it.fixtureDrawer().fixtureItem(title)).performClick()) }
+                wait(screen, "two poster cards") {
+                    model.page == Page.Library && !model.loading && row(it, "Bay") != null && row(it, "North Shore") != null
+                }
+                screen.onActivity { activity ->
+                    val home = activity.findViewById<RecyclerView>(R.id.workspace_list)
+                    assertEquals(RecyclerView.VERTICAL, (home.layoutManager as LinearLayoutManager).orientation)
+                    for (title in listOf("Bay", "North Shore")) {
+                        val poster = checkNotNull(row(activity, title))
+                        val shelf = generateSequence(poster) { it.parent as? View }.filterIsInstance<RecyclerView>().first()
+                        assertEquals(RecyclerView.HORIZONTAL, (shelf.layoutManager as LinearLayoutManager).orientation)
+                    }
+                    assertTrue(checkNotNull(row(activity, "Bay")).performClick())
+                }
+                val episode = context.getString(R.string.screen_season_value, 1) + " · " +
+                    context.getString(R.string.screen_episode_value, 2)
+                val versionsButton = context.getString(R.string.ui_item_actions, episode)
+                wait(screen, "work details opened") { model.location.libraryFileId != null }
+                screen.onActivity {
+                    val details = it.findViewById<RecyclerView>(R.id.workspace_list)
+                    if (details.allViews.none { view -> view.contentDescription == versionsButton && view.isShown }) {
+                        details.scrollToPosition(1)
+                    }
+                }
+                wait(screen, "episode versions on the work page") { activity ->
+                    activity.findViewById<RecyclerView>(R.id.workspace_list).allViews.any { it.contentDescription == versionsButton }
+                }
+                screen.onActivity { activity ->
+                    check(activity.findViewById<RecyclerView>(R.id.workspace_list).allViews
+                        .first { it.contentDescription == versionsButton }.performClick())
+                }
+                wait(screen, "two versions of the same episode") {
+                    choices(it).map(Choice::title).toSet() == setOf("Bay S01E02 1080p.mkv", "Bay S01E02 720p.mkv")
+                }
+                tap(screen, "Bay S01E02 720p.mkv")
+                tap(screen, context.getString(R.string.library_annotation))
+                wait(screen, "local note editor") { control(context.getString(R.string.library_no_label)) != null }
+                screen.onActivity { check(checkNotNull(control(context.getString(R.string.library_no_label))).performClick()) }
+                val blue = context.getString(R.string.library_blue)
+                tapMenuItem(screen, blue)
+                wait(screen, "saved color selection") { control(context.getString(R.string.library_blue)) != null }
+                screen.onActivity { check(checkNotNull(control(context.getString(R.string.ui_save))).performClick()) }
+                wait(screen, "saved note reflected in poster state") { model.library?.annotations?.get("two")?.label == MediaLabel.Blue }
+                screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                wait(screen, "back on the poster wall") { model.location.libraryFileId == null && row(it, "Bay") != null }
+                toolbar(screen, R.string.library_filter)
+                tap(screen, context.getString(R.string.library_color))
+                tap(screen, blue)
+                wait(screen, "label filter") { row(it, "Bay") != null && row(it, "North Shore") == null }
+                toolbar(screen, R.string.library_filter)
+                tap(screen, context.getString(R.string.library_color))
+                tap(screen, context.getString(R.string.library_any_label))
+                toolbar(screen, R.string.library_sources)
+                tap(screen, source.name)
+                tap(screen, context.getString(R.string.library_follow))
+                wait(screen, "first complete follow baseline") { model.library?.sources?.singleOrNull()?.baseline == true }
+                invalid.set(true)
+                screen.onActivity { model.refreshFromUi() }
+                wait(screen, "failed scan keeps the last complete snapshot") {
+                    model.library?.incomplete == true && row(it, "Bay") != null && row(it, "North Shore") != null
+                }
+                toolbar(screen, R.string.library_sources)
+                tap(screen, source.name)
+                tap(screen, context.getString(R.string.library_unfollow))
+                wait(screen, "disposed follow baseline") { !catalog.read(owner).sources.single().follow }
+                toolbar(screen, R.string.library_sources)
+                tap(screen, source.name)
+                tap(screen, context.getString(R.string.library_remove))
+                val confirmation = context.getString(R.string.library_remove_source_action)
+                val cancel = context.getString(R.string.ui_cancel)
+                wait(screen, "removal confirmation") { control(confirmation) != null && control(cancel) != null }
+                screen.onActivity { assertTrue(checkNotNull(control(cancel)).performClick()) }
+                assertEquals(source.id, catalog.read(owner).sources.single().folder.id)
+                toolbar(screen, R.string.library_sources)
+                tap(screen, source.name)
+                tap(screen, context.getString(R.string.library_remove))
+                wait(screen, "removal confirmation") { control(confirmation) != null }
+                screen.onActivity { assertTrue(checkNotNull(control(confirmation)).performClick()) }
+                wait(screen, "confirmed source removal") { catalog.read(owner).sources.isEmpty() }
+                assertTrue("Unexpected fixture calls: $unsupportedRequests", unsupportedRequests.isEmpty())
+            }
+        }
+    }
+
+    private fun entry(id: String, title: String, kind: String = "File") =
+        JSONObject().put("id", id).put("name", title).put("kind", kind)
+
+    private fun row(activity: MainActivity, name: String): View? =
+        activity.findViewById<RecyclerView>(R.id.workspace_list).allViews.filterIsInstance<TextView>()
+            .firstOrNull { it.text.toString() == name && it.isShown }
+            ?.let { label -> generateSequence<View>(label) { it.parent as? View }.firstOrNull(View::isClickable) }
+
+    private fun toolbar(screen: FixtureActivity<MainActivity>, label: Int) {
+        val name = context.getString(label)
+        val visible = screen.onActivity { activity ->
+            val menu = activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).toolbar
+            val button = menu.allViews.firstOrNull { it.isShown && it.isClickable && it.contentDescription == name }
+            if (button != null) {
+                assertTrue(button.performClick())
+                true
+            } else {
+                assertTrue(menu.showOverflowMenu())
+                false
+            }
+        }
+        if (!visible) tapMenuItem(screen, name)
+    }
+
+    private fun tapMenuItem(screen: FixtureActivity<MainActivity>, name: String) {
+        wait(screen, "menu action $name") { menuList(name) != null }
+        screen.onActivity {
+            val list = checkNotNull(menuList(name))
+            val index = (0 until list.count).first { (list.getItemAtPosition(it) as? android.view.MenuItem)?.title == name }
+            val row = list.getChildAt(index - list.firstVisiblePosition)
+            assertTrue(list.performItemClick(row, index, list.adapter.getItemId(index)))
+        }
+    }
+
+    private fun menuList(name: String): ListView? = WindowInspector.getGlobalWindowViews().asSequence()
+        .flatMap { it.allViews }.filterIsInstance<ListView>().firstOrNull { list ->
+            list.childCount > 0 && (0 until list.count).any {
+                (list.getItemAtPosition(it) as? android.view.MenuItem)?.title == name
+            }
+        }
+
+    private fun control(name: String): View? = WindowInspector.getGlobalWindowViews().asSequence()
+        .flatMap { it.allViews }.filterIsInstance<TextView>().firstOrNull { it.text.toString() == name && it.isShown }
+        ?.let { label -> generateSequence<View>(label) { it.parent as? View }.firstOrNull(View::isClickable) }
+
+    private fun choices(activity: MainActivity): List<Choice> =
+        (activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet)?.actions.orEmpty()
+
+    private fun tap(screen: FixtureActivity<MainActivity>, title: String) {
+        wait(screen, title) {
+            val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as? CloudActionSheet
+            val list = sheet?.view?.findViewById<ListView>(R.id.cloud_sheet_actions)
+            list != null && list.childCount > 0 && sheet.actions.any { choice -> choice.title == title }
+        }
+        screen.onActivity {
+            val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet
+            val list = checkNotNull(sheet.view).findViewById<ListView>(R.id.cloud_sheet_actions)
+            val index = sheet.actions.indexOfFirst { choice -> choice.title == title }
+            assertTrue(list.performItemClick(list.getChildAt(index - list.firstVisiblePosition), index, list.adapter.getItemId(index)))
+        }
+    }
+
+    private fun wait(screen: FixtureActivity<MainActivity>, label: String, condition: (MainActivity) -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 9_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (screen.onActivity(condition)) return
+            SystemClock.sleep(50)
+        }
+        assertTrue(label, screen.onActivity(condition))
+    }
+}

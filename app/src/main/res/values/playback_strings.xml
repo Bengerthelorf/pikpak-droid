@@ -11,17 +11,12 @@
     <string name="video_processing_title">Video quality &amp; motion</string>
     <string name="video_processing_mode">Processing</string>
     <string name="video_target">Target resolution</string>
-    <string name="video_native">Native · power saving</string>
     <string name="video_auto">Automatic · smooth playback</string>
     <string name="video_balanced">Balanced · detail enhancement</string>
     <string name="video_cinema">Quality · live action</string>
     <string name="video_animation">Quality · animation CNN</string>
     <string name="video_window">Fit video window</string>
-    <string name="video_1080">1080p</string>
-    <string name="video_1440">1440p</string>
-    <string name="video_2160">4K (2160p)</string>
     <string name="video_source">Enhance at source size</string>
-    <string name="video_dimensions">Source %1$d × %2$d → Processing %3$d × %4$d</string>
     <string name="playback_upscale_fallback">Video processing could not start. Direct playback has resumed.</string>
     <item type="id" name="playback_quality" />
     <string name="video_none">None</string>
@@ -45,6 +40,7 @@
     <string name="video_frame_multiplier_short" translatable="false">%1$d×</string>
     <string name="video_frame_unsupported">This source plays at its original frame rate.</string>
     <string name="video_frame_compact">Paused in the small window</string>
+    <string name="video_frame_auto_paused">Interpolation paused by automatic quality protection</string>
     <string name="video_frame_at_limit">Current source or display rate limits interpolation</string>
     <string name="video_frame_active">%1$d → %2$d fps</string>
     <string name="video_model_resolution">Model processed %1$d×%2$d → %3$d×%4$d</string>

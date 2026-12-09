@@ -7,6 +7,9 @@ import androidx.appcompat.app.AppCompatDelegate
 
 internal const val APPEARANCE_PREFERENCES = "appearance"
 internal const val APPEARANCE_THEME = "theme"
+internal const val APPEARANCE_STARTUP_PAGE = "startup_page"
+internal const val LIBRARY_NSFW_IN_WATCHING = "library_nsfw_in_watching"
+internal const val LIBRARY_NSFW_EXPANDED_DEFAULT = "library_nsfw_expanded_default"
 internal const val APPEARANCE_THUMBNAILS = "thumbnails"
 internal const val DRIVE_FOLDER_STATS = "folder_stats"
 internal const val APPEARANCE_PREVIEW_CACHE = "preview_cache"
@@ -21,6 +24,9 @@ internal enum class ThemeMode(private val titleResource: Int, val nightMode: Int
 
 internal fun Context.appearancePreferences(): SharedPreferences =
     getSharedPreferences(APPEARANCE_PREFERENCES, Context.MODE_PRIVATE)
+
+internal fun SharedPreferences.startupPage(): Page =
+    if (getString(APPEARANCE_STARTUP_PAGE, null) == Page.Library.name) Page.Library else Page.Files
 
 internal fun SharedPreferences.themeMode(): ThemeMode {
     val saved = getString(APPEARANCE_THEME, null)

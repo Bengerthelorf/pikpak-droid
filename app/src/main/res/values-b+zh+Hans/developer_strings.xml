@@ -15,4 +15,8 @@
     <string name="developer_playback_counters">掉帧 %1$s · %2$s× · 已缓冲 %3$s 秒</string>
     <string name="developer_interpolation_off">补帧关闭</string>
     <string name="developer_interpolation_status">补帧 %1$s · %2$s</string>
+    <string name="developer_fps">%1$s 帧/秒</string>
+    <string name="developer_hertz">%1$s 赫兹</string>
+    <string name="developer_megabits">%1$s 兆比特/秒</string>
+    <string name="developer_kilobits">%1$s 千比特/秒</string>
 </resources>

@@ -16,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -129,15 +130,18 @@ class CachedNameSearchTest {
         val sync: () -> Unit = {},
         val list: (String) -> JSONArray = { JSONArray() },
         val info: (String) -> JSONObject = { error("Unexpected info request for $it") },
+        val readFilteredPage: ((Map<String, Any?>) -> JSONObject?)? = null,
     ) : Gateway {
         val syncs = AtomicInteger()
         val wildcards = AtomicInteger()
         val clears = AtomicInteger()
         override val supportsDriveSearch = true
+        override val supportsFilteredDriveSearch: Boolean get() = readFilteredPage != null
         override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
             "init" -> true
             "info" -> info(args.toMap().getValue("id") as String)
             "drive_search_cached" -> readPage(args.toMap())
+            "drive_search_filtered" -> checkNotNull(readFilteredPage)(args.toMap())
             "drive_search_clear" -> { clears.incrementAndGet(); null }
             "folder_stats_begin", "folder_stats_cancel" -> null
             "folder_index_sync" -> {
@@ -158,6 +162,93 @@ class CachedNameSearchTest {
     private fun nativePage(files: List<CloudFile>, count: Int = files.size, next: Boolean = false,
         seconds: Long = System.currentTimeMillis() / 1_000): JSONObject = JSONObject()
         .put("files", arrayOfFiles(files)).put("count", count).put("has_next", next).put("checked_at", seconds)
+
+    @Test fun filterOnlyQueriesRestartOnAChangedSnapshotAndReportAnUncoveredScope() = runBlocking {
+        val seconds = System.currentTimeMillis() / 1_000
+        val original = "a".repeat(32)
+        val replaced = "b".repeat(32)
+        val first = CloudFile("first", "Clip.MP4", false)
+        val inserted = first.copy(id = "inserted")
+        val bound = Instant.parse("2026-11-25T10:00:00Z")
+        val filters = DriveSearchFilters(
+            types = setOf(FileCategory.Video), minBytes = 0uL, maxBytes = ULong.MAX_VALUE,
+            time = DriveSearchTimeRange(DriveSearchTimeField.Modified, from = bound),
+            scope = DriveSearchDirectory("folder", recursive = true),
+        )
+        val gateway = NativeGateway(
+            readPage = { error("A filtered query must never use the unfiltered operation") },
+            readFilteredPage = read@{ args ->
+                assertEquals("", args["query"])
+                val request = args["filters"] as JSONObject
+                assertEquals("Video", request.getJSONArray("types").getString(0))
+                assertEquals("0", request.getString("min_bytes"))
+                assertEquals(ULong.MAX_VALUE.toString(), request.getString("max_bytes"))
+                assertEquals(bound.toString(), request.getJSONObject("time").getString("from"))
+                val scope = request.getJSONObject("scope")
+                assertTrue(scope.getBoolean("recursive"))
+                if (scope.getString("parent") == "uncovered") return@read null
+                assertEquals("folder", scope.getString("parent"))
+                if (args["after"] == null) {
+                    assertEquals(null, args["snapshot"])
+                    nativePage(listOf(first), 2, next = true, seconds = seconds)
+                        .put("snapshot", original).put("snapshot_changed", false)
+                } else {
+                    assertEquals(first.id, (args["after"] as JSONObject).getString("id"))
+                    assertEquals(original, args["snapshot"])
+                    nativePage(listOf(inserted), 3, next = true, seconds = seconds)
+                        .put("snapshot", replaced).put("snapshot_changed", true)
+                }
+            },
+        )
+        app.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
+        withContext(Dispatchers.Main) {
+            val model = CloudModel(app, api = gateway, transferHistory = history)
+            try {
+                awaitState(model) { model.signedIn && !model.loading }
+                model.searchDrive(filters = filters)
+                awaitState(model) { model.searchStatus?.complete == true && !model.loading }
+                assertEquals(listOf(first.id), model.entries.map(CloudFile::id))
+                model.changeSearchPage(forward = true)
+                awaitState(model) { model.searchStatus?.complete == true && !model.loading }
+                assertEquals(listOf(inserted.id), model.entries.map(CloudFile::id))
+                assertEquals(0, model.searchStatus?.page)
+                assertEquals(3, model.searchStatus?.count)
+                model.setSearchFilters(filters.copy(scope = DriveSearchDirectory("uncovered", recursive = true)))
+                awaitState(model) { model.searchStatus?.failure != null && !model.loading }
+                assertEquals(false, model.searchStatus?.complete)
+                assertTrue(model.entries.isEmpty())
+                assertEquals(1, gateway.syncs.get())
+                assertEquals(0, gateway.wildcards.get())
+            } finally {
+                model.viewModelScope.cancel()
+            }
+        }
+    }
+
+    @Test fun aLegacyCoreCanSearchNamesAfterRejectingFilters() = runBlocking {
+        val file = CloudFile("clip", "Clip.mp4", false)
+        val gateway = NativeGateway(readPage = { args ->
+            assertEquals("Clip", args["query"])
+            nativePage(listOf(file))
+        })
+        app.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
+        withContext(Dispatchers.Main) {
+            val model = CloudModel(app, api = gateway, transferHistory = history)
+            try {
+                awaitState(model) { model.signedIn && !model.loading }
+                model.searchDrive("Clip", DriveSearchFilters(types = setOf(FileCategory.Video)))
+                awaitState(model) { model.searchStatus?.failure != null && !model.loading }
+                assertEquals(false, model.searchStatus?.complete)
+                assertTrue(model.entries.isEmpty())
+                assertEquals(0, gateway.syncs.get())
+                model.setSearchFilters(DriveSearchFilters())
+                awaitState(model) { model.searchStatus?.complete == true && !model.loading }
+                assertEquals(listOf(file.id), model.entries.map(CloudFile::id))
+            } finally {
+                model.viewModelScope.cancel()
+            }
+        }
+    }
 
     @Test fun searchNavigatesToTheRealPathAndRevealsTheMovedFileById() = runBlocking {
         val season = CloudFile("s", "Season", true)

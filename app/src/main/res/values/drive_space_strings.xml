@@ -1,0 +1,13 @@
+<resources>
+    <string name="space_title">Space analysis</string>
+    <string name="space_tree">Folder usage</string>
+    <string name="space_largest">Largest files</string>
+    <string name="space_empty_folders">Empty folders</string>
+    <string name="space_parent">Parent folder</string>
+    <string name="space_covered">Index covers this folder and its descendants.</string>
+    <string name="space_partial">Only the folder total is cached. Refresh the drive index to see its contents.</string>
+    <string name="space_unknown">This folder is outside the cached index. Refresh the drive to build coverage.</string>
+    <string name="space_restarted">The index changed. Showing the first page of the new snapshot.</string>
+    <string name="space_no_results">No matches in this snapshot</string>
+    <string name="space_more">Next page</string>
+</resources>

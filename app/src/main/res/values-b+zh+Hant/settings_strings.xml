@@ -1,4 +1,7 @@
 <resources>
+    <string name="settings_experience_category">使用體驗</string>
+    <string name="settings_privacy_system_category">隱私與系統</string>
+    <string name="settings_storage_backup_category">儲存與備份</string>
     <string name="settings_display">顯示與語言</string>
     <string name="settings_display_summary">主題、應用程式語言、縮圖和側欄</string>
     <string name="settings_playback">播放器</string>
@@ -51,7 +54,6 @@
     <string name="preview_cache_cleanup_failed">部分預覽清理失敗，請稍後重試。</string>
     <string name="preview_cache_cancel">取消</string>
     <string name="preview_cache_save">儲存</string>
-    <string name="workspace_settings_version">版本</string>
     <string name="about_app_title">關於 %1$s</string>
     <string name="about_version">版本 %1$s（%2$d）</string>
     <string name="about_copy_version">複製%1$s</string>
@@ -76,7 +78,7 @@
         <item quantity="other">%1$s · %2$d 個檔案</item>
     </plurals>
     <string name="about_open_link_failed">請安裝瀏覽器以開啟 GitHub。</string>
-    <string name="app_update_category">版本與更新</string>
+    <string name="app_update_category">關於與更新</string>
     <string name="app_update_check">檢查更新</string>
     <string name="app_update_checking">正在檢查更新…</string>
     <string name="app_update_current">已是最新版本 · %1$s</string>
@@ -96,5 +98,6 @@
     <string name="app_update_auto_check">自動檢查更新</string>
     <string name="app_update_auto_check_summary">開啟應用程式時檢查 PikPak-Droid 新版本，每 24 小時最多一次。</string>
     <string name="app_language_title">應用程式語言</string>
+    <string name="workspace_settings_startup_page">啟動頁</string>
     <string name="app_language_system">跟隨系統</string>
 </resources>

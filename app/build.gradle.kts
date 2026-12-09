@@ -43,6 +43,12 @@ require(coreFile.isFile) { "Missing Android core binary: $coreFile" }
 
 val danmakuEnabled = providers.gradleProperty("DANMAKU_ENABLED").orElse("true").get().toBooleanStrict()
 val overlaySources = if (danmakuEnabled) "danmaku" else "noDanmaku"
+val shrinkRelease = providers.gradleProperty("pikpakShrinkRelease").orElse("true").get().toBooleanStrict()
+val qaRelease = providers.gradleProperty("pikpakQaRelease").orElse("false").get().toBooleanStrict()
+val tmdbReadToken = providers.environmentVariable("TMDB_API_READ_TOKEN").orNull.orEmpty().trim()
+require(tmdbReadToken.isEmpty() || Regex("[A-Za-z0-9._~+/=-]{32,4096}").matches(tmdbReadToken)) {
+    "TMDB_API_READ_TOKEN must contain a TMDB read access token without the Bearer prefix"
+}
 
 // CI can supply a pair for a single build. Local builds can reuse a private file outside the checkout.
 fun danDanPlayCredentials(): Pair<String, String> {
@@ -67,8 +73,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.1.5"
+        versionCode = 39
+        versionName = "0.1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {
@@ -79,6 +85,7 @@ android {
         }
         resValue("string", "builtin_core_version", packagedCoreVersion)
         resValue("string", "builtin_core_revision", packagedCoreRevision)
+        resValue("string", "tmdb_app_read_token", tmdbReadToken)
     }
 
     signingConfigs.getByName("debug") {
@@ -88,6 +95,18 @@ android {
         applicationIdSuffix = ".qa"
         versionNameSuffix = "-test"
     }
+    buildTypes.getByName("release") {
+        isMinifyEnabled = shrinkRelease
+        isShrinkResources = shrinkRelease
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        if (qaRelease) {
+            applicationIdSuffix = ".qa.release"
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = true
+            proguardFile("proguard-qa.pro")
+        }
+    }
+    if (qaRelease) testBuildType = "release"
 
     sourceSets.getByName("main") {
         kotlin.srcDir("src/$overlaySources/java")
@@ -96,6 +115,13 @@ android {
     sourceSets.getByName("androidTest").kotlin.srcDir("src/${overlaySources}Test/java")
 
     buildFeatures.resValues = true
+    androidResources {
+        // Retain the app's supported languages and their dependency fallbacks.
+        localeFilters += listOf(
+            "en", "en-rUS", "en-rGB", "en-rAU", "en-rCA", "en-rIN", "en-rPH",
+            "zh", "zh-rCN", "zh-rTW", "zh-rHK", "b+zh+Hans", "b+zh+Hant",
+        )
+    }
     // Preserve the upstream release bytes in the APK, including its published digest.
     packaging.jniLibs.keepDebugSymbols.add("**/libpikpak_android.so")
 

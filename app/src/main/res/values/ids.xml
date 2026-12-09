@@ -1,4 +1,9 @@
 <resources>
+    <item name="library_detail_screen" type="id" />
+    <item name="library_detail_header" type="id" />
+    <item name="library_detail_back" type="id" />
+    <item name="library_detail_more" type="id" />
+    <item name="library_detail_artwork" type="id" />
     <item type="id" name="about_background_action" />
     <item name="selection_file_actions" type="id" />
     <item name="selection_save_share" type="id" />
@@ -6,6 +11,6 @@
     <item name="login_email" type="id" />
     <item name="login_password" type="id" />
     <item name="incoming_description" type="id" />
-    <item name="drawer_stars_chevron" type="id" />
+    <item name="drawer_group_chevron" type="id" />
     <item name="drawer_quota_host" type="id" />
 </resources>

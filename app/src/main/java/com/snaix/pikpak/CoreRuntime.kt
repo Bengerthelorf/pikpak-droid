@@ -20,10 +20,14 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 class DroidApplication : Application() {
+    internal val accounts by lazy { AccountSessions(noBackupFilesDir) }
+    internal val appPrivacy by lazy { AppPrivacy(this) }
+    internal val driveDocuments by lazy { DriveDocumentAccess(this) }
+    internal val playbackDisk by lazy { PlaybackDisk(this) }
     internal val appUpdateChecks by lazy { AppUpdateChecks(appearancePreferences()) }
 
     private val cloudModelDelegate = lazy {
-        CloudModel(this, transferHistory = TransferHistory(this), notifyTransfer = { tab, id, owner ->
+        CloudModel(this, api = CloudApi(this, accounts), transferHistory = TransferHistory(this), notifyTransfer = { tab, id, owner ->
             TransferService.watch(this, tab, id, owner)
         })
     }

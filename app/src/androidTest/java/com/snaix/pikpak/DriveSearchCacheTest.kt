@@ -49,12 +49,29 @@ class DriveSearchCacheTest {
             } while (page.matches.hasNext)
             assertEquals((1..count).map { it.toString().padStart(4, '0') }, seen)
 
+            assertTrue(snapshot.write("owner-b", JSONArray().put(file("b-only")), 100, revision) {})
+            assertEquals(count, reopened.read("owner-a", "match", DrivePresentation(), null) {}?.matches?.count)
             reopened.clear("owner-a")
             assertFalse(snapshot.write("owner-a", files, 43, revision) {})
             assertNull(reopened.read("owner-a", "match", DrivePresentation(), null) {})
+            assertEquals(listOf("b-only"), reopened.read("owner-b", "match", DrivePresentation(), null) {}?.matches?.files?.map(CloudFile::id))
         } finally {
             snapshot.clear()
         }
+    }
+
+    @Test fun legacySnapshotCanBeReadAndClearedOnlyByItsStoredOwner() {
+        val path = File(app.cacheDir, "legacy-drive-search.jsonl")
+        val row = CloudFile.from(file("old")).listingJson()
+        path.writeText("""["owner-a",42,1]""" + "\n$row\n")
+        val cache = DriveSearchCache(path)
+        assertNull(cache.read("owner-b", "match", DrivePresentation(), null) {})
+        assertTrue(cache.write("owner-b", JSONArray().put(file("new")), 100, DriveSearchCache.cleared.value) {})
+        assertEquals(listOf("old"), cache.read("owner-a", "match", DrivePresentation(), null) {}?.matches?.files?.map(CloudFile::id))
+        cache.clear("owner-b")
+        assertTrue(path.exists())
+        cache.clear("owner-a")
+        assertFalse(path.exists())
     }
 
     @Test fun localResultsStayUsableWhileSearchWarmsAndAfterRefreshFails() = runBlocking {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcher_resume">繼續觀看</string>
+    <string name="launcher_folder">PikPak 資料夾</string>
+    <string name="launcher_pin_folder">加入主畫面捷徑</string>
+    <string name="launcher_unavailable">目前帳號無法開啟此捷徑</string>
+    <string name="drive_documents_title">系統檔案選擇器存取</string>
+    <string name="drive_documents_summary">允許透過系統選擇器唯讀存取不超過 32 MiB 的雲端檔案。應用程式鎖定或切換帳號會終止既有存取。</string>
+    <string name="drive_pane_folders">資料夾</string>
+    <string name="drive_pane_drag">拖曳移動 %1$s</string>
+</resources>

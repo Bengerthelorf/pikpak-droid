@@ -1,0 +1,34 @@
+<resources>
+    <string name="audio_background">背景音訊</string>
+    <string name="audio_background_on">繼續在背景播放</string>
+    <string name="audio_background_off">關閉背景播放</string>
+    <string name="audio_background_failed">Android 無法啟動背景音訊。</string>
+    <string name="audio_background_start_playback">請先開始播放。</string>
+    <string name="audio_pause">暫停</string>
+    <string name="audio_play">播放</string>
+    <string name="audio_stop">停止播放</string>
+    <string name="audio_sleep">%1$d 分鐘後暫停</string>
+    <string name="audio_sleep_cancel">取消睡眠定時</string>
+    <string name="skip_title">跳過片頭片尾</string>
+    <string name="skip_intro_start">片頭起點（秒）</string>
+    <string name="skip_intro_end">片頭終點（秒）</string>
+    <string name="skip_outro_start">片尾起點（秒）</string>
+    <string name="skip_outro_end">片尾終點（秒）</string>
+    <string name="skip_intro_done">已跳過片頭</string>
+    <string name="skip_outro_done">已跳過片尾</string>
+    <string name="skip_once">本集不跳過</string>
+    <string name="skip_undo">復原</string>
+    <string name="skip_unavailable">請先在「作品與版本」中確認這個檔案的劇集歸屬。</string>
+    <string name="skip_invalid">依序填入起訖時間，或將兩個值清空以刪除區間。</string>
+    <string name="danmaku_season">綁定整季彈幕</string>
+    <string name="danmaku_season_remove">移除整季綁定</string>
+    <string name="danmaku_season_use">本集恢復整季配對</string>
+    <string name="danmaku_season_consent">僅將你確認的片名傳給 %1$s。配對的集數 ID 會作為本季綁定儲存在裝置上。</string>
+    <string name="danmaku_offset">彈幕偏移（毫秒）</string>
+    <string name="subtitle_second">第二字幕軌</string>
+    <string name="subtitle_second_import">選擇本機 SRT 或 WebVTT</string>
+    <string name="subtitle_second_unsupported">請選擇與主要字幕不同且可讀取的 SRT 或 WebVTT 檔案。</string>
+    <string name="subtitle_second_delay">第二字幕延遲：%1$d 毫秒</string>
+    <string name="subtitle_second_delay_title">第二字幕延遲（毫秒）</string>
+    <string name="subtitle_second_remove">移除第二字幕</string>
+</resources>

@@ -21,7 +21,7 @@
     <string name="ui_cache_previews_now">预载缩略图和封面</string>
     <string name="ui_cache_previews">先更新目录缓存，再保存缩略图和文件夹封面</string>
     <string name="ui_cache_previews_disabled_hint">开启图片缓存后即可预载缩略图和封面</string>
-    <string name="ui_cache_progress_notification">缓存进度通知</string>
+    <string name="ui_app_notifications">应用通知</string>
     <string name="ui_cache_start_failed">暂时无法开始缓存，请重试。</string>
     <string name="ui_calculate_local_gcid">计算本地 GCID</string>
     <string name="ui_calculating_folder_stats">正在统计</string>
@@ -71,7 +71,10 @@
     <string name="ui_core_verification_failed">核心校验失败，当前版本仍可使用。</string>
     <string name="ui_core_verified">核心已验证，将在下次启动时生效。</string>
     <string name="ui_cover_load_failed">无法加载封面项目，请重试。</string>
+    <string name="ui_cover_selected_descendants">包含已选子项</string>
     <string name="ui_cover_selection_count">选择最多 %1$d 项 · 已选 %2$d</string>
+    <string name="ui_cover_selection_limit">最多可选 %1$d 个封面项目。</string>
+    <string name="ui_cover_subitem_replaces_folder">已用此项替换上级文件夹。</string>
     <string name="ui_create">创建</string>
     <string name="ui_create_folder">新建</string>
     <string name="ui_create_share">创建分享</string>
@@ -151,7 +154,6 @@
     <string name="ui_list_view">列表</string>
     <string name="ui_load_failed">加载失败</string>
     <string name="ui_load_subtitle_failed">加载字幕失败。</string>
-    <string name="ui_loading">正在加载</string>
     <string name="ui_loading_details">正在读取详情</string>
     <string name="ui_loading_file_list">正在读取文件列表</string>
     <string name="ui_loading_folder">正在加载文件夹…</string>
@@ -174,16 +176,13 @@
     <string name="ui_move_to">移动到…</string>
     <string name="ui_move_to_trash">移到回收站</string>
     <string name="ui_move_to_trash_confirm">将这 %1$d 项移到回收站？</string>
-    <string name="ui_moved_to_trash">已移到回收站</string>
     <string name="ui_moving_to_trash">正在移到回收站</string>
     <string name="ui_name">名称</string>
-    <string name="ui_name_updated">名称已更新</string>
     <string name="ui_new_cloud_download">新建云下载</string>
     <string name="ui_new_folder">新建文件夹</string>
     <string name="ui_no_child_folders">此位置没有子文件夹。</string>
     <string name="ui_no_cloud_downloads">还没有云下载任务</string>
     <string name="ui_no_cover_candidates">此文件夹没有可用于封面的项目。</string>
-    <string name="ui_no_daily_limit">无每日上限</string>
     <string name="ui_no_device_downloads">还没有本机下载</string>
     <string name="ui_no_download_link">此文件暂时没有可用下载链接。</string>
     <string name="ui_no_favorites">还没有收藏</string>

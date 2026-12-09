@@ -1,0 +1,58 @@
+<resources>
+    <string name="library_title">Media library</string>
+    <string name="library_sources">Library folders</string>
+    <string name="library_add">Add folder</string>
+    <string name="library_add_destination">Add to media library</string>
+    <string name="library_use_this_folder">Add this folder</string>
+    <string name="library_source_pending">Awaiting first scan</string>
+    <plurals name="library_source_video_count">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <string name="library_added">Added to the media library</string>
+    <string name="library_intro">Choose the folders and subfolders you want to include.</string>
+    <string name="library_follow">Follow this folder</string>
+    <string name="library_unfollow">Turn off updates</string>
+    <string name="library_follow_description">The first complete scan sets a baseline. Later updates can send a notification.</string>
+    <string name="library_follow_on">Following</string>
+    <string name="library_remove">Remove folder from library</string>
+    <string name="library_remove_source_confirmation">Stop including videos from “%1$s” in this media library?</string>
+    <string name="library_remove_source_action">Remove</string>
+    <string name="library_recently_watched">Recently watched</string>
+    <string name="library_genres">Genres</string>
+    <string name="library_browse_all">See all</string>
+    <string name="library_browse_section">Browse %1$s</string>
+    <string name="library_sort_added">Date added</string>
+    <string name="library_sort_year">Release year</string>
+    <string name="library_sort_rating">TMDB rating</string>
+    <string name="library_sort_title">Title</string>
+    <string name="library_show_all_works">Show all titles</string>
+    <string name="library_filter">Filter library</string>
+    <string name="library_category">Category</string>
+    <string name="library_all">All titles</string>
+    <string name="library_films">Films</string>
+    <string name="library_series">Series</string>
+    <string name="library_anime">Anime</string>
+    <string name="library_unclassified">Unclassified</string>
+    <string name="library_color">Color label</string>
+    <string name="library_annotation">Label and note</string>
+    <string name="library_note">Private note on this device</string>
+    <string name="library_any_label">Any label</string>
+    <string name="library_no_label">No label</string>
+    <string name="library_red">Red</string>
+    <string name="library_orange">Orange</string>
+    <string name="library_green">Green</string>
+    <string name="library_blue">Blue</string>
+    <string name="library_purple">Purple</string>
+    <string name="library_empty">No videos match</string>
+    <string name="library_partial">Scan incomplete. Showing the last complete results.</string>
+    <string name="library_updates">Media library updates</string>
+    <plurals name="library_versions">
+        <item quantity="one">%1$d version</item>
+        <item quantity="other">%1$d versions</item>
+    </plurals>
+    <plurals name="library_new_files">
+        <item quantity="one">%1$d new video</item>
+        <item quantity="other">%1$d new videos</item>
+    </plurals>
+</resources>

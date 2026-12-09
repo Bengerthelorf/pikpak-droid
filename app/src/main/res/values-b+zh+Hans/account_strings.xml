@@ -1,0 +1,8 @@
+<resources>
+    <string name="account_switch">切换账号</string>
+    <string name="account_add">添加账号</string>
+    <string name="account_existing">已有账号</string>
+    <string name="account_active">%1$s（当前）</string>
+    <string name="model_account_switching">正在切换账号…</string>
+    <string name="account_sign_in_again">此账号的会话已失效。请选择「添加账号」重新登录。</string>
+</resources>

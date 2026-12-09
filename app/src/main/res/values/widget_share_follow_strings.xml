@@ -1,0 +1,25 @@
+<resources>
+    <string name="widget_sections_title">Show Continue Watching on the home screen</string>
+    <string name="widget_sections_summary">Show titles, artwork and playback progress in the Continue Watching widget.</string>
+    <string name="widget_configure">Allow viewing details in Settings</string>
+    <string name="widget_no_resume">Nothing to continue watching</string>
+    <string name="widget_resume_title">Resume %1$s</string>
+    <string name="widget_open_app">Open PikPak Droid</string>
+    <string name="widget_unlock">Open the app to unlock</string>
+    <string name="follow_share_title">Follow share updates</string>
+    <string name="follow_share_action">Follow this share folder</string>
+    <string name="follow_share_confirm">Check this share folder and its subfolders for new files and send a notification when they change.</string>
+    <string name="follow_share_added">Share folder followed</string>
+    <string name="follow_share_list">Followed shares</string>
+    <string name="follow_share_root">Share ending in %1$s</string>
+    <string name="follow_share_limit">You can follow up to 12 share folders.</string>
+    <string name="follow_share_empty">Open a share folder and choose Follow this share folder.</string>
+    <string name="follow_share_waiting">Waiting for a full scan</string>
+    <string name="follow_share_current">Last scan complete</string>
+    <string name="follow_share_unavailable">Share or folder unavailable. Check for expiration, revocation or a changed access code.</string>
+    <string name="follow_share_incomplete">Could not complete the scan. The last verified results were kept.</string>
+    <string name="follow_share_remove">Unfollow</string>
+    <string name="follow_share_refresh">Check for updates</string>
+    <string name="follow_share_notification">A followed share has new files</string>
+    <plurals name="follow_share_new_files"><item quantity="one">%1$d new file</item><item quantity="other">%1$d new files</item></plurals>
+</resources>

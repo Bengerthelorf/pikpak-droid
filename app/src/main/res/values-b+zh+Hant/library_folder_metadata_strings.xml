@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_metadata_loading_match">正在載入影片資料…</string>
+    <string name="library_metadata_folders">目錄配對</string>
+    <string name="library_metadata_folders_summary">為每個影視目錄設定自動配對與資料來源順序</string>
+    <string name="library_metadata_folder_policy">目錄配對設定</string>
+    <string name="library_metadata_folders_loading">正在讀取影視目錄…</string>
+    <string name="library_metadata_folders_locked">解鎖應用程式後即可查看影視目錄</string>
+    <string name="library_metadata_folders_account">登入後即可設定目前帳戶的影視目錄</string>
+    <string name="library_metadata_folders_empty">在影視庫新增目錄後即可在這裡設定</string>
+    <string name="library_metadata_folders_unavailable">無法讀取影視目錄</string>
+    <string name="library_metadata_folders_retry">重試</string>
+    <string name="library_metadata_folder_unavailable">目前帳戶無法存取此影視目錄</string>
+    <string name="library_metadata_folder_save_failed">無法儲存目錄設定</string>
+    <string name="library_metadata_automatic">自動配對</string>
+    <string name="library_metadata_automatic_summary">瀏覽影視庫時自動查找影片資料。</string>
+    <string name="library_metadata_automatic_on">自動配對已開啟</string>
+    <string name="library_metadata_automatic_off">自動配對已關閉</string>
+    <string name="library_metadata_metatube_disabled">在「資料來源」中啟用成人影片資料後，即可使用 MetaTube。</string>
+    <string name="library_metadata_metatube_not_configured">在「資料來源」中設定 MetaTube 服務後，即可在這裡使用。</string>
+    <string name="library_metadata_tmdb">TMDB</string>
+    <string name="library_metadata_metatube">MetaTube</string>
+    <string name="library_metadata_add_sources">新增來源</string>
+    <string name="library_metadata_move_source">調整 %1$s 順序</string>
+    <string name="library_metadata_delete_source">移除 %1$s</string>
+    <string name="library_metadata_move_source_up">上移</string>
+    <string name="library_metadata_move_source_down">下移</string>
+</resources>

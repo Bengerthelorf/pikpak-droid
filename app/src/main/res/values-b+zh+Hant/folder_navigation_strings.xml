@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="folder_shortcuts">快速資料夾</string>
+    <string name="folder_shortcuts_unavailable">無法讀取此帳號的本機資料夾捷徑。</string>
+    <string name="folder_shortcut_unavailable">此資料夾已失效。</string>
+    <string name="folder_target_search">搜尋目標資料夾</string>
+    <string name="folder_recent_targets">最近使用的目標資料夾</string>
+    <string name="folder_target_browse">瀏覽資料夾</string>
+    <string name="folder_target_enter_name">輸入資料夾名稱以查找目標。</string>
+    <string name="folder_target_local_only">正在搜尋目前資料夾。整個雲端硬碟的目錄索引無法使用。</string>
+    <string name="folder_target_check_parent">上層資料夾 ID %1$s · 開啟後核對路徑</string>
+    <string name="folder_target_check_path">開啟後核對資料夾路徑</string>
+    <string name="folder_target_row">%1$s\n%2$s</string>
+    <string name="folder_target_invalid">無法使用這個資料夾作為目標。</string>
+    <string name="folder_target_changed">資料夾路徑已變更，請重新選擇目標。</string>
+</resources>

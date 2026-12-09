@@ -31,9 +31,11 @@ jobs:
           ONEUI_MAVEN_TOKEN: ${{ github.token }}
           DANDANPLAY_APP_ID: ${{ secrets.DANDANPLAY_APP_ID }}
           DANDANPLAY_APP_SECRET: ${{ secrets.DANDANPLAY_APP_SECRET }}
+          TMDB_API_READ_TOKEN: ${{ secrets.TMDB_API_READ_TOKEN }}
         run: |
           : "${DANDANPLAY_APP_ID:?Missing DANDANPLAY_APP_ID}"
           : "${DANDANPLAY_APP_SECRET:?Missing DANDANPLAY_APP_SECRET}"
+          : "${TMDB_API_READ_TOKEN:?Missing TMDB_API_READ_TOKEN}"
           ./gradlew --no-daemon --no-build-cache :app:assembleRelease
           mkdir dist
           cp app/build/outputs/apk/release/app-release-unsigned.apk dist/PikPak-Droid-arm64-unsigned.apk

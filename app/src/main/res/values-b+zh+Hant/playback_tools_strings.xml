@@ -1,0 +1,31 @@
+<resources>
+    <string name="playback_marks">書籤與 A–B 循環</string>
+    <string name="playback_bookmark_add">將 %1$s 加為書籤</string>
+    <string name="playback_bookmark_at">%1$s 的書籤</string>
+    <string name="playback_bookmark_jump">跳至書籤</string>
+    <string name="playback_bookmark_remove">移除書籤</string>
+    <string name="playback_loop_a">將 A 設為目前位置 · %1$s</string>
+    <string name="playback_loop_b">將 B 設為目前位置 · %1$s</string>
+    <string name="playback_loop_none">未設定</string>
+    <string name="playback_loop_on">循環 %1$s–%2$s</string>
+    <string name="playback_loop_off">停止循環</string>
+    <string name="playback_loop_clear">清除 A 和 B</string>
+    <string name="playback_loop_invalid">A 必須比 B 至少早 0.25 秒，兩點都要在影片範圍內。</string>
+    <string name="playback_export">截圖與片段匯出</string>
+    <string name="playback_export_photo">儲存 JPEG 截圖</string>
+    <string name="playback_export_clip">匯出 MP4 片段</string>
+    <string name="playback_export_start">開始時間（秒）</string>
+    <string name="playback_export_end">結束時間（秒）</string>
+    <string name="playback_export_check">核對實際邊界</string>
+    <string name="playback_export_interval_desc">請輸入最多 60 秒的區間。匯出會對齊至影片關鍵影格。</string>
+    <string name="playback_export_photo_desc">JPEG · 取最接近 %1$s 秒的原始畫面，不含字幕、彈幕或畫質效果。</string>
+    <string name="playback_export_clip_desc">MP4 · 實際範圍 %1$s–%2$s 秒。保留 H.264 影片與第一條 AAC 音軌（如有），不含字幕、彈幕或畫質效果。</string>
+    <string name="playback_export_folder">選擇本機儲存資料夾</string>
+    <string name="playback_export_space">預估佔用 %1$s · 可用 %2$s</string>
+    <string name="playback_export_space_unknown">預估佔用 %1$s · 可用容量未知</string>
+    <string name="playback_export_working">正在處理本機影片…</string>
+    <string name="playback_export_saved">已儲存至所選資料夾</string>
+    <string name="playback_export_failed">無法儲存匯出檔案</string>
+    <string name="playback_export_bad_interval">請選擇影片內的區間，對齊關鍵影格後須在 60 秒內。</string>
+    <string name="playback_export_unavailable">匯出需要可讀取、未受保護的本機影片，並要求 Android 10 或更新版本。</string>
+</resources>

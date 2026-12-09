@@ -1,0 +1,53 @@
+<resources>
+    <string name="library_title">影視庫</string>
+    <string name="library_sources">影視目錄</string>
+    <string name="library_add">新增目錄</string>
+    <string name="library_add_destination">加入影視庫</string>
+    <string name="library_use_this_folder">新增此目錄</string>
+    <string name="library_source_pending">等候首次掃描</string>
+    <plurals name="library_source_video_count"><item quantity="other">%d 部影片</item></plurals>
+    <string name="library_added">已加入影視庫</string>
+    <string name="library_intro">選擇要收錄的目錄及其子目錄。</string>
+    <string name="library_follow">追更此目錄</string>
+    <string name="library_unfollow">關閉追更提醒</string>
+    <string name="library_follow_description">首次完整掃描只建立基線，之後有新影片時傳送通知。</string>
+    <string name="library_follow_on">追更已開啟</string>
+    <string name="library_remove">從影視庫移除目錄</string>
+    <string name="library_remove_source_confirmation">要停止將「%1$s」中的影片納入影視庫嗎？</string>
+    <string name="library_remove_source_action">移除</string>
+    <string name="library_recently_watched">最近觀看</string>
+    <string name="library_genres">類型</string>
+    <string name="library_browse_all">查看全部</string>
+    <string name="library_browse_section">瀏覽%1$s</string>
+    <string name="library_sort_added">新增時間</string>
+    <string name="library_sort_year">發行年份</string>
+    <string name="library_sort_rating">TMDB 評分</string>
+    <string name="library_sort_title">片名</string>
+    <string name="library_show_all_works">顯示全部作品</string>
+    <string name="library_filter">篩選影視庫</string>
+    <string name="library_category">分類</string>
+    <string name="library_all">全部作品</string>
+    <string name="library_films">電影</string>
+    <string name="library_series">劇集</string>
+    <string name="library_anime">番劇</string>
+    <string name="library_unclassified">未分類</string>
+    <string name="library_color">顏色標籤</string>
+    <string name="library_annotation">標籤與備註</string>
+    <string name="library_note">本機備註</string>
+    <string name="library_any_label">所有標籤</string>
+    <string name="library_no_label">無標籤</string>
+    <string name="library_red">紅色</string>
+    <string name="library_orange">橙色</string>
+    <string name="library_green">綠色</string>
+    <string name="library_blue">藍色</string>
+    <string name="library_purple">紫色</string>
+    <string name="library_empty">沒有符合條件的影片</string>
+    <string name="library_partial">掃描未完成，顯示上次完整結果。</string>
+    <string name="library_updates">影視庫更新</string>
+    <plurals name="library_versions">
+        <item quantity="other">%1$d 個版本</item>
+    </plurals>
+    <plurals name="library_new_files">
+        <item quantity="other">新增 %1$d 個影片</item>
+    </plurals>
+</resources>

@@ -24,6 +24,22 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
         post(refreshAppearance)
     }
     private val redraw = Runnable { invalidate() }
+    var offset = 0
+        set(value) {
+            field = value
+            invalidate()
+        }
+    private var topReserve = 0
+    private var bottomReserve = 0
+
+    fun captionSpace(top: Int, bottom: Int) {
+        if (top == topReserve && bottom == bottomReserve) return
+        topReserve = top
+        bottomReserve = bottom
+        arrange(force = true)
+        invalidate()
+    }
+
     var comments = emptyList<DanmakuComment>()
         private set
     private var lanes = emptyList<List<DanmakuComment>>()
@@ -58,7 +74,8 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
 
     private fun arrange(force: Boolean = false) {
         val maxLanes = (appearance.area * 7 + 27) / 55
-        val count = (height * (appearance.area / 100f) / rowHeight).toInt().coerceIn(1, maxLanes)
+        val available = (height - topReserve - bottomReserve).coerceAtLeast(0)
+        val count = (available * (appearance.area / 100f) / rowHeight).toInt().coerceIn(1, maxLanes)
         if (!force && lanes.size == count) return
         val rows = List(count) { mutableListOf<DanmakuComment>() }
         for (item in comments) {
@@ -100,7 +117,7 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
         removeCallbacks(redraw)
         var nextChange = Long.MAX_VALUE
         var scrolling = false
-        val now = player.currentPosition
+        val now = player.currentPosition - offset
         lanes.forEachIndexed { index, lane ->
             val result = lane.binarySearchBy(now) { it.timeMs }
             val current = if (result >= 0) result else -result - 2
@@ -113,8 +130,9 @@ internal class DanmakuOverlay(context: Context, private val player: Player) : Vi
             val textWidth = paint.measureText(item.text)
             val x = if (item.mode == 1) width - (width + textWidth) * age.toFloat() / duration
                 else (width - textWidth) / 2
-            val y = if (item.mode == 4) height - (lanes.lastIndex - index) * rowHeight - rowHeight / 2
-                else (index + 1) * rowHeight
+            val y = if (item.mode == 4) height - bottomReserve - (lanes.lastIndex - index) * rowHeight - rowHeight / 2
+                else topReserve + (index + 1) * rowHeight
+            if (y > height - bottomReserve || y < topReserve) return@forEachIndexed
             paint.color = item.color
             paint.alpha = Color.alpha(item.color) * appearance.opacity / 100
             canvas.drawText(item.text, x, y, paint)

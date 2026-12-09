@@ -31,7 +31,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import javax.net.ssl.HttpsURLConnection
 
-internal data class PreviewFile(val file: CloudFile, val canRefreshLink: Boolean)
+internal data class PreviewFile(val file: CloudFile, val canRefreshLink: Boolean, val fetchMissing: Boolean = false)
 
 internal fun CloudFile.previewDiskKey(kind: String) = "$kind\u0000$id\u0000$modified\u0000$created\u0000$bytes"
 
@@ -40,6 +40,7 @@ internal class CloudPreviews(
     private val elapsedMillis: () -> Long = SystemClock::elapsedRealtime,
     private val disk: PreviewDiskCache? = null,
     private val allowOriginalImage: Boolean = true,
+    private val captureAccount: (() -> AccountSession?)? = null,
     private val readLinks: suspend (String) -> JSONObject?,
 ) {
     private val thumbnailSlots = Semaphore(3)
@@ -59,6 +60,8 @@ internal class CloudPreviews(
         if (source.file.folder || (source.file.thumbnail == null && !fetchMissing) ||
             (disk != null && generation != disk.generation)
         ) return null
+        val stamp = captureAccount?.let { AccountSessions.captureRequestSession(it) }
+        if (captureAccount != null && stamp == null) return null
         val revision = synchronized(thumbnails) {
             cachedThumbnail(source)?.let { return it.bitmap }
             memoryRevision
@@ -66,7 +69,7 @@ internal class CloudPreviews(
         val owner = disk?.account()
         val key = source.file.previewDiskKey("thumbnail")
         fun remember(bitmap: Bitmap?): Bitmap? = synchronized(thumbnails) {
-            if (memoryRevision != revision || (disk != null && disk.generation != generation) ||
+            if (captureAccount?.invoke() != stamp || memoryRevision != revision || (disk != null && disk.generation != generation) ||
                 (owner != null && disk.account() != owner)) return@synchronized null
             thumbnails.put(source, CachedThumbnail(bitmap, elapsedMillis()))
             bitmap
@@ -76,11 +79,11 @@ internal class CloudPreviews(
             if (cached != null) return remember(cached)
         }
         return thumbnailSlots.withPermit {
-            if ((disk != null && generation != disk.generation) ||
+            if (captureAccount?.invoke() != stamp || (disk != null && generation != disk.generation) ||
                 synchronized(thumbnails) { memoryRevision != revision }) return@withPermit null
             cachedThumbnail(source)?.let { return@withPermit it.bitmap }
-            val bitmap = findImage(source, maxSide = 192, preferOriginal = false)
-            if (bitmap != null && disk != null && owner != null) {
+            val bitmap = withContext(AccountSessions.bind(stamp)) { findImage(source, maxSide = 192, preferOriginal = false) }
+            if (bitmap != null && disk != null && owner != null && captureAccount?.invoke() == stamp) {
                 withContext(Dispatchers.IO) { disk.write(key, bitmap, owner, generation) }
             }
             remember(bitmap)
@@ -89,10 +92,16 @@ internal class CloudPreviews(
 
     suspend fun preview(source: PreviewFile, preferOriginal: Boolean = false): Bitmap? {
         if (source.file.folder) return null
+        val stamp = captureAccount?.let { AccountSessions.captureRequestSession(it) }
+        if (captureAccount != null && stamp == null) return null
         val kind = if (preferOriginal) "image" else "preview"
         val generation = disk?.generation ?: 0L
-        return withDisk(source, kind, generation) { findImage(source, maxSide = 1440, preferOriginal = preferOriginal) }
-            ?: cachedThumbnail(source)?.bitmap
+        return withDisk(source, kind, generation) {
+            withContext(AccountSessions.bind(stamp)) {
+                findImage(source, maxSide = 1440, preferOriginal = preferOriginal).takeIf { captureAccount?.invoke() == stamp }
+            }
+        }.takeIf { captureAccount?.invoke() == stamp }
+            ?: cachedThumbnail(source)?.bitmap?.takeIf { captureAccount?.invoke() == stamp }
     }
 
     fun clearMemory() = synchronized(thumbnails) {
@@ -226,7 +235,13 @@ internal class FileThumbnailView(
     private var placeholder: Drawable? = null
     private var readyBitmap: Bitmap? = null
     private var bitmap: Bitmap? = null
+    private var fillFrame = false
     private var job: Job? = null
+    private var startScheduled = false
+    private val startAfterLayout = Runnable {
+        startScheduled = false
+        loadIfAttached()
+    }
     private val thumbnailOutline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
             outline.setRoundRect(0, 0, view.width, view.height, context.dp(8).toFloat())
@@ -244,7 +259,9 @@ internal class FileThumbnailView(
         scope: CoroutineScope,
         placeholder: Drawable?,
         readyBitmap: Bitmap? = null,
+        fillFrame: Boolean = false,
     ) {
+        this.fillFrame = fillFrame
         if (this.source != source || this.loader !== loader || this.readyBitmap !== readyBitmap) {
             job?.cancel()
             job = null
@@ -256,10 +273,11 @@ internal class FileThumbnailView(
         this.scope = scope
         this.placeholder = placeholder
         drawImage(loading = job?.isActive == true)
-        loadIfVisible()
+        scheduleLoad()
     }
 
     fun recycle() {
+        cancelScheduledLoad()
         job?.cancel()
         job = null
         readyBitmap = null
@@ -273,17 +291,39 @@ internal class FileThumbnailView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        loadIfVisible()
+        scheduleLoad()
     }
 
     override fun onDetachedFromWindow() {
+        cancelScheduledLoad()
         job?.cancel()
         job = null
         drawImage()
         super.onDetachedFromWindow()
     }
 
-    private fun loadIfVisible() {
+    private fun scheduleLoad() {
+        val request = source ?: return
+        val previews = loader ?: return
+        if (!isAttachedToWindow || bitmap != null || job?.isActive == true || startScheduled) return
+        previews.cachedThumbnail(request)?.let { cached ->
+            bitmap = cached.bitmap
+            drawImage()
+            return
+        }
+        // Allow the row's first layout to finish before handing work to IO.
+        // Rows recycled during a fling cancel here before joining the fetch queue.
+        startScheduled = true
+        postOnAnimation(startAfterLayout)
+    }
+
+    private fun cancelScheduledLoad() {
+        if (!startScheduled) return
+        removeCallbacks(startAfterLayout)
+        startScheduled = false
+    }
+
+    private fun loadIfAttached() {
         val request = source ?: return
         val previews = loader ?: return
         val thumbnailScope = scope ?: return
@@ -295,7 +335,7 @@ internal class FileThumbnailView(
         }
         drawImage(loading = true)
         job = thumbnailScope.launch {
-            val picture = previews.thumbnail(request)
+            val picture = previews.thumbnail(request, fetchMissing = request.fetchMissing)
             if (source == request && loader === previews) {
                 bitmap = picture
                 drawImage()
@@ -308,7 +348,8 @@ internal class FileThumbnailView(
         indicator.showWhen(loading)
         image.showWhen(!loading && (picture != null || placeholder != null))
         if (picture == null) image.setImageDrawable(placeholder) else image.setImageBitmap(picture)
-        val size = context.dp(if (picture == null) symbolSize else previewSize)
+        val size = if (picture != null && fillFrame) LayoutParams.MATCH_PARENT
+            else context.dp(if (picture == null) symbolSize else previewSize)
         val params = image.layoutParams
         if (params.width != size) {
             params.width = size

@@ -1,5 +1,6 @@
 package com.snaix.pikpak
 
+import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -99,5 +101,28 @@ class DeviceSignInStoreTest {
         assertFalse(reopen().hasSavedPassword())
         store.save("fixture@example.test", "restored")
         assertTrue(reopen().takeForRetry()?.password == "restored")
+    }
+
+    @Test fun aMigratedSessionWithoutVerifiedScopeDoesNotReadOrClearLegacyPassword() {
+        val directory = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "qa-legacy-password-").toFile()
+        val fixture = object : ContextWrapper(context) {
+            override fun getNoBackupFilesDir() = directory
+            override fun getPackageName() = "${context.packageName}.${directory.name}"
+        }
+        val id = UUID.randomUUID().toString()
+        val legacy = DeviceSignInStore(fixture)
+        val ambiguous = DeviceSignInStore.forAccount(fixture, AccountProfile(id, null, id, legacy = true))
+        try {
+            legacy.save("old@example.test", "old-fixture-password")
+            assertFalse(ambiguous.hasSavedPassword())
+            ambiguous.save("new@example.test", "new-fixture-password")
+            ambiguous.clear()
+            assertTrue(legacy.hasSavedPassword())
+            assertEquals("old@example.test", legacy.takeForRetry()?.email)
+        } finally {
+            ambiguous.clear()
+            legacy.clear()
+            directory.deleteRecursively()
+        }
     }
 }

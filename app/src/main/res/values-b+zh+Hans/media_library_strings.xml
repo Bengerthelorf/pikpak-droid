@@ -1,0 +1,53 @@
+<resources>
+    <string name="library_title">影视库</string>
+    <string name="library_sources">影视目录</string>
+    <string name="library_add">添加目录</string>
+    <string name="library_add_destination">加入影视库</string>
+    <string name="library_use_this_folder">添加此目录</string>
+    <string name="library_source_pending">等待首次扫描</string>
+    <plurals name="library_source_video_count"><item quantity="other">%d 个视频</item></plurals>
+    <string name="library_added">已加入影视库</string>
+    <string name="library_intro">选择要收录的目录及其子目录。</string>
+    <string name="library_follow">追更此目录</string>
+    <string name="library_unfollow">关闭追更提醒</string>
+    <string name="library_follow_description">首次完整扫描只建立基线，之后有新视频时发送提醒。</string>
+    <string name="library_follow_on">追更已开启</string>
+    <string name="library_remove">从影视库移除目录</string>
+    <string name="library_remove_source_confirmation">要停止将「%1$s」中的视频纳入影视库吗？</string>
+    <string name="library_remove_source_action">移除</string>
+    <string name="library_recently_watched">最近观看</string>
+    <string name="library_genres">类型</string>
+    <string name="library_browse_all">查看全部</string>
+    <string name="library_browse_section">浏览%1$s</string>
+    <string name="library_sort_added">添加时间</string>
+    <string name="library_sort_year">发行年份</string>
+    <string name="library_sort_rating">TMDB 评分</string>
+    <string name="library_sort_title">片名</string>
+    <string name="library_show_all_works">显示全部作品</string>
+    <string name="library_filter">筛选影视库</string>
+    <string name="library_category">分类</string>
+    <string name="library_all">全部作品</string>
+    <string name="library_films">电影</string>
+    <string name="library_series">剧集</string>
+    <string name="library_anime">番剧</string>
+    <string name="library_unclassified">未分类</string>
+    <string name="library_color">颜色标签</string>
+    <string name="library_annotation">标签与备注</string>
+    <string name="library_note">本机备注</string>
+    <string name="library_any_label">所有标签</string>
+    <string name="library_no_label">无标签</string>
+    <string name="library_red">红色</string>
+    <string name="library_orange">橙色</string>
+    <string name="library_green">绿色</string>
+    <string name="library_blue">蓝色</string>
+    <string name="library_purple">紫色</string>
+    <string name="library_empty">没有符合条件的视频</string>
+    <string name="library_partial">扫描未完成，显示上次完整结果。</string>
+    <string name="library_updates">影视库更新</string>
+    <plurals name="library_versions">
+        <item quantity="other">%1$d 个版本</item>
+    </plurals>
+    <plurals name="library_new_files">
+        <item quantity="other">新增 %1$d 个视频</item>
+    </plurals>
+</resources>

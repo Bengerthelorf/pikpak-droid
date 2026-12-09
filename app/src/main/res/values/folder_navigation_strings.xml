@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="folder_shortcuts">Quick folders</string>
+    <string name="folder_shortcuts_unavailable">Could not access local folder shortcuts for this account.</string>
+    <string name="folder_shortcut_unavailable">This folder is no longer available.</string>
+    <string name="folder_target_search">Find folders</string>
+    <string name="folder_recent_targets">Recent destinations</string>
+    <string name="folder_target_browse">Browse folders</string>
+    <string name="folder_target_enter_name">Enter a folder name to find a destination.</string>
+    <string name="folder_target_local_only">Searching the current folder. The full-drive folder index is unavailable.</string>
+    <string name="folder_target_check_parent">Parent ID %1$s · Open to verify the path</string>
+    <string name="folder_target_check_path">Open to verify the folder path</string>
+    <string name="folder_target_row">%1$s\n%2$s</string>
+    <string name="folder_target_invalid">This folder cannot be used as the destination.</string>
+    <string name="folder_target_changed">The folder path changed. Select the destination again.</string>
+</resources>

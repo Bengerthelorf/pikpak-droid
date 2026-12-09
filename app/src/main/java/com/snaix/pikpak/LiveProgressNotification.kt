@@ -14,13 +14,13 @@ internal enum class ProgressAppearance(val icon: Int, val color: Int, val tracke
 }
 
 internal fun Notification.Builder.buildLiveProgress(
-    context: Context, appearance: ProgressAppearance, done: Int, total: Int?, chip: String,
+    context: Context, appearance: ProgressAppearance, done: Int, total: Int?, chip: String, promote: Boolean = true,
 ): Notification {
     val accent = context.getColor(appearance.color)
     setSmallIcon(appearance.icon)
     setColor(accent)
     if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-    if (Build.VERSION.SDK_INT >= 36) {
+    if (Build.VERSION.SDK_INT >= 36 && promote) {
         val style = Notification.ProgressStyle()
         if (total == null) style.setProgressIndeterminate(true)
         else {
@@ -35,6 +35,6 @@ internal fun Notification.Builder.buildLiveProgress(
 
     val notification = build()
     // The initial Android 16 release used an earlier promotion rule that required colorization.
-    return if (Build.VERSION.SDK_INT == 36 && !notification.hasPromotableCharacteristics()) setColorized(true).build()
+    return if (Build.VERSION.SDK_INT == 36 && promote && !notification.hasPromotableCharacteristics()) setColorized(true).build()
     else notification
 }

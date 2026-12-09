@@ -59,18 +59,14 @@ internal fun readDanmakuXml(input: InputStream): List<DanmakuComment> {
 internal data class DanmakuQuery(val title: String, val episode: String = "")
 
 internal fun danmakuSearchQuery(fileName: String): DanmakuQuery {
-    val stem = fileName.substringBeforeLast('.').replace('.', ' ').replace('_', ' ')
-    val withoutGroup = stem.replaceFirst(Regex("""^\s*\[[^\]]+]\s*(?=\S)"""), "")
-    val episode = Regex("""(?i)(?:\bS\d{1,2}E|\bEP?\s*|[-–]\s*|第\s*)(\d{1,3})(?=\b|集|話|话)""").find(withoutGroup)
-    val title = if (episode == null) withoutGroup.substringBefore('[')
-        .split(Regex("""(?i)\s+(?=(?:19\d{2}|20\d{2}|\d{3,4}p|WEB[- ]?DL|BluRay)\b)"""), 2).first()
-        else withoutGroup.take(episode.range.first)
-    val text = title.trim(' ', '-', '–').ifEmpty { stem }
-    val number = episode?.groupValues?.get(1)?.toIntOrNull()
-    return DanmakuQuery(text, number?.toString().orEmpty())
+    val parsed = parseScreenTitle(fileName)
+    val episode = parsed.part?.takeUnless { it.kind == ScreenKind.Collection }?.episode
+    return DanmakuQuery(parsed.title, episode?.toString().orEmpty())
 }
 
-internal data class DanmakuEpisode(val id: Long, val label: String)
+internal data class DanmakuEpisode(
+    val id: Long, val label: String, val animeId: Long = 0, val seriesTitle: String = "", val episodeTitle: String = "",
+)
 internal data class DanmakuMatches(val episodes: List<DanmakuEpisode>, val hasMore: Boolean)
 
 internal fun readDanmakuMatches(body: JSONObject): DanmakuMatches {
@@ -79,7 +75,11 @@ internal fun readDanmakuMatches(body: JSONObject): DanmakuMatches {
         anime.optJSONArray("episodes").objects().mapNotNull { episode ->
             val id = episode.optLong("episodeId")
             if (id <= 0 || title.isBlank()) null
-            else DanmakuEpisode(id, listOf(title, episode.optString("episodeTitle")).filter(String::isNotBlank).joinToString(" · "))
+            else {
+                val episodeTitle = episode.optString("episodeTitle")
+                DanmakuEpisode(id, listOf(title, episodeTitle).filter(String::isNotBlank).joinToString(" · "),
+                    anime.optLong("animeId"), title, episodeTitle)
+            }
         }
     }
     return DanmakuMatches(episodes, body.optBoolean("hasMore"))
@@ -146,15 +146,19 @@ internal class DanDanPlay(
         return request("/api/v2/search/episodes", query, ::readDanmakuMatches)
     }
 
-    fun comments(episodeId: Long): List<DanmakuComment> {
+    fun comments(episodeId: Long, cacheOnly: Boolean = false): List<DanmakuComment> {
         require(episodeId > 0)
-        return request("/api/v2/comment/$episodeId", "withRelated=true", ::readDanmakuComments)
+        val path = "/api/v2/comment/$episodeId"
+        val query = "withRelated=true"
+        return if (cacheOnly) cache.cached(cacheService(), path, query, ::readDanmakuComments).orEmpty()
+        else request(path, query, ::readDanmakuComments)
     }
+
+    private fun cacheService() = digestKey(origin.toExternalForm(), appId)
 
     private fun <T> request(path: String, query: String, parse: (JSONObject) -> T): T {
         check(configured)
-        val service = digestKey(origin.toExternalForm(), appId)
-        return cache.load(service, path, query, { fetch(path, query) }, parse)
+        return cache.load(cacheService(), path, query, { fetch(path, query) }, parse)
     }
 
     private fun fetch(path: String, query: String): JSONObject {

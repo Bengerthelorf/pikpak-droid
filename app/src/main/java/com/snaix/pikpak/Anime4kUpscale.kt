@@ -21,6 +21,7 @@ internal enum class VideoPreset(val label: Int) {
     Balanced(R.string.video_balanced), Cinema(R.string.video_cinema), Animation(R.string.video_animation)
 }
 
+@OptIn(UnstableApi::class)
 internal data class EnhancedFrame(
     val input: Size,
     val output: Size,

@@ -3,6 +3,7 @@ package com.snaix.pikpak
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,14 +52,37 @@ internal data class LocalTransfer(
     val thumbnail: PreviewFile? = null,
     val thumbnailBitmap: Bitmap? = null,
     val bytesPerSecond: Long? = null,
+    val pauseReason: TransferPauseReason? = null,
+    val destination: Uri? = null,
+    val queueOrder: Long = startedAt,
+    val controlRevision: Long = 0,
 )
 
-internal class TransferControl(private val history: TransferHistory? = null) {
+internal class TransferControl(private val history: TransferHistory? = null, private val owner: String? = null) {
     @Volatile private var stopped = false
     private var stopWorker: (() -> Unit)? = null
     private var sampleWorker: (() -> TransferProgress?)? = null
+    private var downloadRateWorker: ((Long) -> Unit)? = null
+    private var downloadRate: Long = 0
+    private val children = java.util.WeakHashMap<TransferControl, Unit>()
 
-    fun child() = TransferControl(history)
+    @Synchronized fun child() = TransferControl(history, owner).also {
+        children[it] = Unit
+        it.setDownloadRate(downloadRate)
+        if (stopped) it.stop()
+    }
+
+    @Synchronized fun setDownloadRate(bytesPerSecond: Long) {
+        if (downloadRate == bytesPerSecond) return
+        downloadRate = bytesPerSecond
+        downloadRateWorker?.invoke(bytesPerSecond)
+        children.keys.toList().forEach { it.setDownloadRate(bytesPerSecond) }
+    }
+
+    @Synchronized fun attachDownloadRate(setRate: (Long) -> Unit) {
+        downloadRateWorker = setRate
+        setRate(downloadRate)
+    }
 
     fun checkpoint() {
         if (stopped) throw TransferStopped()
@@ -68,6 +92,7 @@ internal class TransferControl(private val history: TransferHistory? = null) {
         checkpoint()
         return if (history == null) work() else history.withOwner {
             checkpoint()
+            if (owner != null && owner != history.currentAccountScope()) throw TransferOwnerChanged()
             work()
         }
     }
@@ -86,6 +111,7 @@ internal class TransferControl(private val history: TransferHistory? = null) {
     @Synchronized fun detach() {
         stopWorker = null
         sampleWorker = null
+        downloadRateWorker = null
     }
 
     @Synchronized fun sample(): TransferProgress? = sampleWorker?.invoke()
@@ -94,7 +120,7 @@ internal class TransferControl(private val history: TransferHistory? = null) {
 internal class TransferStopped : Exception()
 internal class TransferOwnerChanged : Exception(appString(R.string.model_owner_interrupted))
 
-/** Only the display record survives restart. The SAF permission and work belong to the live job. */
+/** Account-scoped display history. Resumable download work is stored separately. */
 internal class TransferHistory(private val prefs: SharedPreferences? = null) {
     constructor(context: Context) : this(context.getSharedPreferences("local_transfers", Context.MODE_PRIVATE))
 
@@ -118,6 +144,11 @@ internal class TransferHistory(private val prefs: SharedPreferences? = null) {
                         completed = item.optInt("completed"),
                         total = item.optInt("total").takeIf { it > 0 },
                     ),
+                    pauseReason = item.stringOrNull("pauseReason")?.let { value ->
+                        runCatching { TransferPauseReason.valueOf(value) }.getOrNull()
+                    },
+                    queueOrder = item.optLong("queueOrder", item.getLong("startedAt")).coerceAtLeast(-1_000_000_000L),
+                    destination = item.stringOrNull("destination")?.let(Uri::parse),
                     status = when (status) {
                         TransferStatus.Queued, TransferStatus.Running, TransferStatus.Pausing,
                         TransferStatus.Paused, TransferStatus.Cancelling -> TransferStatus.Interrupted
@@ -173,13 +204,17 @@ internal class TransferHistory(private val prefs: SharedPreferences? = null) {
     fun save(transfers: List<LocalTransfer>) {
         val store = prefs ?: return
         val items = JSONArray()
-        transfers.take(LIMIT).forEach { transfer ->
+        (transfers.filter(LocalTransfer::canControl) + transfers.filterNot(LocalTransfer::canControl))
+            .take(LIMIT).forEach { transfer ->
             items.put(JSONObject()
                 .put("id", transfer.id)
                 .put("tab", transfer.tab.name)
                 .put("title", transfer.title)
                 .put("startedAt", transfer.startedAt)
                 .put("status", transfer.status.name)
+                .put("pauseReason", transfer.pauseReason?.name)
+                .put("queueOrder", transfer.queueOrder)
+                .put("destination", transfer.destination?.toString())
                 .put("completed", transfer.progress.completed)
                 .put("total", transfer.progress.total))
         }
@@ -216,16 +251,55 @@ internal class TransferHistory(private val prefs: SharedPreferences? = null) {
         return synchronized(store) { loadedOwner.takeIf { ownsHistory(store) } }
     }
 
-    fun matchesAccount(email: String): Boolean = verifiedAccountScope() == accountScope(email)
-
-    private fun accountScope(email: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(email.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(digest, Base64.NO_WRAP)
+    fun activate(owner: String) {
+        val store = prefs ?: return
+        loginLock.writeLock().withLock {
+            synchronized(store) {
+                val previous = store.getString(OWNER, null)
+                val pending = store.getBoolean(PENDING_CHANGE, false)
+                if (previous != owner || pending) {
+                    val edit = store.edit().putString(OWNER, owner).remove(PENDING_CHANGE)
+                    val records = store.getString(HISTORY, null)
+                    if (pending || previous == null) {
+                        // Neither a half-written login nor a missing owner can identify these records.
+                        if (records != null) {
+                            val archive = accountScope("${previous.orEmpty()}\u0000$records")
+                            edit.putString("$UNASSIGNED_HISTORY:$archive", records)
+                        }
+                    } else {
+                        edit.putString("$HISTORY:$previous", records)
+                    }
+                    edit.putString(HISTORY, store.getString("$HISTORY:$owner", null)).remove("$HISTORY:$owner")
+                    check(edit.commit()) { appString(R.string.model_cloud_session_save) }
+                }
+                loadedOwner = owner
+            }
+        }
     }
 
+    fun forget(owner: String) {
+        val store = prefs ?: return
+        loginLock.writeLock().withLock {
+            synchronized(store) {
+                val edit = store.edit().remove("$HISTORY:$owner")
+                if (store.getString(OWNER, null) == owner) edit.remove(HISTORY).remove(OWNER).remove(PENDING_CHANGE)
+                check(edit.commit()) { appString(R.string.model_cloud_session_save) }
+                if (loadedOwner == owner) loadedOwner = null
+            }
+        }
+    }
+
+    fun matchesAccount(email: String): Boolean = verifiedAccountScope() == accountScope(email)
+
     companion object {
+        fun accountScope(email: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(email.toByteArray(Charsets.UTF_8))
+            return Base64.encodeToString(digest, Base64.NO_WRAP)
+        }
+
         const val LIMIT = 60
         private const val HISTORY = "history"
+        private const val UNASSIGNED_HISTORY = "unassigned_legacy_history"
         private const val OWNER = "owner"
         private const val PENDING_CHANGE = "pending_owner_change"
         private val loginLock = ReentrantReadWriteLock(true)

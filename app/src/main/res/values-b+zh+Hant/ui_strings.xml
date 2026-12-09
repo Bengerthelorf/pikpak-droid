@@ -21,7 +21,7 @@
     <string name="ui_cache_previews_now">預載縮圖和封面</string>
     <string name="ui_cache_previews">先更新目錄快取，再儲存縮圖和資料夾封面</string>
     <string name="ui_cache_previews_disabled_hint">開啟圖片快取後即可預載縮圖和封面</string>
-    <string name="ui_cache_progress_notification">快取進度通知</string>
+    <string name="ui_app_notifications">應用程式通知</string>
     <string name="ui_cache_start_failed">暫時無法開始快取，請重試。</string>
     <string name="ui_calculate_local_gcid">計算本機 GCID</string>
     <string name="ui_calculating_folder_stats">正在統計</string>
@@ -71,7 +71,10 @@
     <string name="ui_core_verification_failed">核心驗證失敗，目前版本仍可使用。</string>
     <string name="ui_core_verified">核心已驗證，將在下次啟動時生效。</string>
     <string name="ui_cover_load_failed">無法載入封面項目，請重試。</string>
+    <string name="ui_cover_selected_descendants">包含已選取的子項目</string>
     <string name="ui_cover_selection_count">選擇最多 %1$d 項 · 已選 %2$d</string>
+    <string name="ui_cover_selection_limit">最多可選 %1$d 個封面項目。</string>
+    <string name="ui_cover_subitem_replaces_folder">已用此項目取代上層資料夾。</string>
     <string name="ui_create">創建</string>
     <string name="ui_create_folder">新建</string>
     <string name="ui_create_share">創建分享</string>
@@ -151,7 +154,6 @@
     <string name="ui_list_view">清單</string>
     <string name="ui_load_failed">載入失敗</string>
     <string name="ui_load_subtitle_failed">載入字幕失敗。</string>
-    <string name="ui_loading">正在載入</string>
     <string name="ui_loading_details">正在讀取詳情</string>
     <string name="ui_loading_file_list">正在讀取檔案清單</string>
     <string name="ui_loading_folder">正在載入資料夾…</string>
@@ -174,16 +176,13 @@
     <string name="ui_move_to">移動到…</string>
     <string name="ui_move_to_trash">移到垃圾桶</string>
     <string name="ui_move_to_trash_confirm">將這 %1$d 項移到垃圾桶？</string>
-    <string name="ui_moved_to_trash">已移到垃圾桶</string>
     <string name="ui_moving_to_trash">正在移到垃圾桶</string>
     <string name="ui_name">名稱</string>
-    <string name="ui_name_updated">名稱已更新</string>
     <string name="ui_new_cloud_download">新建雲端下載</string>
     <string name="ui_new_folder">新建資料夾</string>
     <string name="ui_no_child_folders">此位置沒有子資料夾。</string>
     <string name="ui_no_cloud_downloads">還沒有雲端下載任務</string>
     <string name="ui_no_cover_candidates">此資料夾沒有可用於封面的項目。</string>
-    <string name="ui_no_daily_limit">無每日上限</string>
     <string name="ui_no_device_downloads">還沒有本機下載</string>
     <string name="ui_no_download_link">此檔案暫時沒有可用下載連結。</string>
     <string name="ui_no_favorites">還沒有收藏</string>

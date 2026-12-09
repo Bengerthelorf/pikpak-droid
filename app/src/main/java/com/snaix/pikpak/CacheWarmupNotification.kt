@@ -27,6 +27,15 @@ internal object CacheWarmupNotification {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(context, ID,
             settingsIntent(context, SettingsSection.Cache).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        if (context.appPrivacy?.state?.value?.enabled == true) {
+            return Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_cache_notification)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(context.getString(R.string.privacy_notification))
+                .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false)
+                .setCategory(Notification.CATEGORY_PROGRESS).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .build()
+        }
         val stop = PendingIntent.getService(context, ID, PreviewWarmupService.cancelIntent(context), flags)
         val total = state.total?.takeIf { it > 0 }
         val done = if (total == null) 0 else state.completed.coerceIn(0, total)

@@ -162,6 +162,21 @@ class WatchHistoryTest {
         assertEquals(latest, WatchRecord.from(progress))
     }
 
+    @Test fun replacingTheSameEpisodeStopsOldProgressCallbacksFromWriting() = runBlocking {
+        val oldCloud = Cloud()
+        val newCloud = Cloud()
+        withContext(Dispatchers.Main) {
+            val old = WatchReporter(app, oldCloud, "pikpak-user", "replace", WatchStart(0, true))
+            val next = WatchReporter(app, newCloud, "pikpak-user", "replace", WatchStart(0, true))
+            old.checkpoint(35_000, 60_000, false)
+            old.retire()
+            next.checkpoint(11_000, 60_000, false)
+            assertEquals(11_000L, withTimeout(5_000) { newCloud.written.await() }["position_ms"])
+            next.retire()
+        }
+        assertFalse(oldCloud.firstAttempt.isCompleted)
+    }
+
     @Test fun temporaryWriteFailureRechecksCloudAndReportsLatestCheckpoint() = runBlocking {
         val cloud = Cloud().apply { reportFailures.set(1) }
         val synced = withContext(Dispatchers.Main) {

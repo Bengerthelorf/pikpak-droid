@@ -19,7 +19,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal data class DriveTile(val folder: Boolean, val cover: FolderCoverRequest?, val revision: Int)
+internal data class DriveTile(
+    val folder: Boolean, val cover: FolderCoverRequest?, val revision: Int,
+    val poster: Boolean = false, val label: MediaLabel? = null,
+    val tmdbPoster: TmdbPoster? = null,
+    val metaTubePoster: MetaTubePoster? = null,
+)
 
 internal class DriveTileHolder(
     context: Context,
@@ -35,7 +40,15 @@ internal class DriveTileHolder(
     private val container = itemView as LinearLayout
     private val background = context.themeColor(com.google.android.material.R.attr.colorSurfaceContainer, 0x0a888888)
     private val accent = context.themeColor(androidx.appcompat.R.attr.colorPrimary)
-    private val art = FrameLayout(context).apply {
+    private var isPoster = false
+    private val art = object : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val height = if (isPoster) MeasureSpec.makeMeasureSpec(
+                MeasureSpec.getSize(widthMeasureSpec) * 3 / 2, MeasureSpec.EXACTLY,
+            ) else heightMeasureSpec
+            super.onMeasure(widthMeasureSpec, height)
+        }
+    }.apply {
         background = GradientDrawable().apply {
             setColor(this@DriveTileHolder.background)
             cornerRadius = context.dp(16).toFloat()
@@ -43,8 +56,14 @@ internal class DriveTileHolder(
     }
     private val thumbnail = FileThumbnailView(context, previewSize = 72, symbolSize = 47)
     private val folderCover = FolderTileArtwork(context, scope, covers)
+    private var posters: PosterLayers? = null
+    private val labelDot = View(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
     private val more = AppCompatImageButton(context).apply {
         setImageDrawable(context.icon(Symbol.More))
+        selectableBackground(true)
+    }
+    private val drag = AppCompatImageButton(context).apply {
+        setImageDrawable(context.icon(Symbol.Move))
         selectableBackground(true)
     }
     private val check = AppCompatCheckBox(context).apply { isClickable = false; isFocusable = false }
@@ -63,7 +82,12 @@ internal class DriveTileHolder(
     init {
         art.addView(thumbnail, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         art.addView(folderCover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        art.addView(labelDot, FrameLayout.LayoutParams(context.dp(13), context.dp(13), Gravity.BOTTOM or Gravity.START).apply {
+            marginStart = context.dp(9)
+            bottomMargin = context.dp(9)
+        })
         art.addView(more, FrameLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize, Gravity.TOP or Gravity.END))
+        art.addView(drag, FrameLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize, Gravity.TOP or Gravity.START))
         art.addView(check, FrameLayout.LayoutParams(context.dp(44), context.dp(44), Gravity.TOP or Gravity.END))
         container.addView(art, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(100)))
         container.addFullWidth(name)
@@ -74,26 +98,50 @@ internal class DriveTileHolder(
         val tile = checkNotNull(row.tile)
         val context = itemView.context
         itemView.isSelected = row.selected == true
+        itemView.isFocusable = row.action != null
         itemView.setOnClickListener { row.action?.invoke() }
         val longClick = row.onLongClick?.let { action -> View.OnLongClickListener { action(); true } }
         itemView.setOnLongClickListener(longClick)
+        if (isPoster != tile.poster) {
+            isPoster = tile.poster
+            art.layoutParams = art.layoutParams.apply { height = if (isPoster) WRAP_CONTENT else context.dp(100) }
+            art.clipToOutline = isPoster
+        }
+        art.background = if (isPoster) context.libraryPosterBackground(row.title) else GradientDrawable().apply {
+            setColor(this@DriveTileHolder.background)
+            cornerRadius = context.dp(16).toFloat()
+        }
+        posters = PosterLayers.bind(posters, art, labelDot, scope, tile.tmdbPoster, tile.metaTubePoster)
+        labelDot.showWhen(tile.label != null)
+        labelDot.background = tile.label?.let { label ->
+            GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(label.color)
+                setStroke(context.dp(1), background)
+            }
+        }
         name.text = row.title
         name.setTypeface(null, if (row.revealed) Typeface.BOLD else Typeface.NORMAL)
-        detail.text = row.detail.orEmpty()
-        detail.showWhen(!row.detail.isNullOrBlank())
+        val description = row.displayDetail()
+        detail.text = description.orEmpty()
+        detail.showWhen(!description.isNullOrBlank())
         check.isChecked = row.selected == true
         check.showWhen(row.selected != null)
         more.contentDescription = context.getString(R.string.ui_item_actions, row.title)
         more.setOnClickListener(row.overflow?.let { action -> View.OnClickListener { action() } })
         more.showWhen(row.overflow != null)
+        drag.bindDriveDrag(row, itemView)
         folderCover.showWhen(tile.folder)
         folderCover.bind(tile.cover, tile.revision)
         thumbnail.showWhen(!tile.folder)
-        thumbnail.bind(row.thumbnail, previews, scope, row.icon?.let { context.icon(it, accent) })
+        thumbnail.bind(row.thumbnail, previews, scope, row.icon?.let { context.icon(it, accent) }, fillFrame = tile.poster)
         val preview = row.previewThumbnail
         thumbnail.contentDescription = preview?.let { context.getString(R.string.ui_preview_item, row.title) }
         thumbnail.setOnClickListener(preview?.let { action -> View.OnClickListener { action() } })
-        thumbnail.setOnLongClickListener(if (preview != null) longClick else null)
+        val previewLongClick = if (preview != null) longClick else null
+        thumbnail.setOnLongClickListener(previewLongClick)
+        // Registering a null listener still enables long clicks and can swallow taps on poster art.
+        thumbnail.isLongClickable = previewLongClick != null
         thumbnail.isClickable = preview != null
         thumbnail.isFocusable = preview != null
     }
@@ -101,6 +149,7 @@ internal class DriveTileHolder(
     fun recycle() {
         thumbnail.recycle()
         folderCover.bind(null, 0)
+        posters?.clear()
     }
 }
 

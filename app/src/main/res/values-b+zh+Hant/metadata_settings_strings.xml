@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_settings_category">影片資料庫</string>
+    <string name="metadata_settings">資料來源</string>
+    <string name="metadata_settings_summary">TMDB 請求語言與自架 MetaTube 服務</string>
+    <string name="metadata_tmdb">TMDB</string>
+    <string name="metadata_tmdb_language">TMDB 請求語言</string>
+    <string name="metadata_language_follow_app">跟隨應用程式語言</string>
+    <string name="metadata_adult_category">成人影片資料</string>
+    <string name="metadata_adult_enabled">啟用成人影片資料</string>
+    <string name="metadata_adult_summary">允許透過你的 MetaTube 服務依番號比對影片。</string>
+    <string name="metadata_metatube_setup">MetaTube 服務</string>
+    <string name="metadata_metatube_setup_summary">連線至你自己的服務</string>
+    <string name="metadata_metatube_configured">已儲存服務位址</string>
+    <string name="metadata_metatube_server">HTTPS 服務位址</string>
+    <string name="metadata_metatube_token">服務權杖（選填）</string>
+    <string name="metadata_metatube_dialog_help">填寫 MetaTube 服務的 HTTPS 位址。權杖留白時，同一個位址會沿用已儲存的權杖。</string>
+    <string name="metadata_metatube_invalid_endpoint">請輸入有效的 HTTPS 服務位址</string>
+    <string name="metadata_metatube_invalid_token">請輸入有效的服務權杖</string>
+    <string name="metadata_metatube_test">測試連線</string>
+    <string name="metadata_metatube_saved">已儲存 MetaTube 服務</string>
+    <string name="metadata_metatube_connected">已連線至 MetaTube</string>
+    <string name="metadata_metatube_disconnect">中斷 MetaTube 連線</string>
+    <string name="metadata_metatube_disconnect_summary">移除這部裝置上儲存的服務位址和權杖。</string>
+    <string name="metadata_metatube_unavailable">無法連線至 MetaTube。</string>
+    <string name="metadata_metatube_auth_error">MetaTube 拒絕了連線，請檢查服務權杖。</string>
+    <string name="metadata_metatube_tls_error">這部裝置無法驗證服務的 HTTPS 憑證。</string>
+    <string name="metadata_metatube_rate_limited">服務限制了請求頻率，請稍後再試。</string>
+    <string name="metadata_metatube_storage_error">無法更新這部裝置上的 MetaTube 設定。</string>
+</resources>

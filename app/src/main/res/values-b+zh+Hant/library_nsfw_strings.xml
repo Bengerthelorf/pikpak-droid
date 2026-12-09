@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_nsfw_actors">依演員篩選</string>
+    <string name="library_nsfw_tags">依標籤篩選</string>
+    <string name="library_nsfw_all_actors">全部演員</string>
+    <string name="library_nsfw_all_tags">全部標籤</string>
+    <string name="library_nsfw_no_actors">沒有可篩選的演員</string>
+    <string name="library_nsfw_no_tags">沒有可篩選的標籤</string>
+    <string name="library_nsfw_tags_title">標籤</string>
+    <string name="library_sort_actor">演員</string>
+    <string name="library_sort_tag">標籤</string>
+    <string name="library_group_unknown_year">未知年份</string>
+    <string name="library_group_unknown_actor">未知演員</string>
+    <string name="library_group_unknown_tag">無標籤</string>
+    <string name="library_nsfw_in_watching">在影視庫的繼續觀看中顯示 NSFW</string>
+    <string name="library_nsfw_expanded_default">預設展開 NSFW 區塊</string>
+</resources>

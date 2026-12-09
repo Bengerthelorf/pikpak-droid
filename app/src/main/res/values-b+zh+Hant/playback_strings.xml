@@ -9,17 +9,12 @@
     <string name="video_processing_title">畫質與補幀</string>
     <string name="video_processing_mode">超解析度處理檔位</string>
     <string name="video_target">目標解析度</string>
-    <string name="video_native">原生 · 省電</string>
     <string name="video_auto">自動 · 流暢優先</string>
     <string name="video_balanced">均衡 · 細節增強</string>
     <string name="video_cinema">畫質 · 真人電影</string>
     <string name="video_animation">畫質 · 動畫 CNN</string>
     <string name="video_window">跟隨影片視窗</string>
-    <string name="video_1080">1080p</string>
-    <string name="video_1440">1440p</string>
-    <string name="video_2160">4K（2160p）</string>
     <string name="video_source">原尺寸增強</string>
-    <string name="video_dimensions">片源 %1$d × %2$d → 處理 %3$d × %4$d</string>
     <string name="playback_upscale_fallback">畫面處理無法啟動，已恢復原生播放。</string>
     <string name="video_none">無</string>
     <string name="video_source_column">原始解析度</string>
@@ -41,6 +36,7 @@
     <string name="video_frame_multiplier">%1$d 倍幀率</string>
     <string name="video_frame_unsupported">目前片源依原幀率播放。</string>
     <string name="video_frame_compact">小窗內暫停補幀</string>
+    <string name="video_frame_auto_paused">自動畫質保護已暫停補幀</string>
     <string name="video_frame_at_limit">片源幀率或螢幕刷新率已達上限</string>
     <string name="video_frame_active">%1$d → %2$d 幀/秒</string>
     <string name="video_model_resolution">模型處理 %1$d×%2$d → %3$d×%4$d</string>

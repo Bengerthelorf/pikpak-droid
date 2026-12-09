@@ -1,0 +1,6 @@
+<resources>
+    <string name="upload_resume">Resume upload</string>
+    <string name="upload_source_changed">The original file changed. Pick the file again to start a new upload.</string>
+    <string name="upload_source_unavailable">Access to the upload source expired. Select the original files again.</string>
+    <string name="upload_waiting_receipt">PikPak may have received this item. Check the destination before starting another upload.</string>
+</resources>

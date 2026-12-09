@@ -41,9 +41,15 @@ internal class CloudError(
 internal interface Gateway {
     val supportsFolderIndex: Boolean get() = false
     val supportsDriveSearch: Boolean get() = false
+    val supportsFilteredDriveSearch: Boolean get() = false
     val supportsCachedDriveListing: Boolean get() = false
+    val supportsDriveSpace: Boolean get() = false
+    val supportsDriveDuplicates: Boolean get() = false
     val supportsWatchHistory: Boolean get() = false
+    val supportsDownloadBodyRate: Boolean get() = false
     val supportsTaskDetails: Boolean get() = false
+    val supportsResourcePreview: Boolean get() = false
+    val supportsArchivePreview: Boolean get() = false
     val supportsShareBrowsing: Boolean get() = false
     fun call(operation: String, vararg args: Pair<String, Any?>): Any?
 
@@ -67,19 +73,44 @@ private fun Gateway.coreCapabilities(): Set<String> {
 
 internal fun Gateway.advertisesFolderIndex() = "folder_index" in coreCapabilities()
 
-internal class CloudApi(private val context: Context) : Gateway {
-    private val session = File(context.noBackupFilesDir, "pikpak-session.json")
+internal class CloudApi(
+    private val context: Context,
+    internal val accountSessions: AccountSessions? = null,
+    private val capturedSession: (() -> AccountSession?)? = null,
+) : Gateway {
+    fun boundTo(stamp: AccountSession?) = CloudApi(context, accountSessions) { stamp }
+
+    fun sessionCall(operation: String, path: File, email: String?, password: String?): Any? =
+        request(operation, "path" to path.path, "email" to email, "password" to password)
     private val capabilities by lazy { coreCapabilities() }
     override val supportsFolderIndex: Boolean get() = "folder_index" in capabilities
     override val supportsDriveSearch: Boolean get() = "drive_search_cached" in capabilities
+    override val supportsFilteredDriveSearch: Boolean get() = "drive_search_filtered" in capabilities
     override val supportsCachedDriveListing: Boolean get() = "drive_list_cached" in capabilities
+    override val supportsDriveSpace: Boolean get() = "drive_space" in capabilities
+    override val supportsDriveDuplicates: Boolean get() = "drive_duplicates" in capabilities
+    override val supportsDownloadBodyRate: Boolean get() = "controlled_download_body_rate" in capabilities
     override val supportsTaskDetails: Boolean get() = "task_details" in capabilities
+    override val supportsResourcePreview: Boolean get() = "resource_preview" in capabilities
+    override val supportsArchivePreview: Boolean get() = "archive_preview" in capabilities
     override val supportsWatchHistory: Boolean get() = "playback_history" in capabilities
     override val supportsShareBrowsing: Boolean get() = CoreRuntime.supportsShareBrowsing
 
     override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
+        val sessions = accountSessions
+        return if (sessions == null || operation in unscopedOperations) {
+            request(operation, *args)
+        } else {
+            val stamp = if (capturedSession == null) AccountSessions.captureRequestSession { sessions.current.value } else capturedSession()
+            sessions.access(stamp) { request(operation, *args) }
+        }
+    }
+
+    private fun request(operation: String, vararg args: Pair<String, Any?>): Any? {
         val input = JSONObject().put("op", operation)
-        if (operation in setOf("init", "login", "logout")) input.put("path", session.path)
+        if (accountSessions == null && operation in sessionOperations) {
+            input.put("path", File(context.noBackupFilesDir, AccountSessions.LEGACY_SESSION).path)
+        }
         args.forEach { (key, value) ->
             input.put(key, if (value is Collection<*>) JSONArray(value) else value ?: JSONObject.NULL)
         }
@@ -90,6 +121,13 @@ internal class CloudApi(private val context: Context) : Gateway {
             throw CloudError(code, errorText(code), reply.stringOrNull("challenge"))
         }
         return reply.opt("value").takeUnless { it == JSONObject.NULL }
+    }
+
+    private companion object {
+        val sessionOperations = setOf("init", "login", "logout")
+        // Stop signals must be able to drain old work while account publication is blocked.
+        val unscopedOperations = setOf("core_info", "hash", "transfer_progress", "transfer_stop",
+            "transfer_end", "transfer_body_rate", "folder_stats_cancel")
     }
 
     override fun transfer(
@@ -110,6 +148,9 @@ internal class CloudApi(private val context: Context) : Gateway {
                     progress.copy(stage = stage, bytes = it.optLong("bytes"), byteTotal = it.optLong("total").takeIf { bytes -> bytes > 0 })
                 }
             })
+            if (operation == "download" && supportsDownloadBodyRate) control.attachDownloadRate {
+                runCatching { call("transfer_body_rate", token, "bytes_per_second" to it) }
+            }
             control.checkpoint()
             call(operation, token, *args)
         } finally {
@@ -313,6 +354,7 @@ internal fun httpsUri(value: String?): Uri? {
 internal class LocalTransfers(private val context: Context, private val gateway: Gateway) {
     private val resolver: ContentResolver get() = context.contentResolver
     val durableDownloads = DurableDownloads(context)
+    val downloadStorage = DownloadStorage(context)
 
     suspend fun sourceThumbnail(uri: Uri): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || uri.scheme != ContentResolver.SCHEME_CONTENT) return null
@@ -329,6 +371,81 @@ internal class LocalTransfers(private val context: Context, private val gateway:
                 continuation.resume(bitmap)
             }
         }
+    }
+
+    val durableUploads = DurableUploads(context)
+
+    fun prepareUpload(owner: String, roots: List<Uri>, tree: Boolean, destination: Folder, title: String,
+        checkpoint: () -> Unit, persistSources: Boolean = true): DurableUpload {
+        val entries = mutableListOf<UploadEntry>()
+        val pending = ArrayDeque<Pair<DocumentFile, Int?>>()
+        for (uri in roots.distinct()) {
+            val file = if (tree) DocumentFile.fromTreeUri(context, uri) else DocumentFile.fromSingleUri(context, uri)
+            pending.add((file ?: throw UploadSourceUnavailable()) to null)
+        }
+        val seen = mutableSetOf<Uri>()
+        while (pending.isNotEmpty()) {
+            checkpoint()
+            val (file, parent) = pending.removeFirst()
+            val name = safeFileName(file.name ?: throw UploadSourceUnavailable())
+            check(seen.add(file.uri)) { appString(R.string.model_local_folder_loop) }
+            if (tree && file.isDirectory) {
+                val index = entries.size
+                entries += UploadEntry(file.uri, name, parent, null)
+                listChildren(file).forEach { pending.add(it to index) }
+            } else {
+                val input = resolver.openInputStream(file.uri) ?: throw UploadSourceUnavailable()
+                val checksum = input.use { UploadIdentity.read(it, checkpoint) }
+                entries += UploadEntry(file.uri, name, parent, checksum)
+            }
+        }
+        val plan = DurableUpload(owner, destination, title, roots.distinct(), entries)
+        checkpoint()
+        return durableUploads.create(plan, persistSources)
+    }
+
+    fun upload(plan: DurableUpload, control: TransferControl, report: (TransferProgress) -> Unit,
+        beforeSend: () -> Unit = {}): Int {
+        var current = plan
+        if (current.waitingReview) throw UploadReceiptUncertain()
+        for (index in current.entries.indices) {
+            control.checkpoint()
+            beforeSend()
+            val entry = current.entries[index]
+            if (entry.receipt == UploadReceipt.Accepted) continue
+            val parent = if (entry.parent == null) current.destination.id else {
+                current.entries[entry.parent].folderId ?: throw UploadReceiptUncertain()
+            }
+            val progress = TransferProgress(TransferStage.Preparing, entry.name, current.completed, current.fileCount)
+            report(progress)
+            fun submit(send: () -> String?) {
+                control.inSession {
+                    beforeSend()
+                    current = durableUploads.dispatch(current, index, send)
+                }
+            }
+            if (entry.identity == null) {
+                val source = DocumentFile.fromSingleUri(context, entry.source)
+                if (source?.isDirectory != true) throw UploadSourceUnavailable()
+                if (safeFileName(source.name ?: throw UploadSourceUnavailable()) != entry.name) throw UploadSourceChanged()
+                submit {
+                    val created = gateway.call("mkdir", "parent" to parent, "name" to entry.name) as JSONObject
+                    created.getString("id")
+                }
+            } else {
+                withLocalCopy(entry.source, control, progress, report) { staged ->
+                    if (staged.name != entry.name || staged.inputStream().use {
+                            UploadIdentity.read(it, control::checkpoint) } != entry.identity) throw UploadSourceChanged()
+                    val uploading = progress.copy(stage = TransferStage.Uploading, byteTotal = entry.identity.bytes)
+                    report(uploading)
+                    submit {
+                        gateway.transfer("upload", control, uploading, "path" to staged.path, "parent" to parent)
+                        null
+                    }
+                }
+            }
+        }
+        return current.completed
     }
 
     fun upload(uris: List<Uri>, folder: Folder, control: TransferControl, report: (TransferProgress) -> Unit): Int {
@@ -416,6 +533,7 @@ internal class LocalTransfers(private val context: Context, private val gateway:
             if (!tree || pending.size < 2 || stagedFiles.isNotEmpty()) return
             val pair = pending.take(2).map { it.first }
             if (pair.any { it.folder || it.bytes <= 0 } || pair[0].id == pair[1].id) return
+            if (downloadStorage.check(pair, destination, tree = true, stageRoot = context.cacheDir, workers = 2).insufficient) return
             val budget = context.cacheDir.usableSpace / 2
             if (pair[0].bytes > budget || pair[1].bytes > budget - pair[0].bytes) return
             val workers = pair.map { control.child() }
@@ -450,7 +568,16 @@ internal class LocalTransfers(private val context: Context, private val gateway:
 
         fun run(control: TransferControl, report: (TransferProgress) -> Unit): Int {
             control.checkpoint()
-            if (durable != null) staging = durableDownloads.staging(durable)
+            if (durable != null) {
+                val directory = durableDownloads.staging(durable)
+                if (durable.tree) {
+                    val count = DurableTreeExport(durable, directory, SafTreeDocuments(resolver), gateway, downloadStorage, this@LocalTransfers::copy)
+                        .run(control, report)
+                    durableDownloads.finished(durable)
+                    return count
+                }
+                staging = directory
+            }
             val pending = queue ?: initialize().also { queue = it }
             stageFailures.clear()
             while (pending.isNotEmpty()) {
@@ -476,6 +603,10 @@ internal class LocalTransfers(private val context: Context, private val gateway:
                     val directory = stagedFiles[file.id] ?: staging ?: temporaryDirectory().also { staging = it }
                     directory.mkdirs()
                     val downloaded = File(directory, "data")
+                    val stagedBytes = maxOf(downloaded.length(), File(directory, "data.part").length())
+                    if (downloadStorage.check(listOf(file), destination, tree, directory, staged = stagedBytes).insufficient) {
+                        throw TransferSpaceExhausted()
+                    }
                     if (!downloaded.isFile) control.inSession {
                         gateway.transfer("download", control, progress, "id" to file.id, "path" to downloaded.path)
                     }
@@ -488,7 +619,7 @@ internal class LocalTransfers(private val context: Context, private val gateway:
                         if (durable != null) durableDownloads.beginWriting(durable)
                         val output = resolver.openOutputStream(target, "wt") ?: error(appString(R.string.model_write_target_failed))
                         output.use { sink -> downloaded.inputStream().use { copy(it, sink, control, saving, report) } }
-                        durable?.let { checkpoint -> runCatching { durableDownloads.finished(checkpoint) } }
+                        if (durable != null) durableDownloads.finished(durable, downloaded.length())
                     }
                     currentTarget = null
                     pending.removeFirst()
@@ -512,7 +643,7 @@ internal class LocalTransfers(private val context: Context, private val gateway:
                 durableDownloads.release(durable, keep)
                 return
             }
-            currentTarget?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            if (tree) currentTarget?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
             currentTarget = null
             stagedFiles.values.forEach { it.deleteRecursively() }
             stagedFiles.clear()

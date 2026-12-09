@@ -9,6 +9,8 @@ internal interface VideoLayerState
 
 internal interface VideoLayer {
     val view: View
+    fun changeMedia(title: String, fileId: String)
+    fun reserveCaptions(top: Int, bottom: Int) = Unit
     fun attachTo(surface: PlayerView?)
     fun createControl(parent: ViewGroup): View
     fun restore(saved: Bundle?, retained: VideoLayerState?)

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_rename">Batch rename</string>
+    <string name="batch_replace">Replace text</string>
+    <string name="batch_regex">Regular expression</string>
+    <string name="batch_affix">Add prefix or suffix</string>
+    <string name="batch_number">Number consecutively</string>
+    <string name="batch_find">Find text</string>
+    <string name="batch_replacement">Replacement</string>
+    <string name="batch_pattern">Pattern</string>
+    <string name="batch_prefix">Prefix</string>
+    <string name="batch_suffix">Suffix</string>
+    <string name="batch_start_number">Start at</string>
+    <string name="batch_keep_extension">Keep file extensions</string>
+    <string name="batch_checking">Checking files…</string>
+    <string name="batch_bad_rule">Check the pattern, replacement or starting number.</string>
+    <string name="batch_preview">Rename preview</string>
+    <string name="batch_row">%1$s → %2$s</string>
+    <string name="batch_invalid_name">Invalid name</string>
+    <string name="batch_duplicate">Repeated target name</string>
+    <string name="batch_ready">Ready</string>
+    <string name="batch_unchanged">Unchanged</string>
+    <string name="batch_history">File operation history</string>
+    <string name="batch_history_empty">No recoverable operations yet.</string>
+    <string name="batch_history_unavailable">Could not open the file operation history.</string>
+    <string name="batch_pause">Pause after the current step</string>
+    <string name="batch_resume">Check and continue</string>
+    <string name="batch_check_receipt">Check receipt only</string>
+    <string name="batch_undo">Undo</string>
+    <string name="batch_view_undo">View undo</string>
+    <string name="batch_undo_title">Undo %1$s</string>
+    <string name="batch_undo_started">Continue from the undo record.</string>
+    <string name="batch_undo_confirm">Check and undo changes to %1$d items? Items changed elsewhere are skipped.</string>
+    <string name="batch_summary">%1$d changed · %2$d unresolved</string>
+    <string name="batch_temporary">Temporary name confirmed</string>
+    <string name="batch_applied">Confirmed</string>
+    <string name="batch_account_unavailable">A verified account is required for recoverable operations.</string>
+    <string name="batch_problem_changed">Item changed since the operation was reviewed.</string>
+    <string name="batch_problem_occupied">Target name is occupied.</string>
+    <string name="batch_problem_parent">Could not verify the parent folder.</string>
+    <string name="batch_problem_unverified">Could not locate or verify the item. It may have moved or been permanently deleted.</string>
+    <string name="batch_problem_pending">The service result is uncertain. Check again before continuing.</string>
+    <string name="batch_problem_rejected">The service rejected the request. The original item was verified.</string>
+    <string name="batch_problem_retained">The copy marked to keep could no longer be verified.</string>
+</resources>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="resource_magnet_preview">Preview magnet</string>
+    <string name="resource_torrent_preview">Inspect a local torrent</string>
+    <string name="resource_torrent_local_only">Selections are only for checking the contents on this device.</string>
+    <string name="resource_whole_download">Starting this cloud download saves the entire resource.</string>
+    <string name="resource_selection_count">Selected %1$d of %2$d files</string>
+    <string name="resource_torrent_version">This preview supports BitTorrent v1 metadata.</string>
+    <string name="resource_invalid_torrent">The torrent is invalid or outside the preview limits.</string>
+    <string name="resource_empty">No items were returned.</string>
+    <string name="resource_incomplete">The available preview is incomplete. Some items are not shown.</string>
+    <string name="resource_requires_core">The installed Core does not provide this preview.</string>
+    <string name="resource_failed">Could not read the preview.</string>
+    <string name="resource_reading">Reading contents…</string>
+    <string name="resource_parent">Parent directory</string>
+    <string name="resource_cloud_archive">Cloud archive contents</string>
+    <string name="resource_cloud_archive_read_only">Browse cloud contents here. Local ZIP extraction lets you choose an exact destination.</string>
+    <string name="resource_archive_wrong_password">PikPak rejected this archive password.</string>
+    <string name="resource_archive_password">This archive requires a password.</string>
+    <string name="resource_archive_password_label">Archive password</string>
+    <string name="resource_archive_retry">Read archive</string>
+    <string name="resource_archive_task_failed">The existing cloud extraction failed.</string>
+    <string name="resource_archive_task_done">The existing cloud extraction finished.</string>
+    <string name="resource_archive_progress">Progress %1$d%%</string>
+    <string name="resource_archive_wait_expired">The request timed out. Reopen to check the latest state.</string>
+    <string name="resource_local_zip">Open a local ZIP</string>
+    <string name="resource_zip_output_name">%1$s extracted</string>
+    <string name="resource_zip_output_default">Extracted files</string>
+    <string name="resource_zip_choose_destination">Choose extraction folder</string>
+    <string name="resource_zip_extract">Extract selected files</string>
+    <string name="resource_zip_target">Create %1$s inside %2$s and extract %3$d selected files there?</string>
+    <string name="resource_zip_unsupported">The ZIP is invalid, encrypted, or outside the local limits.</string>
+    <string name="resource_zip_done">Selected files extracted.</string>
+    <string name="resource_zip_failed">Extraction failed. Check the ZIP and the chosen directory.</string>
+    <string name="resource_zip_partial">Extraction stopped and some output may remain in the chosen directory.</string>
+</resources>

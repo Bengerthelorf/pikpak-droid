@@ -1,0 +1,19 @@
+<resources>
+    <item name="playback_queue_title" type="id" />
+    <item name="playback_queue_previous" type="id" />
+    <item name="playback_queue_next" type="id" />
+    <string name="queue_title">Playback queue</string>
+    <string name="queue_add">Add to playback queue</string>
+    <string name="queue_added">Added to playback queue</string>
+    <string name="queue_no_available">No available video in this direction</string>
+    <string name="queue_save_failed">Could not save the playback queue</string>
+    <string name="queue_skipped">Skipped %d unavailable videos</string>
+    <string name="queue_disable_auto">Turn off autoplay</string>
+    <string name="queue_enable_auto">Turn on autoplay</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
+    <string name="queue_remove">Remove from queue</string>
+    <string name="queue_previous">Previous episode</string>
+    <string name="queue_next">Next episode</string>
+    <string name="queue_continue">Continue watching</string>
+</resources>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="duplicate_title">Find duplicate files</string>
+    <string name="duplicate_scan_description">Scan the drive index and check content IDs for files with matching sizes.</string>
+    <string name="duplicate_scan">Scan</string>
+    <string name="duplicate_reading_index">Checking the drive index…</string>
+    <string name="duplicate_scanning">Checking files · %1$d of %2$d</string>
+    <string name="duplicate_core_required">This feature requires a Core version with duplicate scanning.</string>
+    <string name="duplicate_loading">Loading results…</string>
+    <string name="duplicate_snapshot_unavailable">The drive index is unavailable or has changed. Start the scan again.</string>
+    <string name="duplicate_group_count">Duplicate groups · %1$d</string>
+    <string name="duplicate_review">Needs review</string>
+    <string name="duplicate_review_count">Needs review · %1$d</string>
+    <string name="duplicate_group_row">%1$d copies · %2$s each\nGCID %3$s</string>
+    <string name="duplicate_empty">No exact duplicate groups in this scan.</string>
+    <string name="duplicate_no_review">No files to review in this scan.</string>
+    <string name="duplicate_exact_groups">Exact matches</string>
+    <string name="duplicate_missing">Content ID unavailable or invalid</string>
+    <string name="duplicate_hash_changed">File location, revision or content ID could not be confirmed.</string>
+    <string name="duplicate_hash_conflict">The same content ID was reported for different sizes.</string>
+    <string name="duplicate_name_only">The same name alone needs review.</string>
+    <string name="duplicate_keep_title">Select copies to move to trash</string>
+    <string name="duplicate_keep_selected">Keep %1$d · Trash %2$d · %3$s</string>
+    <string name="duplicate_keep_one">Keep at least one copy in each group.</string>
+    <string name="duplicate_confirm_title">Review trash selection · %1$s</string>
+    <string name="duplicate_trash_explanation">The estimate is the size of the selected copies. Your available quota may stay the same while copies are in the trash.</string>
+    <string name="duplicate_keep">Keep\n%1$s</string>
+    <string name="duplicate_remove">Move to trash\n%1$s</string>
+    <string name="duplicate_unknown_date">Modification time unavailable</string>
+    <string name="duplicate_unknown_size">Size unavailable</string>
+</resources>

@@ -47,27 +47,31 @@ internal fun withNetworkVideo(
                 val connection = try { server.accept() } catch (error: SocketException) {
                     if (server.isClosed) break else throw error
                 }
-                connection.use { socket ->
-                    socket.soTimeout = 5_000
-                    val input = socket.getInputStream().bufferedReader()
-                    if (input.readLine() != "GET /video.mp4 HTTP/1.1") return@use
-                    val headers = generateSequence { input.readLine()?.takeIf(String::isNotEmpty) }.toList()
-                    val range = headers.firstOrNull { it.startsWith("Range: bytes=", ignoreCase = true) }
-                    val offset = range?.substringAfter('=')?.substringBefore('-')?.toIntOrNull() ?: 0
-                    require(offset in bytes.indices)
-                    requests.incrementAndGet()
-                    beforeResponse()
-                    val response = buildString {
-                        append(if (range == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\n")
-                        if (range != null) append("Content-Range: bytes $offset-${bytes.lastIndex}/${bytes.size}\r\n")
-                        append("Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
-                        append("Content-Length: ${bytes.size - offset}\r\nConnection: close\r\n\r\n")
+                try {
+                    connection.use { socket ->
+                        socket.soTimeout = 5_000
+                        val input = socket.getInputStream().bufferedReader()
+                        if (input.readLine() != "GET /video.mp4 HTTP/1.1") return@use
+                        val headers = generateSequence { input.readLine()?.takeIf(String::isNotEmpty) }.toList()
+                        val range = headers.firstOrNull { it.startsWith("Range: bytes=", ignoreCase = true) }
+                        val offset = range?.substringAfter('=')?.substringBefore('-')?.toIntOrNull() ?: 0
+                        require(offset in bytes.indices)
+                        requests.incrementAndGet()
+                        beforeResponse()
+                        val response = buildString {
+                            append(if (range == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\n")
+                            if (range != null) append("Content-Range: bytes $offset-${bytes.lastIndex}/${bytes.size}\r\n")
+                            append("Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
+                            append("Content-Length: ${bytes.size - offset}\r\nConnection: close\r\n\r\n")
+                        }
+                        socket.getOutputStream().apply {
+                            write(response.toByteArray(Charsets.US_ASCII))
+                            write(bytes, offset, bytes.size - offset)
+                            flush()
+                        }
                     }
-                    socket.getOutputStream().apply {
-                        write(response.toByteArray(Charsets.US_ASCII))
-                        write(bytes, offset, bytes.size - offset)
-                        flush()
-                    }
+                } catch (_: SocketException) {
+                    // Replacing a source may close its socket while this response is being written.
                 }
             }
         }

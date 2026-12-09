@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tmdb_correct_match">Correct match</string>
+    <string name="tmdb_enable_from_library">Enable online movie and TV information from the library menu.</string>
+    <string name="tmdb_match_empty">No matching works. Check the title and year.</string>
+    <string name="tmdb_match_use">Use TMDB information for %1$s?</string>
+    <string name="tmdb_change_artwork">Change artwork</string>
+    <string name="tmdb_choose_poster">Library poster</string>
+    <string name="tmdb_choose_hero">Detail header image</string>
+    <string name="tmdb_choose_backdrop">Detail header backdrop</string>
+    <string name="tmdb_reset_artwork">Restore default artwork</string>
+    <string name="tmdb_use_image">Use this image</string>
+    <string name="tmdb_no_images">No images are available.</string>
+    <string name="tmdb_image_unavailable">This image is still loading or unavailable.</string>
+    <string name="tmdb_crew">Creative team</string>
+    <string name="tmdb_cast">Cast</string>
+    <string name="tmdb_credit_director">Director</string>
+    <string name="tmdb_credit_writer">Writer</string>
+    <string name="tmdb_credit_creator">Creator</string>
+    <string name="tmdb_performs">As %1$s</string>
+    <string name="tmdb_posters">Posters</string>
+    <string name="tmdb_backdrops">Backdrops</string>
+    <string name="tmdb_episode_images">Episode stills</string>
+    <string name="tmdb_gallery_page">%1$d of %2$d</string>
+    <string name="tmdb_work_score">TMDB %1$.1f</string>
+    <string name="tmdb_work_votes">TMDB votes · %1$,d</string>
+    <string name="tmdb_more_information">More information</string>
+    <string name="tmdb_original_title">Original title · %1$s</string>
+    <string name="tmdb_original_language">Original language · %1$s</string>
+    <string name="tmdb_countries">Countries or regions · %1$s</string>
+    <string name="tmdb_studios">Production companies · %1$s</string>
+    <string name="tmdb_networks">Networks · %1$s</string>
+    <string name="tmdb_work_status">Status · %1$s</string>
+    <string name="tmdb_certification">Age rating (%1$s) · %2$s</string>
+    <string name="tmdb_birth_date">Born · %1$s</string>
+    <string name="tmdb_death_date">Died · %1$s</string>
+    <string name="tmdb_birthplace">Birthplace · %1$s</string>
+    <string name="tmdb_representative_works">Selected works</string>
+    <string name="tmdb_loading_details">Loading TMDB information…</string>
+</resources>

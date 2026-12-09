@@ -1,10 +1,13 @@
 package com.snaix.pikpak
 
+import android.app.Activity
 import android.app.ActivityOptions
+import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
 import android.view.View
@@ -38,6 +41,8 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+
+private const val LONG_DRAWER_FAVORITE = "用來驗證側欄狹窄時依然能讀到完整名稱的旅行整理文件.txt"
 
 class AppSmokeTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
@@ -112,16 +117,9 @@ class AppSmokeTest {
     fun drawerNavigationAndSelectionRenderThroughSesl(): Unit = WorkspaceFixtureApplication(instrumentation.targetContext).use { fixtureApp ->
         fixtureApp.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
         val gateway = FixtureGateway()
-        val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
-        launchFixtureActivity(MainActivity::class.java, intent).use { scenario ->
+        launchDrawerFixture(fixtureApp, gateway, TransferHistory(fixtureApp)).use { scenario ->
             val strings = scenario.onActivity { it.resources }
-            lateinit var model: CloudModel
-            scenario.onActivity { activity ->
-                model = ViewModelProvider(activity, viewModelFactory {
-                    initializer { CloudModel(fixtureApp, gateway) }
-                })["test-fixture", CloudModel::class.java]
-                activity.showFixture(model)
-            }
+            val model = scenario.onActivity { checkNotNull(it.fixtureCloudModel) }
             try {
                 expect(scenario, "fixture listing") { findText(it.window.decorView, "旅行归档") != null }
             } catch (error: AssertionError) {
@@ -199,9 +197,11 @@ class AppSmokeTest {
             }.use { settings ->
                 expect(settings, "One UI settings screen") {
                     val toolbar = it.findViewById<dev.oneuiproject.oneui.layout.ToolbarLayout>(R.id.workspace_settings_toolbar)
+                    val preferences = it.supportFragmentManager.findFragmentById(R.id.workspace_settings_preferences)
+                        as? androidx.preference.PreferenceFragmentCompat
                     toolbar.showNavigationButtonAsBack && findText(it.window.decorView, strings.getString(R.string.settings_display)) != null &&
                         findText(it.window.decorView, strings.getString(R.string.settings_playback)) != null &&
-                        findText(it.window.decorView, it.getString(R.string.settings_cleanup)) != null
+                        preferences?.findPreference<androidx.preference.Preference>(SettingsSection.Cleanup.name)?.isVisible == true
                 }
                 settings.onActivity { activity ->
                     val root = activity.findViewById<dev.oneuiproject.oneui.layout.ToolbarLayout>(R.id.workspace_settings_toolbar)
@@ -336,10 +336,10 @@ class AppSmokeTest {
                 check(findText(activity.findViewById(R.id.workspace_list), activity.getString(R.string.drawer_favorites)) == null)
                 activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).setDrawerOpen(true, animate = false)
             }
-            expect(scenario, "six menu destinations and profile") { activity ->
+            expect(scenario, "menu destinations and profile") { activity ->
                 val drawer = activity.findViewById<DrawerNavigationView>(R.id.workspace_drawer)
-                val ids = listOf(R.id.nav_files, R.id.nav_favorites, R.id.nav_recent, R.id.nav_trash,
-                    R.id.nav_tasks, R.id.nav_shares)
+                val ids = listOf(R.id.nav_files, R.id.nav_favorites, R.id.nav_media_library, R.id.nav_more_destinations,
+                    R.id.nav_tasks)
                 activity.findViewById<View>(R.id.drawer_profile).isClickable && ids.all { drawer.findMenuItem(it)?.isCheckable == true } &&
                     drawer.findMenuItem(R.id.nav_favorites)?.isVisible == true
             }
@@ -489,12 +489,10 @@ class AppSmokeTest {
     @SdkSuppress(minSdkVersion = 29)
     fun opensStarredItemsDirectlyFromDrawer(): Unit = WorkspaceFixtureApplication(instrumentation.targetContext).use { app ->
         app.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false).commit()
-        launchFixtureActivity(MainActivity::class.java, Intent(instrumentation.targetContext, MainActivity::class.java)).use { screen ->
-            val model = screen.onActivity { activity ->
-                ViewModelProvider(activity, viewModelFactory {
-                    initializer { CloudModel(app, FixtureGateway(extraFavorites = 5)) }
-                })["starred-shortcuts", CloudModel::class.java].also { activity.showFixture(it) }
-            }
+        val history = TransferHistory(app).apply { authenticate("drawer-fixture@example.invalid") {} }
+        val owner = checkNotNull(history.verifiedAccountScope())
+        launchDrawerFixture(app, FixtureGateway(extraFavorites = 5), history).use { screen ->
+            val model = screen.onActivity { checkNotNull(it.fixtureCloudModel) }
             expect(screen) { model.signedIn && model.hasDriveListing }
             fun setDrawerOpen(open: Boolean) {
                 screen.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).setDrawerOpen(open, false) }
@@ -514,20 +512,58 @@ class AppSmokeTest {
                         drawer.findMenuItem(R.id.nav_favorites)?.isVisible == expanded
                 }
             }
-            fun toggleFavorites() = screen.onActivity { activity ->
-                check(activity.fixtureDrawer().findViewById<View>(R.id.nav_stars_header).performClick())
+            fun toggleFavorites() {
+                revealDrawerItem(screen, "Favorites group") { it.findViewById(R.id.nav_stars_header) }
+                screen.onActivity { activity -> check(activity.fixtureDrawer().findViewById<View>(R.id.nav_stars_header).performClick()) }
             }
             fun clickDrawer(label: String) {
                 revealDrawerItem(screen, label)
                 screen.onActivity { check(checkNotNull(it.fixtureDrawer().fixtureItem(label)).performClick()) }
             }
+            fun clickItem(id: Int) {
+                revealDrawerItem(screen, "drawer entry $id") { it.findViewById(id) }
+                screen.onActivity { check(it.fixtureDrawer().findViewById<View>(id).performClick()) }
+            }
+            fun moreState(expanded: Boolean) {
+                revealDrawerItem(screen, "More group") { it.findViewById(R.id.nav_more_destinations) }
+                expect(screen, "More disclosure state and children are synchronized") { activity ->
+                    val drawer = activity.fixtureDrawer()
+                    val header = drawer.findViewById<View>(R.id.nav_more_destinations)
+                    val chevron = header?.findViewById<View>(R.id.drawer_group_chevron)
+                    val label = activity.getString(if (expanded) R.string.drawer_stars_expanded else R.string.drawer_stars_collapsed)
+                    ViewCompat.getStateDescription(header ?: return@expect false)?.toString() == label &&
+                        chevron?.rotation == (if (expanded) 180f else 0f) &&
+                        drawerMoreDestinations.keys.all { drawer.findMenuItem(it)?.isVisible == expanded } &&
+                        activity.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).drawerOffset == 1f &&
+                        activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) == null
+                }
+            }
+            fun captureDrawer(state: String) {
+                drawerCaptureName()?.let { name ->
+                    SystemClock.sleep(380)
+                    screen.onActivity {
+                        val pane = it.findViewById<View>(dev.oneuiproject.oneui.design.R.id.drawer_panel)
+                        capture(pane, it.cacheDir, "qa-drawer-$state-$name.png")
+                    }
+                }
+            }
 
-            screen.onActivity { model.open(Page.Trash) }
-            expect(screen) { model.page == Page.Trash && !model.loading }
             setDrawerOpen(true)
             expect(screen, "seven favorites loaded") { model.drawerFavoritesLoaded && model.drawerFavorites.size == 7 }
             state(expanded = true)
-            val destinations = listOf(R.id.nav_tasks, R.id.nav_shares, R.id.nav_files, R.id.nav_recent, R.id.nav_trash)
+            moreState(expanded = false)
+            val destinations = listOf(R.id.nav_files, R.id.nav_media_library, R.id.nav_tasks, R.id.nav_offline_library,
+                R.id.nav_more_destinations)
+            screen.onActivity { activity ->
+                val drawer = activity.fixtureDrawer()
+                val groups = destinations.map { checkNotNull(drawer.findMenuItem(it)).groupId }
+                assertEquals(groups[0], groups[1])
+                assertEquals(groups[2], groups[3])
+                assertEquals(3, groups.distinct().size)
+                assertTrue(drawer.findMenuItem(R.id.nav_media_library)?.icon?.intrinsicWidth == activity.dp(24))
+                assertEquals(Symbol.Movie, Page.Library.icon)
+                assertEquals(Symbol.Video, FileCategory.Video.symbol)
+            }
             val positions = destinations.map { id ->
                 val title = screen.onActivity { checkNotNull(it.fixtureDrawer().findMenuItem(id)?.title) }
                 revealDrawerItem(screen, title)
@@ -537,7 +573,11 @@ class AppSmokeTest {
             val allFavoritesPosition = revealDrawerItem(screen, allFavorites)
             val ordered = positions + header + allFavoritesPosition
             assertTrue("Drawer destinations or Favorites group out of order: $ordered", ordered.zipWithNext().all { (a, b) -> a < b })
-            val labels = listOf("收藏的旅行归档", "常用清单.txt") + (1..5).map { "收藏文件 $it.txt" }
+            assertTrue(screen.onActivity { activity ->
+                activity.fixtureDrawer().descendants.filterIsInstance<TextView>()
+                    .none { it.text.toString() == activity.getString(R.string.folder_shortcuts) }
+            })
+            val labels = listOf("收藏的旅行归档", "常用清单.txt") + (1..4).map { "收藏文件 $it.txt" } + LONG_DRAWER_FAVORITE
             val shortcutPositions = labels.map { label -> revealDrawerItem(screen, label) }
             assertTrue("Seven favorites must appear under the group", shortcutPositions.toSet().size == 7 &&
                 shortcutPositions.all { it > header && it < allFavoritesPosition })
@@ -567,7 +607,6 @@ class AppSmokeTest {
             setDrawerOpen(false)
             setDrawerOpen(true)
             state(expanded = false)
-            val firstFavorite = screen.onActivity { model.drawerFavorites.first().name }
             val originalHeight = screen.onActivity { activity ->
                 val drawer = activity.fixtureDrawer()
                 val list = drawer.getChildAt(0) as RecyclerView
@@ -591,10 +630,10 @@ class AppSmokeTest {
                         listBounds.bottom - list.paddingBottom - headerBounds.bottom in 0..activity.dp(12)
                 }
                 toggleFavorites()
-                expect(screen, "the first favorite is fully visible immediately after expanding") { activity ->
+                expect(screen, "the first favorite is fully visible after expanding at the viewport edge") { activity ->
                     val drawer = activity.fixtureDrawer()
                     val list = drawer.getChildAt(0) as RecyclerView
-                    val first = drawer.fixtureItem(firstFavorite) ?: return@expect false
+                    val first = drawer.fixtureItem(labels.first()) ?: return@expect false
                     val listBounds = Rect()
                     val rowBounds = Rect()
                     list.getGlobalVisibleRect(listBounds) && first.getGlobalVisibleRect(rowBounds) &&
@@ -610,6 +649,95 @@ class AppSmokeTest {
             setDrawerOpen(false)
             setDrawerOpen(true)
             state(expanded = true)
+            clickDrawer(screen.onActivity { it.getString(Page.Library.titleRes) })
+            expect(screen, "media library selected") { model.page == Page.Library &&
+                it.fixtureDrawer().findMenuItem(R.id.nav_media_library)?.isChecked == true &&
+                drawerClosed(it.findViewById(R.id.workspace_toolbar_layout)) }
+            setDrawerOpen(true)
+            clickDrawer(screen.onActivity { it.getString(Page.Tasks.titleRes) })
+            expect(screen, "tasks selected") { model.page == Page.Tasks &&
+                it.fixtureDrawer().findMenuItem(R.id.nav_tasks)?.isChecked == true &&
+                drawerClosed(it.findViewById(R.id.workspace_toolbar_layout)) }
+            setDrawerOpen(true)
+            clickDrawer(screen.onActivity { it.getString(R.string.offline_library) })
+            expect(screen, "offline library opens separately") { activity ->
+                dialogText(activity, activity.getString(R.string.offline_no_downloads)) != null && model.page == Page.Tasks
+            }
+            sendSystemBack(screen, allowDialog = true)
+            expect(screen, "back from offline library") { it.hasWindowFocus() && model.page == Page.Tasks }
+            setDrawerOpen(true)
+            moreState(expanded = false)
+            toggleFavorites()
+            state(expanded = false)
+            captureDrawer("collapsed")
+            clickItem(R.id.nav_more_destinations)
+            moreState(expanded = true)
+            state(expanded = false)
+            expect(screen, "opening More preserves the Tasks selection") { activity ->
+                model.page == Page.Tasks && activity.fixtureDrawer().findMenuItem(R.id.nav_tasks)?.isChecked == true
+            }
+            val moreOrder = drawerMoreDestinations.keys.map { id ->
+                revealDrawerItem(screen, "More destination $id") { it.findViewById(id) }
+            }
+            assertTrue(moreOrder.zipWithNext().all { (a, b) -> a < b })
+            toggleFavorites()
+            state(expanded = true)
+            moreState(expanded = true)
+            revealDrawerItem(screen, labels.first())
+            captureDrawer("expanded")
+            sendSystemBack(screen)
+            expect(screen, "back closes the open drawer without leaving Tasks") {
+                model.page == Page.Tasks && drawerClosed(it.findViewById(R.id.workspace_toolbar_layout))
+            }
+
+            for ((id, page) in drawerMoreDestinations) {
+                setDrawerOpen(true)
+                moreState(expanded = true)
+                clickItem(id)
+                expect(screen, "More child is selected and closes the drawer") { activity ->
+                    val drawer = activity.fixtureDrawer()
+                    model.page == page && drawer.findMenuItem(id)?.isChecked == true &&
+                        drawer.findMenuItem(R.id.nav_more_destinations)?.isChecked == false &&
+                        drawerClosed(activity.findViewById(R.id.workspace_toolbar_layout))
+                }
+                sendSystemBack(screen)
+                expect(screen, "back from a secondary destination") { model.page == Page.Files &&
+                    it.fixtureDrawer().findMenuItem(R.id.nav_files)?.isChecked == true }
+            }
+            screen.onActivity { model.open(Page.Recent) }
+            expect(screen, "Recent activity selects the matching drawer destination") {
+                model.page == Page.Recent && it.fixtureDrawer().findMenuItem(R.id.nav_recent)?.isChecked == true
+            }
+            setDrawerOpen(true)
+            clickItem(R.id.nav_more_destinations)
+            moreState(expanded = false)
+            expect(screen, "the collapsed More group represents the active child") { activity ->
+                val drawer = activity.fixtureDrawer()
+                model.page == Page.Recent && drawer.findMenuItem(R.id.nav_more_destinations)?.isChecked == true &&
+                    drawerMoreDestinations.keys.none { drawer.findMenuItem(it)?.isChecked == true }
+            }
+            setDrawerOpen(false)
+            setDrawerOpen(true)
+            moreState(expanded = false)
+            clickItem(R.id.nav_more_destinations)
+            moreState(expanded = true)
+            expect(screen, "opening More moves selection back to its active child") {
+                it.fixtureDrawer().findMenuItem(R.id.nav_recent)?.isChecked == true
+            }
+            // A visible row left over from the previous account must not open a new page.
+            revealDrawerItem(screen, "Shares destination") { it.findViewById(R.id.nav_shares) }
+            screen.onActivity { activity ->
+                history.activate("other-drawer-fixture")
+                try {
+                    check(activity.fixtureDrawer().findViewById<View>(R.id.nav_shares).performClick())
+                    assertEquals(Page.Recent, model.page)
+                } finally {
+                    history.activate(owner)
+                }
+            }
+            clickItem(R.id.nav_trash)
+            expect(screen, "Trash ready") { model.page == Page.Trash && drawerClosed(it.findViewById(R.id.workspace_toolbar_layout)) }
+            setDrawerOpen(true)
             clickDrawer("常用清单.txt")
             expect(screen, "text preview opens from Trash using the favorite ID") {
                 dialogText(it, "Drawer favorite preview") != null && model.page == Page.Trash
@@ -631,8 +759,98 @@ class AppSmokeTest {
             }
             screen.onActivity(::clickUp)
             expectFavoritesParent(screen, model)
+            setDrawerOpen(true)
+            toggleFavorites()
+            state(expanded = false)
+            expect(screen, "collapsed Favorites represents the active Favorites page") { activity ->
+                activity.fixtureDrawer().findMenuItem(R.id.nav_stars_header)?.isChecked == true &&
+                    activity.fixtureDrawer().findMenuItem(R.id.nav_favorites)?.isChecked == false
+            }
         }
     }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun emptyFavoritesKeepTheAllFavoritesEntryAndSeparateDisclosurePreferences() {
+        WorkspaceFixtureApplication(instrumentation.targetContext).use { app ->
+            app.appearancePreferences().edit().putBoolean(DRIVE_FOLDER_STATS, false)
+                .putBoolean("drawer_favorites_expanded", false).putBoolean("drawer_more_expanded", true).commit()
+            val history = TransferHistory(app).apply { authenticate("drawer-empty@example.invalid") {} }
+            val base = FixtureGateway()
+            val gateway = object : Gateway by base {
+                override fun call(operation: String, vararg args: Pair<String, Any?>): Any? =
+                    if (operation == "starred") JSONArray() else base.call(operation, *args)
+            }
+            launchDrawerFixture(app, gateway, history).use { screen ->
+                val model = screen.onActivity { checkNotNull(it.fixtureCloudModel) }
+                expect(screen, "synthetic drive is ready") { model.signedIn && model.hasDriveListing }
+                screen.onActivity { it.findViewById<NavDrawerLayout>(R.id.workspace_toolbar_layout).setDrawerOpen(true, false) }
+                expect(screen, "old Favorites and separate More preferences load independently") { activity ->
+                    val drawer = activity.fixtureDrawer()
+                    model.drawerFavoritesLoaded && model.drawerFavorites.isEmpty() &&
+                        drawer.findMenuItem(R.id.nav_favorites)?.isVisible == false &&
+                        drawerMoreDestinations.keys.all { drawer.findMenuItem(it)?.isVisible == true }
+                }
+                revealDrawerItem(screen, "Favorites group") { it.findViewById(R.id.nav_stars_header) }
+                screen.onActivity { check(it.fixtureDrawer().findViewById<View>(R.id.nav_stars_header).performClick()) }
+                expect(screen, "an empty Favorites group still expands to All favorites") { activity ->
+                    val drawer = activity.fixtureDrawer()
+                    drawer.findMenuItem(R.id.nav_favorites)?.isVisible == true &&
+                        drawerMoreDestinations.keys.all { drawer.findMenuItem(it)?.isVisible == true }
+                }
+                revealDrawerItem(screen, "All favorites") { it.findViewById(R.id.nav_favorites) }
+                screen.onActivity { check(it.fixtureDrawer().findViewById<View>(R.id.nav_favorites).performClick()) }
+                expect(screen, "All favorites opens the empty Favorites page") { activity ->
+                    model.page == Page.Favorites && model.entries.isEmpty() && !model.loading &&
+                        drawerClosed(activity.findViewById(R.id.workspace_toolbar_layout))
+                }
+            }
+        }
+    }
+
+    private fun launchDrawerFixture(fixture: WorkspaceFixtureApplication, gateway: Gateway,
+                                    history: TransferHistory): FixtureActivity<MainActivity> {
+        val app = instrumentation.targetContext.applicationContext as DroidApplication
+        val token = java.util.UUID.randomUUID().toString()
+        val intent = Intent(app, MainActivity::class.java).putExtra("drawerFixture", token)
+        fun fixtureModel(activity: MainActivity) = ViewModelProvider(activity, viewModelFactory {
+            initializer { CloudModel(fixture, gateway, transferHistory = history) }
+        })["drawer-fixture", CloudModel::class.java]
+        if (Build.VERSION.SDK_INT < 29) {
+            return launchFixtureActivity(MainActivity::class.java, intent).also { screen ->
+                screen.onActivity { activity ->
+                    activity.fixtureCloudModel = fixtureModel(activity).also(activity::showFixture)
+                }
+            }
+        }
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPreCreated(activity: Activity, state: Bundle?) {
+                if (activity is MainActivity && activity.intent.getStringExtra("drawerFixture") == token) {
+                    activity.fixtureCloudModel = fixtureModel(activity)
+                }
+            }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        instrumentation.runOnMainSync { app.registerActivityLifecycleCallbacks(callbacks) }
+        return try {
+            launchFixtureActivity(MainActivity::class.java, intent).also { screen ->
+                if (drawerCaptureName() != null) screen.onActivity {
+                    check(app.activeCloudModel == null) { "Drawer QA must not start the real cloud model" }
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { app.unregisterActivityLifecycleCallbacks(callbacks) }
+        }
+    }
+
+    private fun drawerCaptureName(): String? =
+        InstrumentationRegistry.getArguments().getString("drawerCapture")?.takeIf { it.matches(Regex("[a-z0-9-]+")) }
 
     private fun drawerClosed(root: NavDrawerLayout): Boolean {
         if (root.drawerOffset != 0f) return false
@@ -642,13 +860,13 @@ class AppSmokeTest {
         return !pane.isShown || !pane.getGlobalVisibleRect(android.graphics.Rect())
     }
 
-    private fun sendSystemBack(screen: FixtureActivity<MainActivity>) {
+    private fun sendSystemBack(screen: FixtureActivity<MainActivity>, allowDialog: Boolean = false) {
         if (Build.VERSION.SDK_INT < 29) {
             screen.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             return
         }
         val display = screen.onActivity { activity ->
-            check(activity.hasWindowFocus())
+            check(activity.hasWindowFocus() || allowDialog && activity.window.decorView.isShown)
             checkNotNull(activity.window.decorView.display).displayId
         }
         val command = instrumentation.uiAutomation.executeShellCommand("input -d $display keyevent KEYCODE_BACK")
@@ -743,6 +961,7 @@ class AppSmokeTest {
         .firstOrNull { it.isClickable }
 
     private fun capture(view: View, directory: File, fileName: String) {
+        if (drawerCaptureName() != null && !fileName.startsWith("qa-drawer-")) return
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(android.graphics.Canvas(bitmap))
         File(directory, fileName).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -803,7 +1022,10 @@ internal class FixtureGateway(private val extraFavorites: Int = 0) : Gateway {
             "shares", "events", "trash" -> JSONArray()
             "starred" -> JSONArray().put(file("trips", "收藏的旅行归档", true))
                 .put(file("starred-note", "常用清单.txt", false)).apply {
-                    for (index in 1..extraFavorites) put(file("star-file-$index", "收藏文件 $index.txt", false))
+                    for (index in 1..extraFavorites) {
+                        val title = if (index == extraFavorites) LONG_DRAWER_FAVORITE else "收藏文件 $index.txt"
+                        put(file("star-file-$index", title, false))
+                    }
                 }
             "text" -> {
                 check(input["id"] == "starred-note")

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_settings_category">影片资料库</string>
+    <string name="metadata_settings">资料来源</string>
+    <string name="metadata_settings_summary">TMDB 请求语言和自托管 MetaTube 服务</string>
+    <string name="metadata_tmdb">TMDB</string>
+    <string name="metadata_tmdb_language">TMDB 请求语言</string>
+    <string name="metadata_language_follow_app">跟随应用语言</string>
+    <string name="metadata_adult_category">成人影片资料</string>
+    <string name="metadata_adult_enabled">启用成人影片资料</string>
+    <string name="metadata_adult_summary">允许通过你的 MetaTube 服务按番号匹配影片。</string>
+    <string name="metadata_metatube_setup">MetaTube 服务</string>
+    <string name="metadata_metatube_setup_summary">连接你自己的服务</string>
+    <string name="metadata_metatube_configured">已保存服务地址</string>
+    <string name="metadata_metatube_server">HTTPS 服务地址</string>
+    <string name="metadata_metatube_token">服务令牌（选填）</string>
+    <string name="metadata_metatube_dialog_help">填写 MetaTube 服务的 HTTPS 地址。令牌留空时，同一个地址会沿用已保存的令牌。</string>
+    <string name="metadata_metatube_invalid_endpoint">请输入有效的 HTTPS 服务地址</string>
+    <string name="metadata_metatube_invalid_token">请输入有效的服务令牌</string>
+    <string name="metadata_metatube_test">测试连接</string>
+    <string name="metadata_metatube_saved">已保存 MetaTube 服务</string>
+    <string name="metadata_metatube_connected">已连接到 MetaTube</string>
+    <string name="metadata_metatube_disconnect">断开 MetaTube</string>
+    <string name="metadata_metatube_disconnect_summary">移除此设备保存的服务地址和令牌。</string>
+    <string name="metadata_metatube_unavailable">无法连接到 MetaTube。</string>
+    <string name="metadata_metatube_auth_error">MetaTube 拒绝了连接。请检查服务令牌。</string>
+    <string name="metadata_metatube_tls_error">此设备无法验证服务的 HTTPS 证书。</string>
+    <string name="metadata_metatube_rate_limited">服务限制了请求频率，请稍后重试。</string>
+    <string name="metadata_metatube_storage_error">无法更新此设备上的 MetaTube 设置。</string>
+</resources>

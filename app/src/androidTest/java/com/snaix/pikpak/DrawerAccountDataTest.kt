@@ -52,18 +52,22 @@ class DrawerAccountDataTest {
         assertEquals(DrawerQuota(10L, null, unlimited = true), unlimited.storage)
     }
 
-    @Test fun cacheOnlyRestoresTheMatchingOwner() {
+    @Test fun accountCacheKeepsTheVerifiedLegacyProfileAndOtherAccounts() {
         val path = File(app.cacheDir, "drawer-account-test-${UUID.randomUUID()}.json")
         val cache = DrawerAccountCache(path)
         val profileA = DrawerAccountData.from(JSONObject("""{"user":{"name":"Account A"},"quota":{"usage":"15"}}"""))
         val profileB = DrawerAccountData.from(JSONObject("""{"user":{"name":"Account B"},"quota":{"usage":"35"}}"""))
         try {
-            cache.save("owner-a", profileA)
+            path.writeText("""{"owner":"owner-a","user":{"name":"Account A"},"quota":{"usage":"15"}}""")
             assertEquals(profileA, DrawerAccountCache(path).load("owner-a"))
             assertNull(cache.load("owner-b"))
             cache.clear("owner-b")
             assertEquals(profileA, cache.load("owner-a"))
             cache.save("owner-b", profileB)
+            assertEquals(profileA, cache.load("owner-a"))
+            assertEquals(profileB, cache.load("owner-b"))
+            cache.save("owner-a", profileA)
+            cache.clear("owner-a")
             assertNull(cache.load("owner-a"))
             assertEquals(profileB, cache.load("owner-b"))
         } finally {

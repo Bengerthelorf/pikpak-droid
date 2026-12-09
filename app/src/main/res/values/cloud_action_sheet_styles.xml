@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="CloudActionSheetDialog" parent="OneUI.BottomSheetDialog.Light">
+        <item name="bottomSheetStyle">@style/CloudActionSheetPanel</item>
+    </style>
+
+    <style name="CloudActionSheetPanel" parent="OneUI.BottomSheetStyle">
+        <!-- The native positive offset moves an expanded panel past the bottom edge
+             when its display has no navigation bar inset. Keep native nav avoidance. -->
+        <item name="topBottomInset">0dp</item>
+    </style>
+</resources>

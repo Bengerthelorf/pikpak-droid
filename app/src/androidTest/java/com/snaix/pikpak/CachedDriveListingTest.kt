@@ -5,13 +5,17 @@ import android.app.Application
 import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.inspector.WindowInspector
 import android.widget.ImageButton
+import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.BackEventCompat
 import androidx.appcompat.widget.SearchView
@@ -26,6 +30,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.textfield.TextInputEditText
 import dev.oneuiproject.oneui.layout.NavDrawerLayout
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
@@ -578,6 +583,194 @@ class CachedDriveListingTest {
     }
 
     @Test
+    fun indexedEmptyShowsEmptyWhileUncoveredShowsLoadFailure() = isolated { app, cloud ->
+        cloud.folders.addAll(listOf("empty-indexed", "uncovered"))
+        cloud.indexedListings[""] = listOf("empty-indexed", "uncovered")
+        cloud.indexedListings["empty-indexed"] = emptyList()
+        for (parent in listOf("", "empty-indexed", "uncovered")) {
+            cloud.listings[parent] = emptyList()
+            cloud.hold(parent, error = "network").release.countDown()
+        }
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "offline root from complete index") {
+                !model.loading && model.hasDriveListing && row(it, "empty-indexed") != null && row(it, "uncovered") != null
+            }
+            screen.onActivity { clickRow(it, "empty-indexed") }
+            expect(screen, "indexed empty folder shows a known empty directory") {
+                !model.loading && model.folder.id == "empty-indexed" && model.hasDriveListing &&
+                    model.loadError != null && row(it, appString(R.string.ui_no_files)) != null
+            }
+            cloud.hold("", error = "network").release.countDown()
+            screen.onActivity { check(model.back()) }
+            expect(screen, "parent listing after Back") { !model.loading && row(it, "uncovered") != null }
+            screen.onActivity { clickRow(it, "uncovered") }
+            expect(screen, "uncovered folder shows a load error without a known-empty row") {
+                !model.loading && model.folder.id == "uncovered" && !model.hasDriveListing &&
+                    model.loadError != null && row(it, appString(R.string.ui_load_failed)) != null &&
+                    row(it, appString(R.string.ui_no_files)) == null
+            }
+        }
+    }
+
+    @Test fun directoryFirstVisibleTimingsAndRefreshSelection() = isolated { app, cloud ->
+        val files = List(500) { "item-" + it.toString().padStart(4, '0') + ".txt" }
+        val owner = checkNotNull(TransferHistory(app).verifiedAccountScope())
+        val disk = DriveListingCache(app)
+        val labels = listOf("remote_cold", "disk_offline", "core_offline", "memory_with_refresh")
+        val cases = labels.associateWith { mutableListOf<Long>() }
+        cloud.listings[""] = emptyList()
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "drive ready") { !model.loading && model.signedIn }
+            repeat(5) { sample ->
+                for (label in labels) {
+                    val id = "$label-$sample"
+                    cloud.listings[id] = files
+                    val folder = CloudFile(id, id, folder = true)
+                    when (label) {
+                        "disk_offline" -> disk.write(owner, id, files.map { CloudFile(it, it, folder = false) }, disk.beginRead())
+                        "core_offline" -> cloud.indexedListings[id] = files
+                        "memory_with_refresh" -> {
+                            screen.onActivity { model.openFolder(folder) }
+                            expect(screen, "memory prime") { !model.loading && model.entries.size == 500 }
+                            screen.onActivity { assertTrue(model.back()) }
+                            expect(screen, "root after memory prime") { !model.loading && model.folder.id.isEmpty() }
+                        }
+                    }
+                    val gate = if (label == "remote_cold") null else cloud.hold(id,
+                        error = if (label.endsWith("offline")) "network" else null)
+                    if (label.endsWith("offline")) gate?.release?.countDown()
+                    val started = screen.onActivity {
+                        SystemClock.elapsedRealtimeNanos().also { model.openFolder(folder) }
+                    }
+                    try {
+                        expect(screen, "500 visible entries for $label") {
+                            model.folder.id == id && model.entries.size == 500 && row(it, files.first()) != null
+                        }
+                        cases.getValue(label).add((SystemClock.elapsedRealtimeNanos() - started) / 1_000_000)
+                        if (label == "memory_with_refresh") {
+                            screen.onActivity {
+                                assertTrue(model.loading)
+                                model.select(model.entries.first())
+                            }
+                        }
+                    } finally {
+                        gate?.release?.countDown()
+                    }
+                    expect(screen, "refresh completes for $label") { !model.loading && model.entries.size == 500 }
+                    screen.onActivity {
+                        if (label == "memory_with_refresh") {
+                            assertEquals(setOf(files.first()), model.selected)
+                            model.clearSelection()
+                        }
+                        if (label.endsWith("offline")) assertTrue(model.loadError != null)
+                        assertTrue(model.back())
+                    }
+                    expect(screen, "root ready after $label") { !model.loading && model.folder.id.isEmpty() }
+                }
+            }
+            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+                cases.forEach { (name, values) ->
+                    val sorted = values.sorted()
+                    putString("directory_$name", "n=%d median_ms=%d p95_ms=%d samples_ms=%s"
+                        .format(values.size, sorted[2], sorted.last(), values))
+                }
+            })
+        }
+    }
+
+    @Test fun savedSearchRestoresFiltersAndClearingKeepsTheKeyword() = searchPreset(supportsFilters = true)
+
+    @Test fun oldCoreExplainsSavedFiltersBeforeReturningNameMatches() = searchPreset(supportsFilters = false)
+
+    private fun searchPreset(supportsFilters: Boolean) = isolated { app, cloud ->
+        cloud.supportsFilteredDriveSearch = supportsFilters
+        cloud.listings[""] = listOf("folder", "folder.txt")
+        cloud.listings["*"] = cloud.listings.getValue("")
+        val owner = checkNotNull(TransferHistory(app).verifiedAccountScope())
+        val preset = SavedDriveSearch("Test workspace preset", "folder", DriveSearchScope.EntireDrive,
+            DriveSearchFilters(directoriesOnly = true))
+        SavedDriveSearches(app).save(owner, preset)
+        workspace(app, cloud) { screen, model ->
+            expect(screen, "drive ready") { !model.loading && model.signedIn }
+            screen.onActivity { model.searchDrive() }
+            expect(screen, "search with a saved-search entry") { row(it, it.getString(R.string.search_saved)) != null }
+            screen.onActivity { clickRow(it, it.getString(R.string.search_saved)) }
+            chooseSearchAction(screen, preset.name)
+            chooseSearchAction(screen, screen.onActivity { it.getString(R.string.search_run_saved) })
+            expect(screen, "applied search and restored toolbar keyword") { activity ->
+                !model.loading && model.query == "folder" && model.location.search?.filters == preset.filters &&
+                    activity.findViewById<ViewGroup>(android.R.id.content).descendants.filterIsInstance<SearchView>()
+                        .any { it.query.toString() == "folder" }
+            }
+            screen.onActivity {
+                if (supportsFilters) {
+                    assertEquals(true, model.searchStatus?.complete)
+                    assertEquals(listOf("folder"), model.entries.map(CloudFile::id))
+                } else {
+                    assertEquals(false, model.searchStatus?.complete)
+                    assertTrue(model.entries.isEmpty())
+                    assertTrue(row(it, it.getString(R.string.search_filters_unavailable)) != null)
+                }
+                clickRow(it, it.getString(R.string.search_filters))
+            }
+            chooseSearchAction(screen, screen.onActivity { it.getString(R.string.search_clear_filters) })
+            expect(screen, "original name search after clearing filters") {
+                !model.loading && model.searchStatus?.complete == true && model.query == "folder" &&
+                    model.location.search?.filters?.isActive == false &&
+                    model.entries.map(CloudFile::id).toSet() == setOf("folder", "folder.txt")
+            }
+            if (supportsFilters && Build.VERSION.SDK_INT >= 29) {
+                screen.onActivity { clickRow(it, it.getString(R.string.search_filters)) }
+                chooseSearchAction(screen, screen.onActivity { it.getString(R.string.search_directories_only) })
+                expect(screen, "folder-only condition edited from its panel") {
+                    !model.loading && model.location.search?.filters?.directoriesOnly == true &&
+                        model.entries.map(CloudFile::id) == listOf("folder")
+                }
+                screen.onActivity {
+                    val sheet = it.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG) as CloudActionSheet
+                    sheet.dismissNow()
+                    clickRow(it, it.getString(R.string.search_saved))
+                }
+                chooseSearchAction(screen, screen.onActivity { it.getString(R.string.search_save_current) })
+                fun field(): TextInputEditText? =
+                    WindowInspector.getGlobalWindowViews().filterIsInstance<ViewGroup>()
+                        .flatMap { it.descendants.toList() }.filterIsInstance<TextInputEditText>()
+                        .singleOrNull { it.isShown }
+                expect(screen, "saved-search name field") { field() != null }
+                val savedName = "Saved from the search panel"
+                screen.onActivity {
+                    val name = checkNotNull(field())
+                    name.setText(savedName)
+                    check(name.rootView.findViewById<View>(android.R.id.button1).performClick())
+                }
+                chooseSearchAction(screen, savedName)
+                val saved = SavedDriveSearches(app).load(owner).single { it.name == savedName }
+                assertEquals("folder", saved.term)
+                assertTrue(saved.filters.directoriesOnly)
+            }
+        }
+    }
+
+    private fun chooseSearchAction(screen: FixtureActivity<MainActivity>, title: String) {
+        fun list(activity: MainActivity) =
+            activity.supportFragmentManager.findFragmentByTag(CloudActionSheet.TAG)?.view
+                ?.findViewById<ListView>(R.id.cloud_sheet_actions)
+        fun ListView.position() = (0 until count).firstOrNull { (adapter.getItem(it) as? Choice)?.title == title }
+        expect(screen, "search choice $title") { activity -> list(activity)?.position() != null }
+        screen.onActivity { activity -> list(activity)?.let { it.setSelection(checkNotNull(it.position())) } }
+        expect(screen, "visible search choice $title") { activity ->
+            val menu = list(activity) ?: return@expect false
+            val position = menu.position() ?: return@expect false
+            menu.getChildAt(position - menu.firstVisiblePosition) != null
+        }
+        screen.onActivity { activity ->
+            val menu = checkNotNull(list(activity))
+            val position = checkNotNull(menu.position())
+            check(menu.performItemClick(menu.getChildAt(position - menu.firstVisiblePosition), position, menu.adapter.getItemId(position)))
+        }
+    }
+
+    @Test
     fun backDuringFolderEntryKeepsParentAfterLateChildResponse() = isolated { app, cloud ->
         cloud.listings[""] = listOf("folder", "parent.txt")
         cloud.listings["folder"] = listOf("late-child.txt")
@@ -778,6 +971,7 @@ class CachedDriveListingTest {
 
     private class Listings : Gateway {
         override var supportsFolderIndex = false
+        override var supportsFilteredDriveSearch = false
         val listings = ConcurrentHashMap<String, List<String>>()
         val indexedListings = ConcurrentHashMap<String, List<String>>()
         override val supportsCachedDriveListing get() = indexedListings.isNotEmpty()
@@ -818,6 +1012,15 @@ class CachedDriveListingTest {
             if (operation == "folder_stats_cached") {
                 respond(operation)
                 return JSONObject().put("folder", JSONObject().put("bytes", "123").put("is_empty", false))
+            }
+            if (operation == "drive_search_filtered") {
+                check(supportsFilteredDriveSearch)
+                val filters = args.toMap()["filters"] as JSONObject
+                check(filters.getBoolean("directories_only"))
+                val rows = JSONArray().put(JSONObject().put("id", "folder").put("name", "folder").put("kind", "Folder"))
+                return JSONObject().put("files", rows).put("count", 1).put("has_next", false)
+                    .put("checked_at", System.currentTimeMillis() / 1_000).put("snapshot", "a".repeat(32))
+                    .put("snapshot_changed", false)
             }
             val parent = args.toMap().getValue("parent") as String
             val files = when (operation) {

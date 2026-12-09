@@ -9,17 +9,20 @@ import org.json.JSONObject
 internal class DanmakuCache(cacheDir: File, private val owner: String?) {
     private val directory = File(cacheDir, "danmaku")
 
+    fun <T> cached(service: String, path: String, query: String, parse: (JSONObject) -> T): T? =
+        read(digestKey(owner.orEmpty(), service, path, query), parse)
+
+    private fun <T> read(key: String, parse: (JSONObject) -> T): T? = synchronized(directoryLock) {
+        val file = File(directory, "$key.json")
+        if (file.fresh()) runCatching { parse(JSONObject(file.readText())) }.getOrNull() else null
+    }
+
     fun <T> load(service: String, path: String, query: String, fetch: () -> JSONObject, parse: (JSONObject) -> T): T {
         val key = digestKey(owner.orEmpty(), service, path, query)
         val file = File(directory, "$key.json")
         // Coalesce duplicate requests without holding the directory lock during network I/O.
         return synchronized(requestLocks[key.hashCode().and(Int.MAX_VALUE) % requestLocks.size]) {
-            val cached = synchronized(directoryLock) {
-                if (file.fresh()) runCatching { JSONObject(file.readText()) }.getOrNull() else null
-            }
-            if (cached != null) {
-                runCatching { parse(cached) }.onSuccess { return@synchronized it }
-            }
+            read(key, parse)?.let { return@synchronized it }
             val response = fetch()
             val result = parse(response)
             synchronized(directoryLock) {

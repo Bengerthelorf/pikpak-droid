@@ -4,21 +4,25 @@
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="AppCompatResource">
 
-    <group android:id="@+id/nav_activity" android:checkableBehavior="single">
-        <item android:id="@+id/nav_tasks" android:orderInCategory="10" android:title="@string/drawer_tasks" app:showAsAction="always" />
-        <item android:id="@+id/nav_shares" android:orderInCategory="10" android:title="@string/drawer_shares" app:showAsAction="always" />
+    <group android:id="@+id/nav_browse" android:checkableBehavior="single">
+        <item android:id="@+id/nav_files" android:orderInCategory="10" android:title="@string/drawer_drive_destination" app:contentDescription="@string/drawer_drive_destination" app:showAsAction="always" />
+        <item android:id="@+id/nav_media_library" android:orderInCategory="11" android:title="@string/library_title" app:contentDescription="@string/library_title" app:showAsAction="always" />
     </group>
-    <group android:id="@+id/nav_library" android:checkableBehavior="single">
-        <item android:id="@+id/nav_files" android:orderInCategory="20" android:title="@string/drawer_drive_destination" app:showAsAction="always" />
-        <item android:id="@+id/nav_recent" android:orderInCategory="20" android:title="@string/drawer_recent" app:showAsAction="always" />
-        <item android:id="@+id/nav_watch_history" android:orderInCategory="20" android:title="@string/watch_history" app:showAsAction="always" />
-        <item android:id="@+id/nav_trash" android:orderInCategory="20" android:title="@string/drawer_trash_destination" app:showAsAction="always" />
+    <group android:id="@+id/nav_transfers" android:checkableBehavior="single">
+        <item android:id="@+id/nav_tasks" android:orderInCategory="20" android:title="@string/drawer_tasks" app:contentDescription="@string/drawer_tasks" app:showAsAction="always" />
+        <item android:id="@+id/nav_offline_library" android:orderInCategory="21" android:title="@string/offline_library" app:contentDescription="@string/offline_library" android:checkable="false" app:showAsAction="always" />
+    </group>
+    <group android:id="@+id/nav_secondary" android:checkableBehavior="single">
+        <item android:id="@+id/nav_more_destinations" android:orderInCategory="25" android:title="@string/drawer_more_destinations" app:contentDescription="@string/drawer_more_destinations" app:showAsAction="always" />
+        <item android:id="@+id/nav_recent" android:orderInCategory="26" android:title="@string/drawer_recent" app:contentDescription="@string/drawer_recent" android:visible="false" app:showAsAction="always" />
+        <item android:id="@+id/nav_shares" android:orderInCategory="27" android:title="@string/drawer_shares" app:contentDescription="@string/drawer_shares" android:visible="false" app:showAsAction="always" />
+        <item android:id="@+id/nav_trash" android:orderInCategory="28" android:title="@string/drawer_trash" app:contentDescription="@string/drawer_trash" android:visible="false" app:showAsAction="always" />
+        <item android:id="@+id/nav_watch_history" android:orderInCategory="29" android:title="@string/watch_history" app:contentDescription="@string/watch_history" android:visible="false" app:showAsAction="always" />
     </group>
     <group android:id="@+id/nav_stars" android:checkableBehavior="single">
-        <item android:id="@+id/nav_stars_header" android:orderInCategory="30" android:title="@string/drawer_favorites"
-            android:checkable="false" app:showAsAction="always" />
+        <item android:id="@+id/nav_stars_header" android:orderInCategory="30" android:title="@string/drawer_favorites" app:contentDescription="@string/drawer_favorites" app:showAsAction="always" />
         <item android:id="@+id/nav_favorites" android:title="@string/drawer_all_favorites"
-            android:orderInCategory="32" app:showAsAction="always" />
+            android:orderInCategory="33" app:contentDescription="@string/drawer_all_favorites" app:showAsAction="always" />
         <!-- The submenu exposes the enclosing SESL menu for inserting account-specific rows. -->
         <item android:id="@+id/nav_favorites_menu" android:orderInCategory="90" android:visible="false" android:title="@string/drawer_favorites">
             <menu />

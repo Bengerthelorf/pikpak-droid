@@ -137,6 +137,15 @@
                         android:text="@string/about_github_repository" />
                 </LinearLayout>
 
+                <ImageView
+                    android:layout_width="100dp"
+                    android:layout_height="16dp"
+                    android:layout_marginStart="12dp"
+                    android:layout_marginTop="18dp"
+                    android:contentDescription="TMDB"
+                    android:scaleType="fitStart"
+                    android:src="@drawable/tmdb_approved_logo" />
+
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

@@ -1,0 +1,8 @@
+<resources>
+    <string name="account_switch">切換帳號</string>
+    <string name="account_add">新增帳號</string>
+    <string name="account_existing">現有帳號</string>
+    <string name="account_active">%1$s（目前）</string>
+    <string name="model_account_switching">正在切換帳號…</string>
+    <string name="account_sign_in_again">此帳號的工作階段已失效。請選擇「新增帳號」重新登入。</string>
+</resources>

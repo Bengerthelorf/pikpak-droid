@@ -79,7 +79,6 @@ internal fun showDanmakuAppearance(context: Context) {
             contentDescription = context.getString(label)
             max = range.last - range.first
             progress = value - range.first
-            minHeight = context.dp(48)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                     title.text = context.getString(summary, progress + range.first)
@@ -88,7 +87,7 @@ internal fun showDanmakuAppearance(context: Context) {
                 override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
             })
         }
-        form.addView(control, LinearLayout.LayoutParams(-1, -2))
+        form.addView(control, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.controlTouchSize))
         return control
     }
     val scrolling = check(R.string.danmaku_scrolling, current.scrolling)

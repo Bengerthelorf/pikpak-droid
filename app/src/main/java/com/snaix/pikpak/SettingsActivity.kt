@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.preference.ListPreference
 import androidx.preference.MultiSelectListPreference
@@ -19,13 +20,20 @@ import androidx.preference.SwitchPreferenceCompat
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 
 private const val SETTINGS_SECTION = "settings_section"
+private const val LIBRARY_FOLDER_ID = "library_metadata_folder_id"
+private const val LIBRARY_FOLDER_OWNER = "library_metadata_folder_owner"
 private const val OPEN_DIRECTORY_CACHE = "open_directory_cache"
 private const val NOTIFICATIONS = "app_notifications"
 
 internal enum class SettingsSection(val title: Int, val summary: Int, val icon: Symbol) {
     Display(R.string.settings_display, R.string.settings_display_summary, Symbol.Sun),
-    Playback(R.string.settings_playback, R.string.settings_playback_summary, Symbol.Play),
+    Playback(R.string.settings_playback, playbackSettingsSummary, Symbol.Play),
+    Metadata(R.string.metadata_settings, R.string.metadata_settings_summary, Symbol.Movie),
+    LibraryFolders(R.string.library_metadata_folders, R.string.library_metadata_folders_summary, Symbol.Folder),
+    LibraryFolderPolicy(R.string.library_metadata_folder_policy, R.string.library_metadata_folders_summary, Symbol.Folder),
+    Tmdb(R.string.tmdb_settings, R.string.tmdb_settings_summary, Symbol.Movie),
     Cache(R.string.settings_cache, R.string.settings_cache_summary, Symbol.Folder),
+    Backup(R.string.backup_title, R.string.backup_settings_summary, Symbol.Clock),
     Cleanup(R.string.settings_cleanup, R.string.settings_cleanup_summary, Symbol.Trash),
     Developer(R.string.developer_options_title, R.string.developer_options_summary, Symbol.Settings),
 }
@@ -33,10 +41,20 @@ internal enum class SettingsSection(val title: Int, val summary: Int, val icon: 
 internal fun settingsIntent(context: Context, section: SettingsSection): Intent =
     Intent(context, SettingsActivity::class.java).putExtra(SETTINGS_SECTION, section.name)
 
+internal fun libraryMetadataFolderIntent(context: Context, access: PlaybackAccess, folderId: String): Intent =
+    settingsIntent(context, SettingsSection.LibraryFolderPolicy)
+        .putExtra(LIBRARY_FOLDER_ID, folderId).putExtra(LIBRARY_FOLDER_OWNER, access.owner)
+
+internal fun Context.hasBundledTmdb() = validTmdbToken(getString(R.string.tmdb_app_read_token))
+
+private fun Intent.opensBundledTmdbSettings(context: Context) =
+    getStringExtra(SETTINGS_SECTION) == SettingsSection.Tmdb.name && context.hasBundledTmdb()
+
 private fun Intent.settingsSection(context: Context): SettingsSection? {
     val value = getStringExtra(SETTINGS_SECTION)
     return SettingsSection.entries.firstOrNull { it.name == value }
         ?.takeUnless { it == SettingsSection.Developer && !DeveloperOptions.isEnabled(context) }
+        ?.takeUnless { it == SettingsSection.Tmdb && context.hasBundledTmdb() }
         ?: SettingsSection.Cache.takeIf { getBooleanExtra(OPEN_DIRECTORY_CACHE, false) }
 }
 
@@ -71,19 +89,27 @@ class SettingsActivity : MiniPlayerHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        section = intent.settingsSection(this)
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).showBackButton(onBackPressedDispatcher::onBackPressed)
-        if (savedInstanceState == null) showSection() else updateTitle()
+        afterAppUnlock {
+            section = intent.settingsSection(this)
+            if (savedInstanceState == null || intent.opensBundledTmdbSettings(this)) showSection() else updateTitle()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        val next = intent.settingsSection(this)
-        if (section == next) return
-        section = next
-        showSection()
+        afterAppUnlock {
+            val folderChanged = this.intent.getStringExtra(LIBRARY_FOLDER_ID) != intent.getStringExtra(LIBRARY_FOLDER_ID) ||
+                this.intent.getStringExtra(LIBRARY_FOLDER_OWNER) != intent.getStringExtra(LIBRARY_FOLDER_OWNER)
+            setIntent(intent)
+            val next = intent.settingsSection(this)
+            if (section != next || intent.opensBundledTmdbSettings(this) ||
+                (next == SettingsSection.LibraryFolderPolicy && folderChanged)) {
+                section = next
+                showSection()
+            }
+        }
     }
 
     private fun updateTitle() {
@@ -92,11 +118,28 @@ class SettingsActivity : MiniPlayerHostActivity() {
         )
     }
 
+    internal fun showLibraryFolderTitle(name: String?) {
+        if (section != SettingsSection.LibraryFolderPolicy) return
+        if (name == null) updateTitle()
+        else findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).setTitle(name)
+    }
+
     private fun showSection() {
         updateTitle()
         val fragment = when (section) {
             SettingsSection.Cache -> CacheSettingsFragment()
+            SettingsSection.Backup -> BackupSettingsFragment()
             SettingsSection.Cleanup -> CleanupSettingsFragment()
+            SettingsSection.Metadata -> MediaMetadataSettingsFragment()
+            SettingsSection.LibraryFolders -> LibraryFolderMetadataSettingsFragment()
+            SettingsSection.LibraryFolderPolicy -> LibraryFolderMetadataSettingsFragment().apply {
+                arguments = Bundle().apply {
+                    putBoolean(LibraryFolderMetadataSettingsFragment.FOLDER_DETAIL, true)
+                    putString(LibraryFolderMetadataSettingsFragment.FOLDER_ID, intent.getStringExtra(LIBRARY_FOLDER_ID))
+                    putString(LibraryFolderMetadataSettingsFragment.FOLDER_OWNER, intent.getStringExtra(LIBRARY_FOLDER_OWNER))
+                }
+            }
+            SettingsSection.Tmdb -> TmdbSettingsFragment()
             else -> WorkspacePreferencesFragment()
         }
         supportFragmentManager.beginTransaction().replace(R.id.workspace_settings_preferences, fragment).commitNow()
@@ -119,11 +162,67 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun PreferenceGroup.addOverview() {
-        SettingsSection.entries.forEach { settingsLink(it) }
+        category(R.string.settings_experience_category).apply {
+            settingsLink(SettingsSection.Display)
+            settingsLink(SettingsSection.Playback)
+            addWidgetSettings()
+        }
+        category(R.string.metadata_settings_category).settingsLink(SettingsSection.Metadata)
+        category(R.string.settings_privacy_system_category).addPrivacyAndSystemSettings()
+        category(R.string.settings_storage_backup_category).apply {
+            settingsLink(SettingsSection.Cache)
+            settingsLink(SettingsSection.Backup)
+            settingsLink(SettingsSection.Cleanup)
+        }
+        category(R.string.app_update_category).addAboutAndUpdateSettings()
+        settingsLink(SettingsSection.Developer)
         findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(context)
+    }
+
+    private fun PreferenceGroup.addWidgetSettings() {
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = WorkspaceWidget.PREFERENCE
+            setTitle(R.string.widget_sections_title)
+            setSummary(R.string.widget_sections_summary)
+            icon = context.icon(Symbol.Play, context.accentColor())
+            setDefaultValue(false)
+            setOnPreferenceChangeListener { _, _ ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    WorkspaceWidget.refresh(context)
+                }
+                true
+            }
+        })
+    }
+
+    private fun PreferenceGroup.addPrivacyAndSystemSettings() {
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = "app_lock"
+            setTitle(R.string.privacy_title)
+            setSummary(R.string.privacy_summary)
+            icon = context.icon(Symbol.Lock, context.accentColor())
+            isPersistent = false
+            val privacy = (requireActivity() as SettingsActivity).privacy
+            isChecked = privacy.state.value.enabled
+            setOnPreferenceChangeListener { _, enabled ->
+                privacy.configure(enabled == true).also { saved ->
+                    if (!saved) Toast.makeText(context, R.string.privacy_credential_required, Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = "drive_documents"
+            setTitle(R.string.drive_documents_title)
+            setSummary(R.string.drive_documents_summary)
+            icon = context.icon(Symbol.Folder, context.accentColor())
+            isPersistent = false
+            val documents = (requireActivity().application as DroidApplication).driveDocuments
+            isChecked = documents.enabled
+            setOnPreferenceChangeListener { _, value -> documents.setEnabled(value == true) }
+        })
         addPreference(Preference(context).apply {
             key = NOTIFICATIONS
-            setTitle(R.string.ui_cache_progress_notification)
+            setTitle(R.string.ui_app_notifications)
             icon = context.icon(Symbol.Clock, context.accentColor())
             isPersistent = false
             setOnPreferenceClickListener {
@@ -131,36 +230,37 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 true
             }
         })
-        category(R.string.app_update_category).apply {
-            addPreference(Preference(context).apply {
-                key = "about_app"
-                title = getString(R.string.about_app_title, getString(R.string.app_name))
-                summary = context.installedAppVersion().name
-                isIconSpaceReserved = false
-                setOnPreferenceClickListener {
-                    startActivity(Intent(context, AboutActivity::class.java))
-                    true
-                }
-            })
-            addPreference(SwitchPreferenceCompat(context).apply {
-                key = AUTO_APP_UPDATE_CHECK
-                setTitle(R.string.app_update_auto_check)
-                setSummary(R.string.app_update_auto_check_summary)
-                setDefaultValue(AUTO_APP_UPDATE_DEFAULT)
-                isIconSpaceReserved = false
-            })
-            addPreference(Preference(context).apply {
-                title = "PikPak Core"
-                val core = CoreRuntime.active
-                summary = getString(if (core.sha256.isEmpty()) R.string.ui_bundled_core_version else R.string.ui_standalone_core_version,
-                    core.description)
-                isIconSpaceReserved = false
-                setOnPreferenceClickListener {
-                    startActivity(Intent(context, CoreSettingsActivity::class.java))
-                    true
-                }
-            })
-        }
+    }
+
+    private fun PreferenceGroup.addAboutAndUpdateSettings() {
+        addPreference(Preference(context).apply {
+            key = "about_app"
+            title = getString(R.string.about_app_title, getString(R.string.app_name))
+            summary = context.installedAppVersion().name
+            isIconSpaceReserved = false
+            setOnPreferenceClickListener {
+                startActivity(Intent(context, AboutActivity::class.java))
+                true
+            }
+        })
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = AUTO_APP_UPDATE_CHECK
+            setTitle(R.string.app_update_auto_check)
+            setSummary(R.string.app_update_auto_check_summary)
+            setDefaultValue(AUTO_APP_UPDATE_DEFAULT)
+            isIconSpaceReserved = false
+        })
+        addPreference(Preference(context).apply {
+            title = "PikPak Core"
+            val core = CoreRuntime.active
+            summary = getString(if (core.sha256.isEmpty()) R.string.ui_bundled_core_version else R.string.ui_standalone_core_version,
+                core.description)
+            isIconSpaceReserved = false
+            setOnPreferenceClickListener {
+                startActivity(Intent(context, CoreSettingsActivity::class.java))
+                true
+            }
+        })
     }
 
     private fun PreferenceGroup.addDisplaySettings() {
@@ -173,6 +273,17 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 AppLanguages.open(requireActivity() as AppCompatActivity)
                 true
             }
+        })
+        addPreference(ListPreference(context).apply {
+            val pages = listOf(Page.Files, Page.Library)
+            key = APPEARANCE_STARTUP_PAGE
+            setTitle(R.string.workspace_settings_startup_page)
+            setDialogTitle(R.string.workspace_settings_startup_page)
+            entries = arrayOf(getString(R.string.drawer_drive_destination), getString(R.string.library_title))
+            entryValues = pages.map(Page::name).toTypedArray()
+            setDefaultValue(Page.Files.name)
+            summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            isIconSpaceReserved = false
         })
         addPreference(ListPreference(context).apply {
             key = APPEARANCE_THEME

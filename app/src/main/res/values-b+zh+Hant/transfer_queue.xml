@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_space_exhausted">釋放空間後重試，或取消工作以清理暫存資料。</string>
+    <string name="transfer_destination_unverified">開始新下載前請檢查目標資料夾，檔案可能已經建立。</string>
+    <string name="transfer_select_original_folder">重新選擇原資料夾</string>
+    <string name="transfer_queue_controls">佇列操作</string>
+    <string name="transfer_pause_all">批次暫停下載</string>
+    <string name="transfer_retry_failed">重試失敗的下載</string>
+    <string name="transfer_prioritize">移到佇列前端</string>
+    <string name="transfer_paused_playback">已為播放暫停</string>
+    <string name="transfer_recovered">重新啟動後可繼續</string>
+    <string name="transfer_space_unknown">未知</string>
+    <string name="transfer_stage_free">暫存磁碟區可用空間</string>
+    <string name="transfer_target_free">目標磁碟區可用空間</string>
+    <string name="transfer_target_shared">目標與暫存共用可用空間</string>
+    <string name="transfer_stage_peak">預估暫存尖峰</string>
+    <string name="transfer_target_needed">預估目標所需空間</string>
+    <string name="transfer_shared_peak">預估同磁碟區尖峰</string>
+    <string name="transfer_folder_estimate">開始下載後將逐項檢查資料夾內容。</string>
+    <string name="transfer_already_queued">此位置已有下載工作。</string>
+</resources>

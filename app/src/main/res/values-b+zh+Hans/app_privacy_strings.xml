@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_title">应用锁</string>
+    <string name="privacy_summary">离开应用或熄屏后，需要验证设备身份。隐藏最近任务预览和通知详情，关闭系统画中画。</string>
+    <string name="privacy_locked">PikPak-Droid 已锁定</string>
+    <string name="privacy_unlock">解锁 PikPak-Droid</string>
+    <string name="privacy_unlock_action">解锁</string>
+    <string name="privacy_credential_required">请先在 Android 设置中启用设备锁屏凭据，再重试。</string>
+    <string name="privacy_notification">打开 PikPak-Droid 查看进度</string>
+</resources>

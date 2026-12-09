@@ -106,10 +106,12 @@ internal data class DrawerAccountData(
 /** Stores only fields displayed by the app, keyed to the verified account. */
 internal class DrawerAccountCache(file: File) {
     constructor(context: Context) : this(File(context.noBackupFilesDir, "drawer-account.json"))
-    private val stored = AtomicFile(file)
+    private val legacy = AtomicFile(file)
+    private val directory = File(file.parentFile, "${file.name}.accounts")
+    private fun snapshot(owner: String) = AtomicFile(File(directory, digestKey(owner) + ".json"))
 
     fun load(owner: String): DrawerAccountData? = synchronized(lock) {
-        read(owner)?.let(DrawerAccountData::from)
+        (read(snapshot(owner), owner) ?: read(legacy, owner))?.let(DrawerAccountData::from)
     }
 
     fun save(owner: String, profile: DrawerAccountData) {
@@ -127,6 +129,7 @@ internal class DrawerAccountCache(file: File) {
             .put("bandwidth", bands)
             .put("vip", profile.membership?.let { JSONObject().put("type", it.tier).put("status", it.status).put("expire", it.expiry) })
         synchronized(lock) {
+            val stored = snapshot(owner)
             val stream = stored.startWrite()
             try {
                 stream.write(encoded.toString().toByteArray(Charsets.UTF_8))
@@ -139,10 +142,11 @@ internal class DrawerAccountCache(file: File) {
     }
 
     fun clear(owner: String) = synchronized(lock) {
-        if (read(owner) != null) stored.delete()
+        snapshot(owner).delete()
+        if (read(legacy, owner) != null) legacy.delete()
     }
 
-    private fun read(owner: String): JSONObject? = runCatching { JSONObject(stored.readFully().toString(Charsets.UTF_8)) }
+    private fun read(stored: AtomicFile, owner: String): JSONObject? = runCatching { JSONObject(stored.readFully().toString(Charsets.UTF_8)) }
         .getOrNull()?.takeIf { it.stringOrNull("owner") == owner }
 
     private companion object {

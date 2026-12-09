@@ -3,6 +3,7 @@ package com.snaix.pikpak
 import android.text.InputType
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.widget.doAfterTextChanged
@@ -18,14 +19,15 @@ internal fun AlertDialog.Builder.positiveIntegerDialog(
     val input = AppCompatEditText(context).apply {
         id = android.R.id.edit
         isSingleLine = true
-        inputType = InputType.TYPE_CLASS_NUMBER
+        inputType = InputType.TYPE_CLASS_NUMBER or (if (validRange.first < 0) InputType.TYPE_NUMBER_FLAG_SIGNED else 0)
         imeOptions = EditorInfo.IME_ACTION_DONE
         setHint(hint)
         setText(initial?.toString().orEmpty())
         setSelectAllOnFocus(true)
     }
     fun value() = input.text?.toString()?.toIntOrNull()?.takeIf { it in validRange }
-    val dialog = setView(context.dialogForm(listOf(input)))
+    val form = ScrollView(context).apply { addView(context.dialogForm(listOf(input))) }
+    val dialog = setView(form)
         .setNegativeButton(R.string.ui_cancel, null)
         .setPositiveButton(confirmLabel, null)
         .create()
@@ -37,6 +39,7 @@ internal fun AlertDialog.Builder.positiveIntegerDialog(
         }
         save.setOnClickListener {
             value()?.let {
+                save.confirmHapticFeedback()
                 confirm(it)
                 dialog.dismiss()
             }

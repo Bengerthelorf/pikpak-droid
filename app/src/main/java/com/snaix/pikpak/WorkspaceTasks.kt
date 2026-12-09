@@ -89,7 +89,30 @@ internal class WorkspaceTasks(
             if (tab == TaskTab.Upload) WorkspaceRow(appString(R.string.ui_no_uploads), appString(R.string.ui_upload_hint), direction, action = actions::newUpload)
             else WorkspaceRow(appString(R.string.ui_no_device_downloads), appString(R.string.ui_device_download_hint), direction) { model.open(Page.Files) },
         )
-        return records.map { record ->
+        val ordered = records.sortedWith(compareBy<LocalTransfer> {
+            when (it.status) {
+                TransferStatus.Running, TransferStatus.Pausing, TransferStatus.Cancelling -> 0
+                TransferStatus.Queued -> 1
+                else -> 2
+            }
+        }.thenBy { if (it.status == TransferStatus.Queued) it.queueOrder else 0 })
+        val session = model.transferSession()
+        val controls = buildList {
+            if (session != null && tab == TaskTab.Download) {
+                if (records.any { it.allows(TransferAction.Pause) }) add(Choice(appString(R.string.transfer_pause_all), Symbol.Pause) {
+                    model.pauseDownloads(session)
+                })
+                if (records.any { it.allows(TransferAction.Retry) }) add(Choice(appString(R.string.transfer_retry_failed), Symbol.Refresh) {
+                    model.retryFailedDownloads(session)
+                })
+            }
+        }
+        val queueActions = controls.takeIf(List<Choice>::isNotEmpty)?.let {
+            WorkspaceRow(appString(R.string.transfer_queue_controls), null, Symbol.Download) {
+                actions.choices(appString(R.string.transfer_queue_controls), it, allowWhileBusy = true)
+            }
+        }
+        return listOfNotNull(queueActions) + ordered.map { record ->
             val progress = record.progress
             val status = if (record.status == TransferStatus.Running) progress.stage.label else record.status.label
             val count = when {
@@ -106,7 +129,14 @@ internal class WorkspaceTasks(
                 progress.bytes > 0 -> readableBytes(progress.bytes)
                 else -> null
             }
-            val secondary = listOfNotNull(currentFile, bytes, record.rateText(), record.failure).joinToString(" · ").takeIf(String::isNotEmpty)
+            val reason = when (record.pauseReason) {
+                TransferPauseReason.Playback -> appString(R.string.transfer_paused_playback)
+                TransferPauseReason.Recovered -> appString(R.string.transfer_recovered)
+                TransferPauseReason.AccessLost -> appString(R.string.model_location_access_lost)
+                TransferPauseReason.DestinationUnverified -> appString(R.string.transfer_destination_unverified)
+                else -> null
+            }
+            val secondary = listOfNotNull(currentFile, bytes, record.rateText(), reason, record.failure).joinToString(" · ").takeIf(String::isNotEmpty)
             val icon = when (record.status) {
                 TransferStatus.Queued -> Symbol.Clock
                 TransferStatus.Running -> direction
@@ -119,19 +149,37 @@ internal class WorkspaceTasks(
                 thumbnailBitmap = record.thumbnailBitmap.takeIf { showThumbnails }) {
                 val details = { actions.transferDetails(record.tab, record.id) }
                 if (!record.canControl) details() else actions.choices(record.title, buildList {
-                    if (tab == TaskTab.Download) {
-                        when (record.status) {
-                            TransferStatus.Queued, TransferStatus.Running -> add(Choice(appString(R.string.ui_pause_download), Symbol.Clock) {
-                                model.pauseTransfer(record.id)
-                            })
-                            TransferStatus.Paused -> add(Choice(appString(R.string.ui_resume_download), Symbol.Play) { model.resumeTransfer(record.id) })
-                            TransferStatus.Failed -> add(Choice(appString(R.string.ui_retry_download), Symbol.Refresh) { model.resumeTransfer(record.id) })
-                            else -> Unit
+                    val key = session?.let { TransferKey(it.accountScope, tab, record.id) }
+                    fun control(action: TransferAction) {
+                        if (key != null) {
+                            model.controlTransfer(key, checkNotNull(session), action)
+                        } else when (action) {
+                            TransferAction.Pause -> model.pauseTransfer(record.id)
+                            TransferAction.Resume, TransferAction.Retry -> model.resumeTransfer(record.id)
+                            TransferAction.Cancel -> model.cancelTransfer(record.id)
+                            TransferAction.Prioritize -> model.prioritizeTransfer(record.id)
                         }
                     }
-                    if (record.status != TransferStatus.Cancelling) {
+                    if (record.allows(TransferAction.Pause)) add(Choice(appString(R.string.ui_pause_download), Symbol.Pause) {
+                        control(TransferAction.Pause)
+                    })
+                    if (record.allows(TransferAction.Resume)) add(Choice(appString(if (tab == TaskTab.Upload) R.string.upload_resume else R.string.ui_resume_download), Symbol.Play) {
+                        control(TransferAction.Resume)
+                    })
+                    if (record.allows(TransferAction.Retry)) add(Choice(appString(R.string.ui_retry_download), Symbol.Refresh) {
+                        control(TransferAction.Retry)
+                    })
+                    if (record.allows(TransferAction.Prioritize) && transfers.count { it.allows(TransferAction.Prioritize) } > 1) {
+                        add(Choice(appString(R.string.transfer_prioritize), Symbol.Clock) { control(TransferAction.Prioritize) })
+                    }
+                    if (key != null && record.pauseReason == TransferPauseReason.AccessLost && record.destination != null) {
+                        add(Choice(appString(R.string.transfer_select_original_folder), Symbol.Folder) {
+                            actions.chooseTransferAccess(key)
+                        })
+                    }
+                    if (record.allows(TransferAction.Cancel)) {
                         add(Choice(if (tab == TaskTab.Upload) appString(R.string.ui_cancel_upload) else appString(R.string.ui_cancel_download), Symbol.Trash,
-                            appString(R.string.ui_completed_files_kept), dangerous = true) { model.cancelTransfer(record.id) })
+                            appString(R.string.ui_completed_files_kept), dangerous = true) { control(TransferAction.Cancel) })
                     }
                     add(Choice(appString(R.string.ui_view_details), Symbol.Info, action = details))
                 }, allowWhileBusy = true)

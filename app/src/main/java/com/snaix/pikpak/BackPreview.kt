@@ -6,15 +6,24 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 
 internal abstract class PreviewBackCallback(private val previewView: () -> View) : OnBackPressedCallback(false) {
-    final override fun handleOnBackStarted(backEvent: BackEventCompat) = handleOnBackProgressed(backEvent)
+    private var gestureTarget: View? = null
+
+    final override fun handleOnBackStarted(backEvent: BackEventCompat) {
+        restorePreview(animate = false)
+        gestureTarget = previewView()
+        handleOnBackProgressed(backEvent)
+    }
 
     final override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-        previewView().previewBackGesture(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
+        gestureTarget?.previewBackGesture(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
     }
 
     final override fun handleOnBackCancelled() = restorePreview()
 
-    protected fun restorePreview(animate: Boolean = true) = previewView().restoreBackGesture(animate)
+    protected fun restorePreview(animate: Boolean = true) {
+        gestureTarget?.restoreBackGesture(animate)
+        gestureTarget = null
+    }
 }
 
 internal fun View.previewBackGesture(progress: Float, fromRight: Boolean) {
@@ -28,7 +37,7 @@ internal fun View.previewBackGesture(progress: Float, fromRight: Boolean) {
 }
 
 internal fun View.restoreBackGesture(animate: Boolean = true) {
-    if (animate) {
+    if (animate && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()) {
         animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(160).start()
     } else {
         animate().cancel()

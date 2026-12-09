@@ -1,0 +1,25 @@
+<resources>
+    <string name="widget_sections_title">主畫面顯示繼續觀看</string>
+    <string name="widget_sections_summary">在「繼續觀看」小工具顯示片名、劇照和播放進度。</string>
+    <string name="widget_configure">在設定中開啟主畫面顯示</string>
+    <string name="widget_no_resume">目前沒有可繼續觀看的作品</string>
+    <string name="widget_resume_title">繼續播放 %1$s</string>
+    <string name="widget_open_app">開啟 PikPak Droid</string>
+    <string name="widget_unlock">開啟應用程式解鎖</string>
+    <string name="follow_share_title">追蹤分享更新</string>
+    <string name="follow_share_action">追蹤此分享目錄</string>
+    <string name="follow_share_confirm">定期檢查此分享目錄及其子目錄，有新增檔案時通知你。</string>
+    <string name="follow_share_added">已追蹤此分享目錄</string>
+    <string name="follow_share_list">追蹤的分享</string>
+    <string name="follow_share_root">分享末碼 %1$s</string>
+    <string name="follow_share_limit">最多可追蹤 12 個分享目錄。</string>
+    <string name="follow_share_empty">瀏覽分享目錄時，可在選單中選擇「追蹤此分享目錄」。</string>
+    <string name="follow_share_waiting">等待首次完整掃描</string>
+    <string name="follow_share_current">上次掃描已完成</string>
+    <string name="follow_share_unavailable">分享或目錄無法使用，可能已過期、被撤銷或存取碼已變更。</string>
+    <string name="follow_share_incomplete">未能完整檢查分享，已保留上次核實的結果。</string>
+    <string name="follow_share_remove">取消追蹤</string>
+    <string name="follow_share_refresh">檢查更新</string>
+    <string name="follow_share_notification">追蹤的分享有新增檔案</string>
+    <plurals name="follow_share_new_files"><item quantity="other">新增 %1$d 個檔案</item></plurals>
+</resources>

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.os.Build
+import android.os.Parcelable
 import android.text.TextUtils
 import android.util.LruCache
 import android.view.Gravity
@@ -27,8 +28,10 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.widget.AppCompatImageButton
+import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.SeslProgressBar
 import androidx.appcompat.widget.Toolbar
@@ -40,6 +43,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 import dev.oneuiproject.oneui.layout.NavDrawerLayout
@@ -48,11 +52,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private val drawerPages = mapOf(
-    R.id.nav_files to Page.Files, R.id.nav_favorites to Page.Favorites,
-    R.id.nav_recent to Page.Recent, R.id.nav_trash to Page.Trash, R.id.nav_tasks to Page.Tasks,
-    R.id.nav_shares to Page.Shares, R.id.nav_watch_history to Page.WatchHistory,
+private val primaryDrawerPages = mapOf(
+    R.id.nav_files to Page.Files, R.id.nav_media_library to Page.Library,
+    R.id.nav_tasks to Page.Tasks,
 )
+private val drawerPages = primaryDrawerPages + drawerMoreDestinations + (R.id.nav_favorites to Page.Favorites)
 
 internal class WorkspaceView(
     private val activity: AppCompatActivity,
@@ -60,6 +64,9 @@ internal class WorkspaceView(
     private val actions: CloudActions,
 ) {
     val root: NavDrawerLayout = activity.layoutInflater.inflate(R.layout.workspace, null) as NavDrawerLayout
+    val host = FrameLayout(activity).apply {
+        addView(root, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
     private val pages: FolderPageLayout = root.findViewById(R.id.workspace_folder_pages)
     private var listing = Listing(root.findViewById(R.id.workspace_list))
     private val list get() = listing.view
@@ -67,8 +74,24 @@ internal class WorkspaceView(
     private val gridLayout get() = listing.grid
     private val layout get() = list.layoutManager as LinearLayoutManager
     private val refresh: SwipeRefreshLayout = root.findViewById(R.id.workspace_refresh)
+    private val paneHost: LinearLayout = root.findViewById(R.id.workspace_panes)
+    private val normalRefreshLayout = refresh.layoutParams
+    private var savedLightStatusBar: Boolean? = null
+    private val libraryDetail by lazy {
+        LibraryDetailLayout(activity, ::completeBack) { anchor ->
+            PopupMenu(activity, anchor, Gravity.END).apply {
+                populateToolbar(menu, Page.Library)
+                show()
+            }
+        }
+    }
+    private val folderPane: WideDrivePane = root.findViewById(R.id.workspace_folder_pane)
+    private var paneWidth = 0
+    private var paneEpoch = 0
+    private var latestScreen: ScreenData? = null
+    private var paneMoveAllowed: (() -> Boolean)? = null
     private val drawer: DrawerNavigationView = root.findViewById(R.id.workspace_drawer)
-    private val drawerFavorites = DrawerFavorites(activity, root, drawer, model)
+    private val drawerGroups = DrawerGroups(activity, root, drawer, model)
     private val drawerAccount = DrawerAccountPanel(activity, root, model)
     private val progress: TextView = root.findViewById(R.id.workspace_busy)
     private val pathScroll: HorizontalScrollView = root.findViewById(R.id.workspace_path_scroll)
@@ -83,6 +106,7 @@ internal class WorkspaceView(
     private data class PagePreview(val rows: List<WorkspaceRow>, val spans: Int?, val scrollOffset: Int)
     private val backPreviews = LruCache<WorkspaceLocation, PagePreview>(12)
     private var activeLocation: WorkspaceLocation? = null
+    private var activeDriveOwner: String? = null
     private var pendingScroll: RowAnchor? = null
     private var requestedAnchor: RowAnchor? = null
     private var lastReveal: FileReveal? = null
@@ -90,8 +114,11 @@ internal class WorkspaceView(
     private var tasks: WorkspaceTasks? = null
     private var taskMenuState: Pair<TaskTab, Boolean>? = null
     private var searchToolbar: Toolbar? = null
+    private var activeSearchView: SearchView? = null
     private var backMotionView: View? = null
     private val observe: Job
+    private val tmdbChanges: Job
+    private val originalFormatChanges: Job
     private val routeBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackStarted(backEvent: BackEventCompat) =
             startBack(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
@@ -134,8 +161,10 @@ internal class WorkspaceView(
         override fun onBackInvoked() = completeBack()
     }
 
+    private val libraryShelfPositions = LruCache<String, Parcelable>(24)
+
     private inner class Listing(val view: RecyclerView) {
-        val rows = WorkspaceAdapter(activity.lifecycleScope, model.previews, model.folderCovers)
+        val rows = WorkspaceAdapter(activity.lifecycleScope, model.previews, model.folderCovers, libraryShelfPositions)
         val linear = LinearLayoutManager(activity)
         val grid = GridLayoutManager(activity, 2).apply {
             spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -155,14 +184,49 @@ internal class WorkspaceView(
                 }
             }
             view.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (view === list && savedLightStatusBar != null) libraryDetail.updateHeader(view)
+                }
+
                 override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                    if (view === list && newState == RecyclerView.SCROLL_STATE_DRAGGING) pendingScroll = null
+                    if (view !== list) return
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) pendingScroll = null
+                    if (newState == RecyclerView.SCROLL_STATE_IDLE) saveActiveWorkspaceAnchor()
                 }
             })
         }
     }
 
     init {
+        actions.captureWorkspaceAnchor = ::captureWorkspaceAnchor
+        paneHost.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+            paneWidth = r - l
+            val data = latestScreen ?: return@addOnLayoutChangeListener
+            if (shouldShowPane(data) != (folderPane.visibility == View.VISIBLE)) {
+                val anchor = visibleAnchor()
+                render(data)
+                if (anchor != null) scrollTo(anchor)
+            }
+        }
+        folderPane.open = { row ->
+            val data = latestScreen
+            if (data != null && data.location === model.location && !row.current && activity.appPrivacy?.state?.value?.locked != true) {
+                val ancestor = data.location.drivePath.firstOrNull { it.folder?.id.orEmpty() == row.id }
+                if (ancestor != null) model.openAncestor(ancestor)
+                else data.entries.firstOrNull { it.folder && it.id == row.id }?.let(model::openFolder)
+            }
+        }
+        folderPane.accepts = { file, folder ->
+            !file.folder && !folder.current && paneMoveAllowed?.invoke() == true &&
+                model.entries.any { it.id == file.id && !it.folder }
+        }
+        folderPane.drop = { file, folder ->
+            val allowed = paneMoveAllowed
+            if (allowed?.invoke() == true) {
+                val move = activity.getString(R.string.ui_move)
+                FolderRelocationPicker(activity, model, actions, listOf(file), "move", move, allowed).reviewDrop(folder.id)
+            }
+        }
         refresh.setOnChildScrollUpCallback { _, _ -> list.canScrollVertically(-1) }
         refresh.setOnRefreshListener {
             if (model.page == Page.Files || model.page == Page.Favorites) refresh.isRefreshing = false
@@ -174,7 +238,8 @@ internal class WorkspaceView(
         root.setDrawerLockListener(drawer::updateLock)
         root.setDrawerStateListener { updateRouteBack() }
         root.viewTreeObserver.addOnPreDrawListener(modeBackObserver)
-        drawerPages.forEach { (id, page) -> drawer.findMenuItem(id)?.icon = activity.icon(if (page == Page.Favorites) Symbol.ListView else page.icon) }
+        primaryDrawerPages.forEach { (id, page) -> drawer.findMenuItem(id)?.icon = activity.icon(page.icon) }
+        drawer.findMenuItem(R.id.nav_offline_library)?.icon = activity.icon(Symbol.OfflineLibrary)
         val settingsLabel = activity.getString(R.string.workspace_settings_title)
         activity.icon(Symbol.Settings)?.let { icon ->
             root.setupHeaderButton(icon, tooltipText = settingsLabel) {
@@ -185,17 +250,42 @@ internal class WorkspaceView(
                 ?.contentDescription = settingsLabel
         }
         drawer.setNavigationItemSelectedListener { menu ->
-            if (drawerFavorites.handle(menu) { file ->
+            if (!menu.isVisible || activity.appPrivacy?.state?.value?.locked == true) return@setNavigationItemSelectedListener false
+            if (drawerGroups.toggle(menu.itemId)) return@setNavigationItemSelectedListener false
+            if (!model.signedIn || model.driveActivityOwner() != activeDriveOwner) return@setNavigationItemSelectedListener false
+            if (menu.itemId == R.id.nav_offline_library) {
+                root.setDrawerOpen(false, animate = false)
+                actions.offlineLibrary()
+                return@setNavigationItemSelectedListener true
+            }
+            drawerGroups.favorite(menu)?.let { file ->
                 // A document opens a dialog or a separate playback window immediately.
                 root.setDrawerOpen(false, animate = file.folder)
                 actions.openDrawerFavorite(file)
-            }) return@setNavigationItemSelectedListener true
-            drawerPages[menu.itemId]?.let(model::open)
+                return@setNavigationItemSelectedListener true
+            }
+            val page = drawerPages[menu.itemId] ?: return@setNavigationItemSelectedListener false
+            model.open(page)
             root.setDrawerOpen(false)
             true
         }
         observe = activity.lifecycleScope.launch {
             model.observe { currentData() }.collect { data -> render(data) }
+        }
+        originalFormatChanges = activity.lifecycleScope.launch {
+            LibraryOriginalFormats.changes.collect {
+                if (model.location.libraryFileId != null) render(currentData())
+            }
+        }
+        tmdbChanges = activity.lifecycleScope.launch {
+            var previous = TmdbCatalog.revision.value
+            TmdbCatalog.revision.collect { next ->
+                if (next != previous) {
+                    previous = next
+                    model.reloadLibraryMetadata()
+                    if (model.page == Page.Library) render(currentData())
+                }
+            }
         }
     }
 
@@ -203,30 +293,74 @@ internal class WorkspaceView(
         model.location, model.visibleEntries,
         model.records, model.drawerAccount.takeIf { model.page == Page.Account }, model.selected, model.query,
         model.loading, model.loadError, model.busy, model.showThumbnails, model.listingPresentation, model.coverRevision,
+        startupPage = model.startupPage,
         scanTotal = model.entries.count { it.folderStats != null },
         scanPending = model.entries.count { it.folderStats == FolderStats.Pending },
         syncingFolderIndex = model.syncingFolderIndex, hasDriveListing = model.hasDriveListing,
         taskTab = model.taskTab.takeIf { model.page == Page.Tasks },
         searchScope = model.location.search?.scope,
+        searchFilters = model.location.search?.filters,
+        searchFiltersSupported = model.searchFiltersSupported,
         searchStatus = model.searchStatus,
-        watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
+        savedVideoQueue = model.savedVideoQueue, watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
         fileReveal = model.fileReveal,
+        library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
+        libraryFilter = model.libraryCategory to model.libraryLabel,
+        libraryRandomSeed = model.libraryRandomSeed.takeIf { model.page == Page.Library },
+        libraryTerm = model.libraryTerm.takeIf { model.page == Page.Library }.orEmpty(),
+        libraryBrowseSort = model.libraryBrowseSort to model.libraryBrowseDescending,
+        libraryNsfwOrganization = model.libraryNsfwOrganization.takeIf { model.location.libraryBrowse.isNsfwBrowse },
+        libraryNsfwExpanded = model.libraryNsfwExpanded,
+        libraryNsfwInWatching = model.libraryNsfwInWatching,
+        libraryNsfwFilter = model.libraryNsfwFilter,
+        librarySeason = model.librarySeason.takeIf { model.page == Page.Library },
+        libraryEpisodes = model.libraryEpisodes.takeIf { model.page == Page.Library }.orEmpty(),
+        libraryFormat = model.libraryFormat.takeIf { model.location.libraryFileId != null },
+        tmdbDetails = model.libraryRichDetails.takeIf { model.location.libraryFileId != null },
+        libraryMetadataLoading = model.location.libraryFileId != null && (model.libraryRichLoading || model.libraryMatchLoading),
+        metaTubeMatch = model.libraryMetaTubeMatch.takeIf { model.location.libraryFileId != null },
+        metaTubeCover = model.libraryMetaTubeCover.takeIf { model.location.libraryFileId != null },
+        metaTubeLoading = model.location.libraryFileId != null && model.libraryMetaTubeLoading,
+        driveOwner = model.driveActivityOwner(),
         localTransfers = if (model.page == Page.Tasks) model.localTransfers else emptyList(),
     )
 
     private fun render(data: ScreenData) {
+        val previousData = latestScreen
+        latestScreen = data
         val location = data.location
         val taskTab = data.taskTab
-        val wantsGrid = location.page == Page.Files && data.presentation.view == DriveView.Icons
-        val locationChanged = location != activeLocation
+        val libraryHome = location.libraryBrowse == null && data.libraryFilter == (LibraryCategory.All to null) &&
+            data.libraryTerm.isBlank() && data.libraryRandomSeed == null &&
+            (data.library?.collections?.selected ?: LibraryCollection.All) == LibraryCollection.All
+        val wantsGrid = location.page == Page.Library && location.libraryFileId == null && !libraryHome &&
+            location.libraryBrowse != LibraryBrowsePage.Watching && location.libraryBrowse != LibraryBrowsePage.Genres ||
+            location.page == Page.Files && data.presentation.view == DriveView.Icons
+        val ownerChanged = activeDriveOwner != data.driveOwner
+        if (ownerChanged) {
+            activeDriveOwner = data.driveOwner
+            scrollPositions.clear()
+            backPreviews.evictAll()
+            libraryShelfPositions.evictAll()
+        }
+        val locationChanged = ownerChanged || location != activeLocation
         val presentationChanged = activePresentation != null && activePresentation != model.presentation
-        val keepVisible = if (!locationChanged && !presentationChanged && location.page == Page.Files &&
+        val libraryResultsChanged = !locationChanged && location.page == Page.Library && location.libraryFileId == null &&
+            previousData != null && (previousData.libraryFilter != data.libraryFilter ||
+            previousData.libraryTerm != data.libraryTerm || previousData.libraryRandomSeed != data.libraryRandomSeed ||
+            previousData.libraryBrowseSort != data.libraryBrowseSort ||
+            previousData.libraryNsfwOrganization != data.libraryNsfwOrganization ||
+            previousData.libraryNsfwFilter != data.libraryNsfwFilter ||
+            previousData.library != null && data.library != null && previousData.library.collections != data.library.collections)
+        val keepVisible = if (!locationChanged && !presentationChanged && !libraryResultsChanged &&
+            location.page in setOf(Page.Files, Page.Library) &&
             location.search == null && data.query.isBlank() && pendingScroll == null
         ) visibleAnchor() else null
         if (locationChanged) {
+            cancelPaneDrag()
             restoreBackMotion(animate = false)
             val previous = activeLocation
-            if (previous != null && previous.page != Page.Tasks && pendingScroll == null &&
+            if (!ownerChanged && previous != null && previous.page != Page.Tasks && pendingScroll == null &&
                 rows.itemCount > 0 && (!root.isSearchMode || previous.search != null) && !root.isActionMode
             ) {
                 rememberBackPreview(previous)
@@ -245,21 +379,26 @@ internal class WorkspaceView(
             }
             if (root.isActionMode) root.endActionMode()
             if (root.isSearchMode) root.endSearchMode()
+            showLibraryDetail(location.libraryFileId != null, location.title)
             configureToolbar(location)
             val saved = scrollPositions[location]
             pendingScroll = saved?.let {
                 if (it.grid == wantsGrid) it.anchor
                 else it.anchor.takeIf { anchor -> anchor.fileId != null }?.copy(offset = 0)
-            }
-            root.setExpanded(saved?.toolbarExpanded ?: true, false)
+            } ?: model.workspaceAnchor(location)?.let { RowAnchor(it.position, it.offset, it.fileId) }
+            root.isExpandable = location.page != Page.Library
+            if (root.isExpandable) root.setExpanded(saved?.toolbarExpanded ?: true, false)
             activeLocation = location
             if (location.search != null) beginSearch(location.search.term)
-            else if (previous == null && data.query.isNotBlank()) beginSearch(data.query)
+            else if ((previous == null || location.workspaceTabId != null) && data.query.isNotBlank()) beginSearch(data.query)
 
             // The One UI navigation layout also registers with the Activity's back dispatcher.
             // Install the current route after its toolbar state is set so one Back reaches its parent.
             routeBack.remove()
             activity.onBackPressedDispatcher.addCallback(activity, routeBack)
+        }
+        if (location.search != null && data.query == model.query) {
+            activeSearchView?.takeIf { it.query.toString() != data.query }?.setQuery(data.query, false)
         }
         val wantedLayout = if (wantsGrid) gridLayout else listing.linear
         if (layout !== wantedLayout) {
@@ -268,21 +407,24 @@ internal class WorkspaceView(
             if (wantsGrid) updateGridColumns(if (list.width > 0) list.width else pages.width)
             list.layoutManager = wantedLayout
         }
-        if (locationChanged || presentationChanged) {
+        if (locationChanged || presentationChanged || libraryResultsChanged) {
             requestedAnchor = null
             if (!locationChanged) pendingScroll = null
             if (pendingScroll == null && location.page != Page.Tasks) scrollTo(RowAnchor(0, 0))
         }
         activePresentation = model.presentation
+        updateFolderPane(data)
         val page = location.page
         val section = location.drawerDestination
-        drawerPages.forEach { (id, destination) ->
+        drawerGroups.orderPrimaryDestinations(data.startupPage)
+        primaryDrawerPages.forEach { (id, destination) ->
             drawer.findMenuItem(id)?.let { item ->
                 val checked = destination == section
                 if (item.isChecked != checked) item.isChecked = checked
             }
         }
-        refresh.isEnabled = taskTab == null
+        drawerGroups.select(section)
+        refresh.isEnabled = taskTab == null && location.libraryFileId == null
         val drivePage = page == Page.Files || page == Page.Favorites
         refresh.isRefreshing = !drivePage && taskTab == null && data.loading
         if (drivePage && data.error == null && (data.loading || data.scanPending > 0 || data.syncingFolderIndex)) {
@@ -319,16 +461,32 @@ internal class WorkspaceView(
             return
         }
         val items = items(data)
-        rows.submit(items)
+        if (location.libraryFileId != null) {
+            val hasHero = items.firstOrNull()?.libraryHero != null
+            libraryDetail.showArtworkBehindHeader(hasHero)
+            libraryDetail.showLoading(data.busy ?: when {
+                data.metaTubeLoading -> activity.getText(R.string.metatube_loading)
+                data.libraryMetadataLoading && data.metaTubeMatch == null -> activity.getText(R.string.library_metadata_loading_match)
+                !hasHero && data.loading -> activity.getText(R.string.library_loading)
+                else -> null
+            })
+        }
+        rows.submit(items, incremental = location.page == Page.Library)
+        if (location.libraryFileId != null) libraryDetail.updateHeader(list)
         if (lastReveal !== data.fileReveal) {
             lastReveal = data.fileReveal
             data.fileReveal?.let { pendingScroll = RowAnchor(0, 0, it.id) }
         }
         val anchor = pendingScroll ?: keepVisible ?: return
-        if (pendingScroll != null && !data.hasDriveListing && (data.loading || data.error != null)) return
+        // The restored route can render once before its directory refresh starts.
+        // Keep its saved anchor until a real directory listing (including an empty one) arrives.
+        val waitsForDirectory = location.page == Page.Files && location.search == null
+        if (pendingScroll != null && !data.hasDriveListing && (waitsForDirectory || data.loading || data.error != null)) return
         val matchingPosition = when {
             anchor.fileId == null -> -1
-            items.getOrNull(anchor.position)?.fileId == anchor.fileId -> anchor.position
+            items.getOrNull(anchor.position)?.let { it.fileId == anchor.fileId && it.groupKey == anchor.groupKey } == true ->
+                anchor.position
+            anchor.groupKey != null -> items.indexOfFirst { it.fileId == anchor.fileId && it.groupKey == anchor.groupKey }
             else -> items.indexOfFirst { it.fileId == anchor.fileId }
         }
         if (pendingScroll != null) {
@@ -339,7 +497,7 @@ internal class WorkspaceView(
             }
             if (items.isNotEmpty()) {
                 val position = if (matchingPosition >= 0) matchingPosition else anchor.position.coerceAtMost(items.lastIndex)
-                scrollTo(anchor.copy(position = position, fileId = items[position].fileId))
+                scrollTo(anchor.copy(position = position, fileId = items[position].fileId, groupKey = items[position].groupKey))
             }
         } else if (matchingPosition >= 0 && matchingPosition != anchor.position) {
             scrollTo(anchor.copy(position = matchingPosition))
@@ -351,18 +509,29 @@ internal class WorkspaceView(
         activity.lifecycleScope, model, actions,
     ).also { tasks = it }
 
-    private fun visibleAnchor(): RowAnchor? {
+    internal fun saveActiveWorkspaceAnchor() {
+        val target = activeLocation ?: return
+        if (target.workspaceTabId == null) return
+        captureWorkspaceAnchor()?.let { model.saveWorkspaceAnchor(target, it) }
+    }
+
+    private fun captureWorkspaceAnchor(): DriveWorkspaceAnchor? {
+        if (activeLocation !== model.location || pendingScroll != null || root.isActionMode) return null
+        return visibleAnchor(onlyFiles = true)?.let { DriveWorkspaceAnchor(it.position, it.offset, it.fileId) }
+    }
+
+    private fun visibleAnchor(onlyFiles: Boolean = false): RowAnchor? {
         // A cache render and a network render can both arrive before RecyclerView lays out its children.
-        requestedAnchor?.let { return it }
+        requestedAnchor?.takeIf { !onlyFiles || it.fileId != null }?.let { return it }
         val first = layout.findFirstVisibleItemPosition()
         if (first == RecyclerView.NO_POSITION) return null
         var fallback: RowAnchor? = null
         for (position in first..layout.findLastVisibleItemPosition()) {
             val view = layout.findViewByPosition(position) ?: continue
             val anchor = RowAnchor(position, layout.getDecoratedTop(view) - list.paddingTop,
-                view.getTag(R.id.workspace_list) as? String)
-            if (first == 0 || anchor.fileId != null) return anchor
-            if (fallback == null) fallback = anchor
+                view.getTag(R.id.workspace_list) as? String, rows.groupKey(position))
+            if ((!onlyFiles && first == 0) || anchor.fileId != null) return anchor
+            if (!onlyFiles && fallback == null) fallback = anchor
         }
         return fallback
     }
@@ -399,14 +568,16 @@ internal class WorkspaceView(
 
     private fun updateGridColumns(width: Int) {
         if (width <= 0) return
-        val columns = ((width - activity.dp(16)) / activity.dp(135)).coerceIn(1, 6)
+        val minWidth = if (latestScreen?.location?.libraryBrowse != null) 112 else 135
+        val columns = ((width - activity.dp(16)) / activity.dp(minWidth)).coerceIn(1, 6)
         if (gridLayout.spanCount != columns) gridLayout.spanCount = columns
     }
 
     private fun configureToolbar(location: WorkspaceLocation) {
         root.setTitle(location.title)
         val path = location.drivePath
-        pathScroll.showWhen(path.size > 1)
+        val hasTabs = location.workspaceTabId != null && location.search == null
+        pathScroll.showWhen(path.size > 1 || hasTabs)
         pathBar.removeAllViews()
         if (path.size > 1) {
             path.forEachIndexed { index, node ->
@@ -427,6 +598,18 @@ internal class WorkspaceView(
                     }
                 })
             }
+        }
+        if (hasTabs) {
+            pathBar.addView(activity.label(appString(R.string.workspace_tabs), 14f).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = activity.dp(48)
+                setPaddingRelative(activity.dp(16), 0, activity.dp(16), 0)
+                isFocusable = true
+                selectableBackground()
+                setOnClickListener { actions.workspaceTabs() }
+            })
+        }
+        if (path.size > 1 || hasTabs) {
             pathScroll.post { pathScroll.scrollTo(if (pathScroll.layoutDirection == View.LAYOUT_DIRECTION_RTL) 0 else pathBar.width, 0) }
         }
         root.setSubtitle(location.folder?.takeIf { path.isEmpty() }?.let {
@@ -445,6 +628,29 @@ internal class WorkspaceView(
         activity.invalidateOptionsMenu()
     }
 
+    private fun showLibraryDetail(shown: Boolean, title: String = "") {
+        if (shown) libraryDetail.setPageTitle(title)
+        if (shown == (savedLightStatusBar != null)) return
+        val bars = WindowCompat.getInsetsController(activity.window, host)
+        if (shown) {
+            savedLightStatusBar = bars.isAppearanceLightStatusBars
+            bars.isAppearanceLightStatusBars = false
+            root.visibility = View.GONE
+            paneHost.removeView(refresh)
+            libraryDetail.show(refresh)
+            host.addView(libraryDetail, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            ViewCompat.requestApplyInsets(libraryDetail)
+        } else {
+            libraryDetail.detachBody()
+            host.removeView(libraryDetail)
+            paneHost.addView(refresh, normalRefreshLayout)
+            root.visibility = View.VISIBLE
+            bars.isAppearanceLightStatusBars = checkNotNull(savedLightStatusBar)
+            savedLightStatusBar = null
+            ViewCompat.requestApplyInsets(root)
+        }
+    }
+
     private fun populateToolbar(menu: Menu, page: Page) {
         val filePage = page in setOf(Page.Files, Page.Favorites, Page.Trash, Page.SharedFiles)
         val fullWidthDrive = page == Page.Files && activity.resources.configuration.screenWidthDp >= 360
@@ -459,11 +665,56 @@ internal class WorkspaceView(
                 TaskTab.Upload -> menu.entry(appString(R.string.ui_upload_to_cloud), Symbol.Plus, icon = true, enabled = model.busy == null, action = actions::newUpload)
                 TaskTab.Download -> Unit
             }
+            Page.Library -> {
+                if (model.location.libraryFileId == null) {
+                    val browse = model.location.libraryBrowse
+                    if (browse.isNsfwBrowse) {
+                        menu.entry(appString(R.string.ui_view_options), Symbol.ViewOptions, icon = true, action = actions.library::sortBrowse)
+                    } else if (browse is LibraryBrowsePage.Genre || browse is LibraryBrowsePage.Category) {
+                        menu.entry(appString(R.string.ui_sort_by), Symbol.Sort, icon = true, action = actions.library::sortBrowse)
+                    }
+                    if (browse.isNsfwBrowse) {
+                        menu.entry(appString(R.string.library_nsfw_actors), Symbol.Person, action = actions.library::filterNsfwActors)
+                        menu.entry(appString(R.string.library_nsfw_tags), Symbol.FileKind, action = actions.library::filterNsfwTags)
+                    }
+                    if (browse != null) return
+                    menu.entry(appString(R.string.ui_search), Symbol.Search, icon = true, action = actions.library::searchWall)
+                    menu.entry(appString(R.string.library_sources), Symbol.Folder, icon = true, action = actions.library::folders)
+                    menu.entry(appString(R.string.library_filter), Symbol.ViewOptions, action = actions.library::filters)
+                    menu.entry(appString(R.string.library_collections), Symbol.ListView, action = actions.library::collections)
+                    menu.entry(appString(R.string.library_random), Symbol.Video, action = actions.library::randomOptions)
+                    menu.entry(appString(R.string.tmdb_online_title), Symbol.Info, action = actions::libraryOnlineMetadata)
+                } else {
+                    if (model.libraryTmdbScope() != null && model.libraryMetaTubeMatch?.automatic != false) {
+                        menu.entry(appString(R.string.tmdb_correct_match), Symbol.Rename, action = actions.library::correctTmdbMatch)
+                        if (actions.library.canChangeTmdbArtwork()) {
+                            menu.entry(appString(R.string.tmdb_change_artwork), Symbol.Image, action = actions.library::changeTmdbArtwork)
+                        }
+                    }
+                    if (model.libraryMetaTubeScope() != null) {
+                        menu.entry(appString(R.string.metatube_match), Symbol.Search, action = actions.library.metaTube::match)
+                        if (model.libraryMetaTubeMatch != null) {
+                            menu.entry(appString(R.string.metatube_remove_match), Symbol.Trash, action = actions.library.metaTube::remove)
+                        }
+                    }
+                }
+            }
             Page.Shares -> menu.entry(appString(R.string.ui_open_share), Symbol.Plus, icon = true) { actions.openShare() }
-            Page.SharedFiles -> menu.entry(appString(R.string.ui_save_all_shared), Symbol.Download, icon = true) { actions.saveShare(model.entries) }
+            Page.SharedFiles -> {
+                if (model.currentFollowShare() != null) {
+                    menu.entry(appString(R.string.follow_share_action), Symbol.Star, icon = true, action = actions::followShare)
+                }
+                menu.entry(appString(R.string.ui_save_all_shared), Symbol.Download, icon = true) { actions.saveShare(model.entries) }
+            }
             else -> Unit
         }
         if (filePage) menu.entry(appString(R.string.ui_view_options), Symbol.ViewOptions, showAsAction = fileActionPlacement, action = actions::viewOptions)
+        if (page in setOf(Page.Files, Page.Favorites, Page.Trash)) {
+            menu.entry(appString(R.string.batch_history), Symbol.Clock, action = actions.batch::history)
+        }
+        if (page == Page.Files) menu.entry(appString(R.string.workspace_tabs), Symbol.Folder, action = actions::workspaceTabs)
+        if (page == Page.Files) menu.entry(appString(R.string.space_title), Symbol.FileSize, action = actions.driveSpace::open)
+        if (page == Page.Files) menu.entry(appString(R.string.duplicate_title), Symbol.Copy, action = actions.duplicates::open)
         if (page != Page.Tasks || model.taskTab == TaskTab.Cloud) {
             menu.entry(appString(R.string.ui_refresh), Symbol.Refresh, enabled = page != Page.Tasks || model.busy == null, action = actions::refresh)
         }
@@ -484,6 +735,7 @@ internal class WorkspaceView(
                 if (isActive) {
                     searchToolbar = searchView.parent as? Toolbar
                     if (searchView.query.toString() != initialQuery) searchView.setQuery(initialQuery, false)
+                    activeSearchView = searchView
                     acceptingEdits = true
                 } else {
                     acceptingEdits = false
@@ -495,6 +747,7 @@ internal class WorkspaceView(
                     }
                     if (backMotionView === searchToolbar) restoreBackMotion(animate = false)
                     searchToolbar = null
+                    if (activeSearchView === searchView) activeSearchView = null
                     if (model.location == origin) {
                         if (origin.search != null) model.back() else if (model.query.isNotEmpty()) {
                             pendingScroll = scrollPositions[origin]?.anchor
@@ -561,7 +814,7 @@ internal class WorkspaceView(
 
     private fun backDestination() = model.location.returnTo ?: model.location.parent
 
-    private fun drawerClosesOnBack() = root.drawerOffset > 0f && !root.isDrawerLocked() &&
+    private fun drawerClosesOnBack() = savedLightStatusBar == null && root.drawerOffset > 0f && !root.isDrawerLocked() &&
         (!root.isLargeScreenMode || root.closeNavRailOnBack && !root.isSearchMode && !root.isActionMode)
 
     private fun hasInPlaceBackMode() = root.isActionMode || (root.isSearchMode && model.location.search == null)
@@ -623,6 +876,10 @@ internal class WorkspaceView(
     }
 
     fun dispose() {
+        cancelPaneDrag()
+        latestScreen = null
+        showLibraryDetail(false)
+        actions.captureWorkspaceAnchor = { null }
         restoreBackMotion(animate = false)
         if (Build.VERSION.SDK_INT >= 34) modeBack?.setEnabled(false)
         root.viewTreeObserver.removeOnPreDrawListener(modeBackObserver)
@@ -630,7 +887,9 @@ internal class WorkspaceView(
         root.setDrawerStateListener(null)
         backPreviews.evictAll()
         observe.cancel()
-        drawerFavorites.dispose()
+        tmdbChanges.cancel()
+        originalFormatChanges.cancel()
+        drawerGroups.dispose()
         drawerAccount.dispose()
         tasks?.dispose()
         pages.settle()
@@ -638,33 +897,73 @@ internal class WorkspaceView(
         activity.removeMenuProvider(menuProvider)
     }
 
+    private fun shouldShowPane(data: ScreenData) =
+        paneWidth >= activity.dp(840) && data.location.drivePath.isNotEmpty() && data.query.isBlank()
+
+    private fun updateFolderPane(data: ScreenData) {
+        val shown = shouldShowPane(data)
+        if (!shown && folderPane.visibility == View.VISIBLE) {
+            val hadFocus = folderPane.hasFocus()
+            cancelPaneDrag()
+            if (hadFocus) list.requestFocus()
+        }
+        folderPane.showWhen(shown)
+        if (!shown) return
+        val path = data.location.drivePath
+        val folders = path.mapIndexed { depth, node ->
+            PaneFolder(node.folder?.id.orEmpty(), node.title, depth, node === data.location)
+        }
+        val children = data.entries.asSequence().filter(CloudFile::folder)
+            .filterNot { file -> folders.any { it.id == file.id } }.distinctBy(CloudFile::id)
+            .map { PaneFolder(it.id, it.name, path.size, false) }
+        folderPane.submit(folders + children.toList())
+    }
+
+    internal fun cancelPaneDrag() {
+        paneEpoch++
+        paneMoveAllowed = null
+        folderPane.cancelDrag()
+    }
+
+    private fun startPaneDrag(file: CloudFile, source: View): Boolean {
+        val stamp = model.accountSession() ?: return false
+        val origin = model.location
+        val epoch = ++paneEpoch
+        fun allowed() = folderPane.isShown && paneEpoch == epoch && model.location === origin && model.signedIn &&
+            model.isCurrentAccount(stamp) && model.busy == null && model.selected.isEmpty() &&
+            activity.appPrivacy?.state?.value?.locked != true
+        if (!allowed()) return false
+        paneMoveAllowed = ::allowed
+        return folderPane.beginDrag(file, source)
+    }
+
     private fun items(data: ScreenData): List<WorkspaceRow> = buildList {
         val page = data.location.page
-        data.error?.let {
-            add(WorkspaceRow(if (data.hasDriveListing) appString(R.string.ui_refresh_error_retry) else appString(R.string.ui_load_failed), it, Symbol.Info, action = actions::refresh))
+        val errorRow = data.error?.let {
+            WorkspaceRow(if (data.hasDriveListing) appString(R.string.ui_refresh_error_retry) else appString(R.string.ui_load_failed), it, Symbol.Info, action = actions::refresh)
         }
+        if (data.location.libraryFileId == null && errorRow != null) add(errorRow)
         when (page) {
             Page.Files, Page.Favorites, Page.Trash, Page.SharedFiles -> {
                 val search = data.location.search
-                if (search != null && data.selected.isEmpty()) {
-                    val heading = activity.getString(R.string.search_scope)
-                    val entire = activity.getString(R.string.search_scope_all)
-                    val current = activity.getString(R.string.search_scope_folder, search.origin.name)
-                    val global = data.searchScope == DriveSearchScope.EntireDrive
-                    add(WorkspaceRow(heading, if (global) entire else current, Symbol.Search) {
-                        actions.choices(heading, listOf(
-                            Choice(entire, Symbol.Search, selected = global) { model.setSearchScope(DriveSearchScope.EntireDrive) },
-                            Choice(current, Symbol.Folder, selected = !global) { model.setSearchScope(DriveSearchScope.CurrentFolder) },
-                        ))
-                    })
+                val filters = data.searchFilters
+                if (search != null && filters != null && data.selected.isEmpty()) {
+                    val detail = actions.driveSearch.describe(data.searchScope ?: DriveSearchScope.EntireDrive,
+                        search.origin, filters, data.searchFiltersSupported)
+                    add(WorkspaceRow(activity.getString(R.string.search_filters), detail, Symbol.ViewOptions,
+                        action = actions.driveSearch::filters))
+                    add(WorkspaceRow(activity.getString(R.string.search_saved), icon = Symbol.Star,
+                        action = actions.driveSearch::saved))
                 }
-                if (data.location.search != null && data.query.isBlank()) {
+                val filteredSearch = filters?.isActive == true
+                if (data.location.search != null && data.query.isBlank() && !filteredSearch) {
                     add(WorkspaceRow(activity.getString(R.string.search_drive_empty_query), icon = Symbol.Search))
                     return@buildList
                 }
                 val status = data.searchStatus
-                if (status != null && data.searchScope == DriveSearchScope.EntireDrive && data.selected.isEmpty()) {
+                if (status != null && data.location.search?.indexed == true && data.selected.isEmpty()) {
                     val title = when {
+                        filteredSearch && data.searchFiltersSupported == false -> R.string.search_filters_unavailable
                         status.failure != null -> R.string.search_update_failed
                         status.updating -> R.string.search_index_updating
                         status.cached -> R.string.search_index_cached
@@ -680,7 +979,7 @@ internal class WorkspaceView(
                             status.failure?.takeUnless { message -> message == activity.getString(it) },
                         ).joinToString(" · ").ifEmpty { null }
                         add(WorkspaceRow(activity.getString(it), detail, Symbol.Info,
-                            action = if (status.failure != null) actions::refresh else null))
+                            action = if (status.failure != null && it != R.string.search_filters_unavailable) actions::refresh else null))
                     }
                 }
                 if (data.location.search != null && data.entries.isNotEmpty() && data.selected.isEmpty()) {
@@ -706,6 +1005,7 @@ internal class WorkspaceView(
                     ))
                 }
                 val useTiles = page == Page.Files && data.presentation.view == DriveView.Icons
+                val presentation = data.presentation
                 val sections = if (page == Page.Files) data.presentation.sections(data.entries)
                     else listOf(DriveSection(null, data.entries))
                 for (section in sections) {
@@ -717,9 +1017,8 @@ internal class WorkspaceView(
                         val previewThumbnail = if (thumbnail != null && data.selected.isEmpty() && page != Page.Trash) {
                             { actions.quickPreview(file) }
                         } else null
-                        val detail = data.presentation.rowDetail(file)
                         add(WorkspaceRow(
-                            file.name, detail, file.category.symbol,
+                            file.name, icon = file.category.symbol,
                             fileId = file.id,
                             revealed = data.fileReveal?.id == file.id,
                             selected = if (data.selected.isEmpty()) null else file.id in data.selected,
@@ -728,6 +1027,9 @@ internal class WorkspaceView(
                                 else model.select(file)
                             },
                             overflow = if (data.selected.isEmpty()) ({ actions.fileMenu(file) }) else null,
+                            drag = if (folderPane.visibility == View.VISIBLE && !file.folder && data.selected.isEmpty() &&
+                                data.busy == null) ({ source -> startPaneDrag(file, source) }) else null,
+                            deferredDetail = { presentation.rowDetail(file) },
                             thumbnail = thumbnail,
                             previewThumbnail = previewThumbnail,
                             tile = if (useTiles) DriveTile(file.folder,
@@ -737,20 +1039,39 @@ internal class WorkspaceView(
                         ) { actions.openFile(file) })
                     }
                 }
-                if (data.entries.isEmpty() && (data.hasDriveListing || (data.error == null && !data.loading))) {
+                if (data.entries.isEmpty() && (!filteredSearch || status?.complete == true) &&
+                    (data.hasDriveListing || (data.error == null && !data.loading))) {
                     val title = when {
                         data.searchScope == DriveSearchScope.EntireDrive && status?.complete == false ->
                             activity.getString(R.string.search_partial_empty)
-                        data.query.isNotBlank() -> appString(R.string.ui_no_matching_files)
+                        filteredSearch || data.query.isNotBlank() -> appString(R.string.ui_no_matching_files)
                         page == Page.Trash -> appString(R.string.ui_trash_empty)
                         page == Page.Favorites -> appString(R.string.ui_no_favorites)
                         else -> appString(R.string.ui_no_files)
                     }
                     add(WorkspaceRow(title, icon = Symbol.Empty))
-                    if (page == Page.Files && data.query.isBlank()) add(WorkspaceRow(appString(R.string.ui_add), icon = Symbol.Plus, action = actions::create))
+                    if (page == Page.Files && data.query.isBlank() && !filteredSearch) {
+                        add(WorkspaceRow(appString(R.string.ui_add), icon = Symbol.Plus, action = actions::create))
+                    }
                 }
             }
             Page.Tasks -> Unit
+            Page.Library -> {
+                val work = data.location.libraryFileId
+                if (work == null) addAll(actions.library.rows(data.library, data.libraryFilter, data.loading, data.error,
+                    data.showThumbnails, data.libraryRandomSeed, data.libraryTerm, data.location.libraryBrowse, data.libraryBrowseSort,
+                    data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization))
+                else {
+                    val detail = actions.library.detailRows(data.library, work, data.librarySeason, data.libraryEpisodes, data.libraryFormat,
+                        data.tmdbDetails, data.libraryMetadataLoading, data.loading, data.showThumbnails, data.metaTubeMatch, data.metaTubeCover)
+                    if (errorRow == null) addAll(detail)
+                    else if (detail.firstOrNull()?.libraryHero != null) {
+                        add(detail.first())
+                        add(errorRow)
+                        addAll(detail.drop(1))
+                    } else add(errorRow)
+                }
+            }
             Page.Shares -> {
                 if (data.records.isEmpty() && !data.loading && data.error == null) {
                     add(WorkspaceRow(appString(R.string.ui_no_shares), appString(R.string.ui_create_share_hint), Symbol.Share))
@@ -761,6 +1082,9 @@ internal class WorkspaceView(
                     })
                 }
                 add(WorkspaceRow(appString(R.string.ui_open_share), appString(R.string.ui_open_share_hint), Symbol.Link) { actions.openShare() })
+                if (model.supportsShareBrowsing) {
+                    add(WorkspaceRow(appString(R.string.follow_share_list), icon = Symbol.Star) { actions.followedShares() })
+                }
             }
             Page.Account -> {
                 val account = data.account
@@ -799,23 +1123,47 @@ internal class WorkspaceView(
                 add(WorkspaceRow(appString(R.string.ui_cloud_tools), section = true))
                 add(WorkspaceRow(appString(R.string.ui_play_local_video), icon = Symbol.Play, action = actions.chooseLocalVideo))
                 add(WorkspaceRow(appString(R.string.ui_calculate_local_gcid), icon = Symbol.Hash, action = actions.chooseHash))
+                if (model.canSwitchAccounts && activity is MainActivity) {
+                    add(WorkspaceRow(appString(R.string.account_switch), icon = Symbol.Person) { activity.chooseAccount(model) })
+                }
                 add(WorkspaceRow(appString(R.string.ui_sign_out), icon = Symbol.Exit) {
                     actions.confirm(appString(R.string.ui_sign_out), appString(R.string.ui_sign_out_confirm), appString(R.string.ui_confirm_sign_out)) { model.logout() }
                 })
             }
             Page.WatchHistory -> {
+                val queue = data.savedVideoQueue
+                val upcoming = queue?.takeIf { it.ended }?.around(1)?.firstOrNull()
+                val continuing = data.watchRecords.asSequence()
+                    .filter { !it.finished && (it.positionMs ?: 0) > 0 && it.fileId != queue?.current && it.fileId != upcoming?.id }
+                    .distinctBy(WatchRecord::fileId).take(5).toList()
+                fun cover(file: CloudFile): PreviewFile? = if (data.showThumbnails) {
+                    PreviewFile(file, canRefreshLink = true, fetchMissing = true)
+                } else null
+                if (queue != null || continuing.isNotEmpty()) {
+                    add(WorkspaceRow(appString(R.string.queue_continue), section = true))
+                    if (queue != null) {
+                        val video = upcoming ?: queue.currentVideo
+                        val detail = when {
+                            upcoming != null -> appString(R.string.queue_next)
+                            queue.ended -> appString(R.string.watch_finished)
+                            else -> watchProgress(queue.position, queue.duration)
+                        }
+                        add(WorkspaceRow(video.title, detail, Symbol.Play, thumbnail = cover(video.file())) {
+                            actions.resumeVideoQueue(queue)
+                        })
+                    }
+                    continuing.forEach { record ->
+                        val file = CloudFile(record.fileId, record.title, folder = false)
+                        add(WorkspaceRow(record.title, watchProgress(record.positionMs, record.durationMs),
+                            Symbol.Play, thumbnail = cover(file)) { actions.playHistory(record) })
+                    }
+                }
                 val heading = if (data.cachedWatchRecords) R.string.watch_cached else R.string.watch_cloud
                 add(WorkspaceRow(appString(heading), section = true))
                 val dateFormat = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
                 for (record in data.watchRecords) {
-                    val position = record.positionMs?.let { android.text.format.DateUtils.formatElapsedTime(it / 1_000) }
-                    val progress = when {
-                        record.finished -> appString(R.string.watch_finished)
-                        position == null -> appString(R.string.watch_unknown_position)
-                        record.durationMs != null -> appString(R.string.watch_progress, position,
-                            android.text.format.DateUtils.formatElapsedTime(record.durationMs / 1_000))
-                        else -> position
-                    }
+                    val progress = if (record.finished) appString(R.string.watch_finished)
+                        else watchProgress(record.positionMs, record.durationMs)
                     val date = record.updatedAt?.cloudInstant()?.let { dateFormat.format(java.util.Date.from(it)) }
                     val detail = if (date != null) appString(R.string.watch_detail, progress, date) else progress
                     add(WorkspaceRow(record.title, detail, Symbol.Play, fileId = record.fileId) { actions.playHistory(record) })
@@ -823,7 +1171,7 @@ internal class WorkspaceView(
                 if (!data.loading && data.nextWatchPage != null) {
                     add(WorkspaceRow(appString(R.string.watch_more), icon = Symbol.Clock, action = model::loadMoreWatchHistory))
                 }
-                if (data.watchRecords.isEmpty() && !data.loading && data.error == null) {
+                if (queue == null && data.watchRecords.isEmpty() && !data.loading && data.error == null) {
                     add(WorkspaceRow(appString(R.string.watch_empty), icon = Symbol.Play))
                 }
             }
@@ -834,13 +1182,22 @@ internal class WorkspaceView(
                     val time = event.stringOrNull("created_time")?.displayTime()
                     add(WorkspaceRow(name ?: type ?: appString(R.string.ui_file_activity), listOfNotNull(type, time).distinct().joinToString(" · "), Symbol.Clock))
                 }
-                if (data.records.isEmpty() && !data.loading && data.error == null) add(WorkspaceRow(appString(R.string.ui_no_recent_activity), icon = Symbol.Clock))
+                if (data.records.isEmpty() && !data.loading && data.error == null) {
+                    add(WorkspaceRow(appString(R.string.ui_no_recent_activity), icon = Symbol.Clock))
+                }
             }
         }
     }
 }
 
-private data class RowAnchor(val position: Int, val offset: Int, val fileId: String? = null)
+internal fun watchProgress(position: Long?, duration: Long?): String {
+    val elapsed = position?.let { android.text.format.DateUtils.formatElapsedTime(it / 1_000) }
+        ?: return appString(R.string.watch_unknown_position)
+    return if (duration == null) elapsed else appString(R.string.watch_progress, elapsed,
+        android.text.format.DateUtils.formatElapsedTime(duration / 1_000))
+}
+
+private data class RowAnchor(val position: Int, val offset: Int, val fileId: String? = null, val groupKey: String? = null)
 private data class WorkspaceScroll(val anchor: RowAnchor, val toolbarExpanded: Boolean, val grid: Boolean)
 
 private data class ScreenData(
@@ -856,18 +1213,40 @@ private data class ScreenData(
     val showThumbnails: Boolean,
     val presentation: DrivePresentation,
     val coverRevision: Int,
+    val startupPage: Page,
     val scanTotal: Int,
     val scanPending: Int,
     val syncingFolderIndex: Boolean,
     val hasDriveListing: Boolean,
     val taskTab: TaskTab?,
     val searchScope: DriveSearchScope?,
+    val searchFilters: DriveSearchFilters?,
+    val searchFiltersSupported: Boolean?,
     val searchStatus: DriveSearchStatus?,
     val fileReveal: FileReveal?,
+    val driveOwner: String?,
     val localTransfers: List<LocalTransfer>,
+    val savedVideoQueue: VideoQueue?,
     val watchRecords: List<WatchRecord>,
     val cachedWatchRecords: Boolean,
     val nextWatchPage: String?,
+    val library: LibraryPresentation?,
+    val libraryFilter: Pair<LibraryCategory, MediaLabel?>,
+    val libraryRandomSeed: Long?,
+    val libraryTerm: String,
+    val libraryBrowseSort: Pair<LibraryBrowseSort, Boolean>,
+    val libraryNsfwOrganization: LibraryBrowsePresentation?,
+    val libraryNsfwExpanded: Boolean,
+    val libraryNsfwInWatching: Boolean,
+    val libraryNsfwFilter: LibraryNsfwFilter,
+    val librarySeason: Int?,
+    val libraryEpisodes: Map<Int, TmdbEpisode>,
+    val libraryFormat: LibraryFormatResult?,
+    val tmdbDetails: TmdbDetails?,
+    val libraryMetadataLoading: Boolean,
+    val metaTubeMatch: MetaTubeMatch?,
+    val metaTubeCover: Bitmap?,
+    val metaTubeLoading: Boolean,
 )
 
 internal data class WorkspaceRow(
@@ -884,28 +1263,66 @@ internal data class WorkspaceRow(
     val thumbnailBitmap: Bitmap? = null,
     val fileId: String? = null,
     val revealed: Boolean = false,
+    val hasSelectedDescendants: Boolean = false,
     val toggleSelection: (() -> Boolean)? = null,
+    val deferredDetail: (() -> String)? = null,
+    val drag: ((View) -> Boolean)? = null,
+    val libraryHero: LibraryHero? = null,
+    val libraryPlaceholder: Boolean = false,
+    val libraryShelf: LibraryEpisodeShelf? = null,
+    val groupKey: String? = null,
     val action: (() -> Unit)? = null,
-)
+) {
+    fun displayDetail(): String? = detail ?: deferredDetail?.invoke()
+}
 
 internal class WorkspaceAdapter(
     private val scope: CoroutineScope,
     private val previews: CloudPreviews,
     private val covers: FolderCovers? = null,
+    private val libraryShelfPositions: LruCache<String, Parcelable>? = null,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var rows: List<WorkspaceRow> = emptyList()
 
-    fun submit(value: List<WorkspaceRow>) {
+    fun submit(value: List<WorkspaceRow>, incremental: Boolean = false) {
+        val old = rows
         rows = value
-        notifyDataSetChanged()
+        if (!incremental || old.isEmpty()) {
+            notifyDataSetChanged()
+            return
+        }
+        DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = old.size
+            override fun getNewListSize() = value.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val before = old[oldItemPosition]
+                val after = value[newItemPosition]
+                if (before.groupKey != after.groupKey) return false
+                return when {
+                    before.libraryHero != null || after.libraryHero != null -> before.libraryHero != null && after.libraryHero != null
+                    before.libraryShelf != null || after.libraryShelf != null ->
+                        before.libraryShelf?.key == after.libraryShelf?.key
+                    before.fileId != null || after.fileId != null -> before.fileId == after.fileId
+                    else -> before.title == after.title && before.libraryPlaceholder == after.libraryPlaceholder &&
+                        before.section == after.section
+                }
+            }
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                old[oldItemPosition] == value[newItemPosition] &&
+                    hasDivider(old, oldItemPosition) == hasDivider(value, newItemPosition)
+        }, false).dispatchUpdatesTo(this)
     }
+
+    private fun hasDivider(items: List<WorkspaceRow>, position: Int) = !items[position].section &&
+        position < items.lastIndex && !items[position + 1].section && items[position + 1].tile == null
 
     fun previewRows(start: Int): List<WorkspaceRow> {
         val first = start.coerceIn(0, rows.size)
         return rows.subList(first, (first + 40).coerceAtMost(rows.size)).map {
             // Previews are inert and use the existing icons without requesting any new images.
             it.copy(onLongClick = null, overflow = null, thumbnail = null, previewThumbnail = null,
-                thumbnailBitmap = null, tile = it.tile?.copy(cover = null), toggleSelection = null, action = null)
+                thumbnailBitmap = null, tile = it.tile?.copy(cover = null, tmdbPoster = null),
+                libraryHero = null, libraryShelf = null, toggleSelection = null, drag = null, action = null)
         }
     }
 
@@ -913,26 +1330,48 @@ internal class WorkspaceAdapter(
 
     fun isTile(position: Int) = rows.getOrNull(position)?.tile != null
 
-    override fun getItemViewType(position: Int) = if (isTile(position)) 1 else 0
+    fun groupKey(position: Int) = rows.getOrNull(position)?.groupKey
+
+    override fun getItemViewType(position: Int) = when {
+        isTile(position) -> 1
+        rows[position].libraryHero != null -> 2
+        rows[position].libraryShelf != null -> 3
+        rows[position].libraryPlaceholder -> 4
+        else -> 0
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
-        if (viewType == 1) DriveTileHolder(parent.context, scope, previews, checkNotNull(covers)) else Holder(parent.context)
+        when (viewType) {
+            1 -> DriveTileHolder(parent.context, scope, previews, checkNotNull(covers))
+            2 -> LibraryWorkHeroHolder(parent.context, scope)
+            3 -> LibraryEpisodeShelfHolder(parent.context, scope, previews, libraryShelfPositions)
+            4 -> LibraryMetadataPlaceholderHolder(parent.context)
+            else -> Holder(parent.context)
+        }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val row = rows[position]
         holder.itemView.setTag(R.id.workspace_list, row.fileId)
         when (holder) {
             is DriveTileHolder -> holder.bind(row)
+            is LibraryWorkHeroHolder -> holder.bind(checkNotNull(row.libraryHero))
+            is LibraryEpisodeShelfHolder -> holder.bind(checkNotNull(row.libraryShelf))
+            is LibraryMetadataPlaceholderHolder -> holder.bind(row.title)
             is Holder -> {
-                val divider = !row.section && position < rows.lastIndex && !rows[position + 1].section && !isTile(position + 1)
-                holder.bind(row, divider, scope, previews)
+                holder.bind(row, hasDivider(rows, position), scope, previews)
             }
         }
+    }
+
+    override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
+        if (holder is LibraryEpisodeShelfHolder) holder.rememberPosition()
     }
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         when (holder) {
             is DriveTileHolder -> holder.recycle()
+            is LibraryWorkHeroHolder -> holder.recycle()
+            is LibraryEpisodeShelfHolder -> holder.recycle()
             is Holder -> holder.recycle()
         }
     }
@@ -950,8 +1389,14 @@ internal class WorkspaceAdapter(
         private val title = context.label()
         private val detail = context.label(size = 13f, secondary = true)
         private val check = AppCompatCheckBox(context).apply { isClickable = false; isFocusable = false }
+        private val checkDrawable = check.buttonDrawable
+        private val partialCheckDrawable by lazy { AppCompatResources.getDrawable(context, R.drawable.workspace_check_partial) }
         private val more = AppCompatImageButton(context).apply {
             setImageDrawable(context.icon(Symbol.More))
+            selectableBackground(true)
+        }
+        private val drag = AppCompatImageButton(context).apply {
+            setImageDrawable(context.icon(Symbol.Move))
             selectableBackground(true)
         }
         private val divider = View(context).apply {
@@ -966,6 +1411,7 @@ internal class WorkspaceAdapter(
             })
             item.addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             item.addView(check, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
+            item.addView(drag, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
             item.addView(more, LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
             container.addFullWidth(item)
             container.addView(divider, LinearLayout.LayoutParams(MATCH_PARENT, context.dp(1)).apply {
@@ -976,6 +1422,14 @@ internal class WorkspaceAdapter(
 
         fun recycle() = iconFrame.recycle()
 
+        private fun showSelection(checked: Boolean, hasSelectedDescendants: Boolean) {
+            val partial = hasSelectedDescendants && !checked
+            val indicator = if (partial) partialCheckDrawable else checkDrawable
+            if (check.buttonDrawable !== indicator) check.setButtonDrawable(indicator)
+            check.isChecked = checked
+            ViewCompat.setStateDescription(check, if (partial) check.context.getString(R.string.ui_cover_selected_descendants) else null)
+        }
+
         fun bind(row: WorkspaceRow, hasDivider: Boolean, scope: CoroutineScope, previews: CloudPreviews) {
             val context = item.context
             val emphasis = context.themeColor(androidx.appcompat.R.attr.colorPrimary, title.currentTextColor)
@@ -984,8 +1438,9 @@ internal class WorkspaceAdapter(
             title.maxLines = if (row.section) 1 else 2
             title.ellipsize = TextUtils.TruncateAt.END
             title.setTypeface(null, if (row.section || row.revealed) Typeface.BOLD else Typeface.NORMAL)
-            detail.text = row.detail.orEmpty()
-            detail.showWhen(!row.detail.isNullOrBlank())
+            val description = row.displayDetail()
+            detail.text = description.orEmpty()
+            detail.showWhen(!description.isNullOrBlank())
             detail.maxLines = if (row.section) 1 else 2
             detail.ellipsize = TextUtils.TruncateAt.END
             val drawable = row.icon?.let { context.icon(it, emphasis) }
@@ -1000,21 +1455,23 @@ internal class WorkspaceAdapter(
             iconFrame.isClickable = preview != null
             iconFrame.isFocusable = preview != null
             if (preview != null) iconFrame.selectableBackground(true) else iconFrame.background = null
-            check.isChecked = row.selected == true
+            showSelection(row.selected == true, row.hasSelectedDescendants)
             check.showWhen(row.selected != null)
             val toggle = row.toggleSelection
             check.contentDescription = toggle?.let { context.getString(R.string.ui_select_named_item, row.title) }
-            check.setOnClickListener(toggle?.let { View.OnClickListener { check.isChecked = toggle() } })
+            check.setOnClickListener(toggle?.let { View.OnClickListener { showSelection(toggle(), row.hasSelectedDescendants) } })
             check.isClickable = toggle != null
             check.isFocusable = toggle != null
             more.contentDescription = appString(R.string.ui_item_actions, row.title)
             more.showWhen(row.overflow != null)
             more.setOnClickListener(if (row.overflow != null) View.OnClickListener { row.overflow.invoke() } else null)
+            drag.bindDriveDrag(row, item)
             divider.showWhen(hasDivider)
             item.minimumHeight = context.dp(if (row.section) 43 else 62)
             item.isSelected = row.selected == true
             item.isClickable = row.action != null
             item.setOnClickListener(if (row.action != null) View.OnClickListener { row.action.invoke() } else null)
+            item.isFocusable = row.action != null
             item.setOnLongClickListener(if (row.onLongClick != null) View.OnLongClickListener { row.onLongClick.invoke(); true } else null)
             if (row.action != null) item.selectableBackground() else item.background = null
         }

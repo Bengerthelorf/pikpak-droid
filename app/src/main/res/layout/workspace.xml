@@ -38,19 +38,33 @@
                 android:paddingHorizontal="8dp" />
         </HorizontalScrollView>
 
-        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-            android:id="@+id/workspace_refresh"
+        <LinearLayout
+            android:id="@+id/workspace_panes"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:orientation="horizontal">
 
-            <com.snaix.pikpak.FolderPageLayout
-                android:id="@+id/workspace_folder_pages"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent">
-                <include layout="@layout/workspace_list" />
-            </com.snaix.pikpak.FolderPageLayout>
-        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            <com.snaix.pikpak.WideDrivePane
+                android:id="@+id/workspace_folder_pane"
+                android:layout_width="244dp"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+                android:id="@+id/workspace_refresh"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <com.snaix.pikpak.FolderPageLayout
+                    android:id="@+id/workspace_folder_pages"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent">
+                    <include layout="@layout/workspace_list" />
+                </com.snaix.pikpak.FolderPageLayout>
+            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        </LinearLayout>
     </LinearLayout>
 
     <dev.oneuiproject.oneui.navigation.widget.DrawerNavigationView

@@ -21,7 +21,7 @@
     <string name="ui_cache_previews_now">Preload thumbnails and covers</string>
     <string name="ui_cache_previews">Update the directory cache first, then save thumbnails and folder covers</string>
     <string name="ui_cache_previews_disabled_hint">Turn on image caching to preload thumbnails and covers</string>
-    <string name="ui_cache_progress_notification">Cache progress notifications</string>
+    <string name="ui_app_notifications">App notifications</string>
     <string name="ui_cache_start_failed">Could not start caching. Try again.</string>
     <string name="ui_calculate_local_gcid">Calculate local GCID</string>
     <string name="ui_calculating_folder_stats">Calculating</string>
@@ -71,7 +71,10 @@
     <string name="ui_core_verification_failed">Core verification failed. The current version is still available.</string>
     <string name="ui_core_verified">Core verified. It will be used the next time you open the app.</string>
     <string name="ui_cover_load_failed">Could not load cover options. Try again.</string>
+    <string name="ui_cover_selected_descendants">Contains selected items</string>
     <string name="ui_cover_selection_count">Select up to %1$d items · Selected: %2$d</string>
+    <string name="ui_cover_selection_limit">You can select up to %1$d cover items.</string>
+    <string name="ui_cover_subitem_replaces_folder">Replaced the selected parent folder with this item.</string>
     <string name="ui_create">Create</string>
     <string name="ui_create_folder">Create</string>
     <string name="ui_create_share">Create share</string>
@@ -151,7 +154,6 @@
     <string name="ui_list_view">List</string>
     <string name="ui_load_failed">Could not load</string>
     <string name="ui_load_subtitle_failed">Could not load subtitles.</string>
-    <string name="ui_loading">Loading</string>
     <string name="ui_loading_details">Loading details</string>
     <string name="ui_loading_file_list">Loading files</string>
     <string name="ui_loading_folder">Loading folder…</string>
@@ -174,16 +176,13 @@
     <string name="ui_move_to">Move to…</string>
     <string name="ui_move_to_trash">Move to trash</string>
     <string name="ui_move_to_trash_confirm">Move these items (%1$d) to the trash?</string>
-    <string name="ui_moved_to_trash">Moved to trash</string>
     <string name="ui_moving_to_trash">Moving to trash</string>
     <string name="ui_name">Name</string>
-    <string name="ui_name_updated">Name updated</string>
     <string name="ui_new_cloud_download">New cloud download</string>
     <string name="ui_new_folder">New folder</string>
     <string name="ui_no_child_folders">This location has no subfolders.</string>
     <string name="ui_no_cloud_downloads">No cloud downloads yet</string>
     <string name="ui_no_cover_candidates">This folder has no items that can be used as a cover.</string>
-    <string name="ui_no_daily_limit">No daily limit</string>
     <string name="ui_no_device_downloads">No device downloads yet</string>
     <string name="ui_no_download_link">No download link is available for this file right now.</string>
     <string name="ui_no_favorites">No favorites yet</string>

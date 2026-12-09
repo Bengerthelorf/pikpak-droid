@@ -20,9 +20,8 @@ import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.core.view.allViews
 import androidx.core.view.doOnLayout
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import androidx.test.filters.SdkSuppress
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
@@ -181,10 +180,11 @@ class IncomingLinkActivityTest {
         val active = AtomicReference<MainActivity>()
         val release = CountDownLatch(1)
         val submissions = AtomicInteger()
+        val signedIn = AtomicBoolean()
         val gateway = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> false
-                "login" -> null
+                "init" -> signedIn.get()
+                "login" -> null.also { signedIn.set(true) }
                 "files" -> JSONArray()
                 "fixture_busy" -> { check(release.await(15, TimeUnit.SECONDS)); null }
                 "offline" -> { submissions.incrementAndGet(); null }
@@ -416,8 +416,7 @@ class IncomingLinkActivityTest {
         object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, state: Bundle?) {
                 if (activity !is MainActivity || activity.intent.getStringExtra("fixtureId") != id) return
-                // Preload this activity's default model key before the production by-viewModels delegate reads it.
-                ViewModelProvider(activity, viewModelFactory { initializer { makeModel() } })[CloudModel::class.java]
+                activity.fixtureCloudModel = makeModel()
                 active.set(activity)
             }
             override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
@@ -426,7 +425,9 @@ class IncomingLinkActivityTest {
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
+            override fun onActivityDestroyed(activity: Activity) {
+                if (activity === active.get()) (activity as MainActivity).fixtureCloudModel?.viewModelScope?.cancel()
+            }
         }
 
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync { block() }

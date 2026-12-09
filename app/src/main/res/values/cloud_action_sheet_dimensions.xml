@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="cloud_sheet_edge_inset">16dp</dimen>
+    <dimen name="cloud_sheet_edge_inset">8dp</dimen>
+    <dimen name="cloud_sheet_bottom_space">8dp</dimen>
+    <dimen name="cloud_sheet_max_width">600dp</dimen>
     <dimen name="cloud_sheet_content_inset">22dp</dimen>
     <dimen name="cloud_sheet_list_inset">8dp</dimen>
 </resources>

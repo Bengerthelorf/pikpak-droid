@@ -1,6 +1,7 @@
 <resources>
     <string name="drawer_files">云盘</string>
     <string name="drawer_favorites">收藏</string>
+    <string name="drawer_more_destinations">更多</string>
     <string name="drawer_recent">最近动态</string>
     <string name="drawer_trash">回收站</string>
     <string name="drawer_tasks">任务</string>
@@ -17,7 +18,6 @@
     <string name="drawer_all_favorites">全部收藏</string>
     <string name="drawer_starred_item">%1$s，收藏的%2$s</string>
     <string name="drawer_drive_destination">云端硬盘</string>
-    <string name="drawer_trash_destination">垃圾桶</string>
     <string name="drawer_storage_label">容量</string>
     <string name="drawer_stars_expanded">已展开</string>
     <string name="drawer_stars_collapsed">已收起</string>

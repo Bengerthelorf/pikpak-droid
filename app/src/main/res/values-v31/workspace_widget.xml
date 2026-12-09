@@ -1,0 +1,4 @@
+<resources>
+    <item name="workspace_widget_radius" type="dimen">@android:dimen/system_app_widget_background_radius</item>
+    <item name="workspace_widget_art_radius" type="dimen">@android:dimen/system_app_widget_inner_radius</item>
+</resources>

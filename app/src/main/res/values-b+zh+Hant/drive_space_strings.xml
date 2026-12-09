@@ -1,0 +1,13 @@
+<resources>
+    <string name="space_title">空間分析</string>
+    <string name="space_tree">目錄用量</string>
+    <string name="space_largest">大檔案</string>
+    <string name="space_empty_folders">空目錄</string>
+    <string name="space_parent">上層目錄</string>
+    <string name="space_covered">索引涵蓋此目錄及其子目錄。</string>
+    <string name="space_partial">目前僅快取目錄總量。重新整理雲端硬碟索引可查看明細。</string>
+    <string name="space_unknown">快取索引未涵蓋此目錄。重新整理雲端硬碟可建立索引。</string>
+    <string name="space_restarted">索引已更新，目前顯示新快照的第一頁。</string>
+    <string name="space_no_results">此快照中沒有符合條件的項目</string>
+    <string name="space_more">下一頁</string>
+</resources>

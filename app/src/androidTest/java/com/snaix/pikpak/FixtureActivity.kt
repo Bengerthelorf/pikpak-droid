@@ -19,8 +19,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** Give a fixture model its own preferences, disk caches and private account data. */
-internal class WorkspaceFixtureApplication(private val target: Context) : Application(), AutoCloseable {
-    private val directory = Files.createTempDirectory(target.cacheDir.toPath(), "workspace-fixture-").toFile()
+internal class WorkspaceFixtureApplication(
+    private val target: Context,
+    private val directory: File = Files.createTempDirectory(target.cacheDir.toPath(), "workspace-fixture-").toFile(),
+) : Application(), AutoCloseable {
     private val preferenceNames = mutableSetOf<String>()
 
     init { attachBaseContext(target.applicationContext) }
@@ -49,12 +51,14 @@ internal class FixtureActivity<T : Activity>(private val screen: T) : AutoClosea
     }
 }
 
-internal fun <T : Activity> launchFixtureActivity(type: Class<T>, intent: Intent): FixtureActivity<T> {
+internal fun <T : Activity> launchFixtureActivity(
+    type: Class<T>, intent: Intent, windowReady: (T) -> Boolean = { it.hasWindowFocus() },
+): FixtureActivity<T> {
     val instrument = InstrumentationRegistry.getInstrumentation()
     val application = instrument.targetContext.applicationContext as Application
     val display = InstrumentationRegistry.getArguments().getString("displayId")?.toIntOrNull()
     val options = display?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it).toBundle() }
-    return awaitFixtureActivity(type) {
+    return awaitFixtureActivity(type, windowReady) {
         onMain("start ${type.simpleName} on display $display") {
             val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK
             application.startActivity(intent.addFlags(flags), options)
@@ -62,7 +66,9 @@ internal fun <T : Activity> launchFixtureActivity(type: Class<T>, intent: Intent
     }
 }
 
-internal fun <T : Activity> awaitFixtureActivity(type: Class<T>, launch: () -> Unit): FixtureActivity<T> {
+internal fun <T : Activity> awaitFixtureActivity(
+    type: Class<T>, windowReady: (T) -> Boolean = { it.hasWindowFocus() }, launch: () -> Unit,
+): FixtureActivity<T> {
     val instrument = InstrumentationRegistry.getInstrumentation()
     val application = instrument.targetContext.applicationContext as Application
     val display = InstrumentationRegistry.getArguments().getString("displayId")?.toIntOrNull()
@@ -99,7 +105,7 @@ internal fun <T : Activity> awaitFixtureActivity(type: Class<T>, launch: () -> U
         val deadline = SystemClock.elapsedRealtime() + 10_000
         do {
             val visible = onMain("wait for ${type.simpleName} window") {
-                active.get()?.takeIf { !it.isDestroyed && !it.isFinishing && it.hasWindowFocus() }
+                active.get()?.takeIf { !it.isDestroyed && !it.isFinishing && windowReady(it) }
             }
             if (visible != null) return FixtureActivity(visible)
             SystemClock.sleep(40)

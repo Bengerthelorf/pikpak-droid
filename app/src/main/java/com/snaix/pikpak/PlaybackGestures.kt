@@ -29,6 +29,7 @@ import androidx.media3.common.util.Util
 import androidx.media3.ui.PlayerView
 import dev.oneuiproject.oneui.R as OneUIIcons
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /** Media3 draws its transport above this overlay, so its buttons and seek bar keep native touch handling. */
 @OptIn(UnstableApi::class)
@@ -36,6 +37,10 @@ internal class PlaybackGestures(
     private val surface: PlayerView,
     private val onPull: (Float) -> Unit = {},
     private val onCancelPull: () -> Unit = {},
+    private val readBrightness: () -> Float,
+    private val setBrightness: (Float) -> Unit,
+    private val seekBy: (Long) -> Boolean,
+    private val cancelQueuedSeek: () -> Unit,
     private val minimize: () -> Unit,
 ) : FrameLayout(surface.context) {
     private val config = ViewConfiguration.get(context)
@@ -45,9 +50,16 @@ internal class PlaybackGestures(
     private var downY = 0f
     private var downRawX = 0f
     private var downRawY = 0f
-    private var pulling = false
+    private enum class Touch { Undecided, Pull, Brightness, Volume, Pinch, Ignored }
+    private var touch = Touch.Undecided
     private var moved = false
-    private var multiTouch = false
+    private var pinchStart = 1f
+    private var pinchDistance = 0f
+    private var zoom = 1f
+    private var adjustmentStart = 0f
+    private var adjustmentOrigin = 0f
+    private var originalBrightness = readBrightness()
+    private var originalVolume = surface.player?.volume ?: 1f
     private var continuesTap = false
     private var lastUp = -1L
     private var lastX = 0f
@@ -58,14 +70,14 @@ internal class PlaybackGestures(
     private var beforeHold = 1f
     private val accelerate = Runnable {
         val player = surface.player
-        if (player != null && player.isPlaying && !moved && !multiTouch && !pulling) {
+        if (player != null && player.isPlaying && !moved && touch == Touch.Undecided) {
             beforeHold = player.playbackParameters.speed
             heldPlayer = player
             val speed = maxOf(2f, beforeHold)
             player.setPlaybackSpeed(speed)
             removeCallbacks(hideFeedback)
-            feedback.text = "${speed}×"
-            feedback.visibility = View.VISIBLE
+            showFeedback("${speed}×")
+            removeCallbacks(hideFeedback)
         }
     }
 
@@ -132,6 +144,10 @@ internal class PlaybackGestures(
             minimize()
             true
         }
+        ViewCompat.addAccessibilityAction(this, context.getString(R.string.gesture_reset_zoom)) { _, _ ->
+            resetZoom()
+            true
+        }
         checkNotNull(surface.overlayFrameLayout).addView(this, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         update(true, surface.isControllerFullyVisible)
     }
@@ -172,7 +188,7 @@ internal class PlaybackGestures(
             player?.addListener(listener)
             player?.let(::updateButtons)
         }
-        if (!enabled) cancelGestures()
+        if (!enabled && touch != Touch.Ignored) cancelInteraction()
     }
 
     private fun updateButtons(player: Player) {
@@ -195,20 +211,17 @@ internal class PlaybackGestures(
                 downRawX = event.rawX
                 downRawY = event.rawY
                 moved = false
-                multiTouch = false
+                touch = Touch.Undecided
                 continuesTap = lastUp >= 0 && event.eventTime - lastUp <= tapInterval &&
                     side(downX) == side(lastX) && abs(downX - lastX) <= config.scaledDoubleTapSlop &&
                     abs(downY - lastY) <= config.scaledDoubleTapSlop
                 if (continuesTap) removeCallbacks(confirmTap)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                multiTouch = true
-                cancelGestures()
+                beginPinch(event)
+                return true
             }
-            MotionEvent.ACTION_MOVE -> {
-                // Allow a deliberate downward swipe to start on a centered playback button too.
-                if (trackPull(event)) return true
-            }
+            MotionEvent.ACTION_MOVE -> return trackVertical(event)
         }
         return false
     }
@@ -218,46 +231,108 @@ internal class PlaybackGestures(
         val dy = event.rawY - downRawY
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> if (!continuesTap) postDelayed(accelerate, ViewConfiguration.getLongPressTimeout().toLong())
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                multiTouch = true
-                cancelGestures()
-            }
+            MotionEvent.ACTION_POINTER_DOWN -> beginPinch(event)
+            MotionEvent.ACTION_POINTER_UP -> if (touch == Touch.Pinch) touch = Touch.Ignored
             MotionEvent.ACTION_MOVE -> {
-                if (maxOf(dx, abs(dy)) > config.scaledTouchSlop) {
+                if (touch == Touch.Pinch && event.pointerCount == 2 && pinchDistance > 0f) {
+                    setZoom(pinchStart * distance(event) / pinchDistance)
+                    showFeedback(context.getString(R.string.gesture_zoom_percent, (zoom * 100).toInt()))
+                } else if (touch != Touch.Ignored && maxOf(dx, abs(dy)) > config.scaledTouchSlop) {
                     releaseHold()
                     moved = true
                     removeCallbacks(confirmTap)
+                    trackVertical(event)
                 }
-                trackPull(event)
             }
-            MotionEvent.ACTION_CANCEL -> cancelGestures()
+            MotionEvent.ACTION_CANCEL -> cancelInteraction()
             MotionEvent.ACTION_UP -> {
                 releaseHold()
-                if (!multiTouch && dy >= swipeDistance && dy > 1.5f * dx) {
-                    pulling = false
-                    cancelGestures()
-                    minimize()
-                } else if (!multiTouch && !moved && maxOf(dx, abs(dy)) <= config.scaledTouchSlop &&
-                    event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
-                    onTap(event)
-                } else {
-                    cancelGestures()
+                when {
+                    touch == Touch.Pull && dy >= swipeDistance && dy > 1.5f * dx -> {
+                        touch = Touch.Undecided
+                        minimize()
+                    }
+                    touch == Touch.Undecided && !moved && maxOf(dx, abs(dy)) <= config.scaledTouchSlop &&
+                        event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout() -> onTap(event)
+                    touch == Touch.Pull -> cancelInteraction()
                 }
+                touch = Touch.Undecided
             }
         }
         return true
     }
 
-    private fun trackPull(event: MotionEvent): Boolean {
-        if (multiTouch) return false
+    private fun trackVertical(event: MotionEvent): Boolean {
         val dy = event.rawY - downRawY
         val dx = abs(event.rawX - downRawX)
-        if (!pulling && (dy <= config.scaledTouchSlop || dy <= 1.5f * dx)) return false
-        moved = true
-        pulling = true
-        removeCallbacks(confirmTap)
-        onPull(dy.coerceAtLeast(0f))
+        if (touch == Touch.Undecided && abs(dy) > config.scaledTouchSlop && abs(dy) > 1.5f * dx) {
+            touch = when (side(downX)) {
+                -1 -> Touch.Brightness
+                1 -> Touch.Volume
+                else -> if (dy > 0) Touch.Pull else Touch.Ignored
+            }
+            adjustmentStart = when (touch) {
+                Touch.Brightness -> readBrightness()
+                Touch.Volume -> surface.player?.volume ?: 1f
+                else -> 0f
+            }
+            adjustmentOrigin = if (touch == Touch.Brightness && adjustmentStart < 0f) {
+                android.provider.Settings.System.getInt(context.contentResolver,
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS, 128).coerceIn(0, 255) / 255f
+            } else adjustmentStart
+            moved = true
+            releaseHold()
+            cancelQueuedSeek()
+            removeCallbacks(confirmTap)
+            lastUp = -1L
+        }
+        when (touch) {
+            Touch.Pull -> onPull(dy.coerceAtLeast(0f))
+            Touch.Brightness, Touch.Volume -> {
+                val brightness = touch == Touch.Brightness
+                val value = (adjustmentOrigin - dy / height.coerceAtLeast(1) * 1.75f)
+                    .coerceIn(if (brightness) 0.03f else 0f, 1f)
+                if (brightness) setBrightness(value) else surface.player?.volume = value
+                showFeedback(context.getString(if (brightness) R.string.gesture_brightness_percent
+                    else R.string.gesture_volume_percent, (value * 100).toInt()))
+            }
+            else -> return false
+        }
         return true
+    }
+
+    private fun beginPinch(event: MotionEvent) {
+        if (touch == Touch.Pinch && event.pointerCount == 2) return
+        cancelInteraction()
+        cancelQueuedSeek()
+        if (event.pointerCount != 2) {
+            touch = Touch.Ignored
+            return
+        }
+        pinchDistance = distance(event)
+        pinchStart = zoom
+        touch = Touch.Pinch
+    }
+
+    private fun distance(event: MotionEvent) =
+        hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+
+    private fun setZoom(value: Float) {
+        zoom = value.coerceIn(1f, 3f)
+        surface.videoSurfaceView?.apply {
+            scaleX = zoom
+            scaleY = zoom
+        }
+    }
+
+    fun resetZoom() = setZoom(1f)
+
+    private fun showFeedback(text: String) {
+        feedback.text = text
+        feedbackArea.layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER)
+        feedback.visibility = View.VISIBLE
+        removeCallbacks(hideFeedback)
+        postDelayed(hideFeedback, 700)
     }
 
     override fun performClick(): Boolean {
@@ -306,16 +381,19 @@ internal class PlaybackGestures(
         val player = surface.player ?: return false
         val command = if (direction < 0) Player.COMMAND_SEEK_BACK else Player.COMMAND_SEEK_FORWARD
         if (!player.isCommandAvailable(command)) return false
-        if (direction < 0) player.seekBack() else player.seekForward()
-        return true
+        return seekBy(if (direction < 0) -player.seekBackIncrement else player.seekForwardIncrement)
     }
 
-    private fun cancelGestures() {
+    fun cancelInteraction() {
         releaseHold()
-        if (pulling) {
-            pulling = false
-            onCancelPull()
+        when (touch) {
+            Touch.Pull -> onCancelPull()
+            Touch.Pinch -> setZoom(pinchStart)
+            Touch.Brightness -> setBrightness(adjustmentStart)
+            Touch.Volume -> surface.player?.volume = adjustmentStart
+            else -> Unit
         }
+        touch = Touch.Ignored
         removeCallbacks(confirmTap)
         removeCallbacks(hideFeedback)
         feedback.visibility = View.GONE
@@ -324,8 +402,15 @@ internal class PlaybackGestures(
         seekCount = 0
     }
 
+    fun resetMedia() {
+        cancelInteraction()
+        resetZoom()
+        setBrightness(originalBrightness)
+        surface.player?.volume = originalVolume
+    }
+
     fun dispose() {
-        cancelGestures()
+        resetMedia()
         listening?.removeListener(listener)
         listening = null
         surface.overlayFrameLayout?.removeView(this)

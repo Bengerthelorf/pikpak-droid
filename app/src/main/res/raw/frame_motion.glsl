@@ -36,7 +36,26 @@ float patchError(Patch source, vec2 pixelOffset) {
         + abs(source.up - target.up)) * 0.2;
 }
 
+float sceneChange() {
+    float changed = 0.0;
+    float total = 0.0;
+    for (int y = 1; y <= 3; ++y) {
+        for (int x = 1; x <= 3; ++x) {
+            vec2 uv = vec2(float(x), float(y)) * 0.25;
+            vec3 delta = abs(texture2D(uFrom, uv).rgb - texture2D(uTo, uv).rgb);
+            float difference = dot(delta, vec3(0.333333));
+            changed += step(0.24, difference);
+            total += difference;
+        }
+    }
+    return step(7.0, changed) * step(2.7, total);
+}
+
 void main() {
+    if (sceneChange() > 0.5) {
+        gl_FragColor = vec4(0.5, 0.5, 0.0, 0.0);
+        return;
+    }
     Patch source = samplePatch(uFrom, vUv);
     vec2 best = vec2(0.0);
     float cost = patchError(source, best);

@@ -1,0 +1,34 @@
+<resources>
+    <string name="screen_catalog">Title and versions</string>
+    <string name="screen_edit">Edit identification</string>
+    <string name="screen_join">Bind to another version</string>
+    <string name="screen_split">Keep as a separate version</string>
+    <string name="screen_reset">Undo manual identification</string>
+    <string name="screen_play_version">Play this file</string>
+    <string name="screen_file_details">Read original file details</string>
+    <string name="screen_original_unknown">PikPak did not return original video details.</string>
+    <string name="screen_original_info">Original video reported by PikPak: %1$s</string>
+    <string name="screen_find">Find a file in this folder</string>
+    <string name="screen_query">Title or file name</string>
+    <string name="screen_join_confirm">Bind %1$s with %2$s?\n\n%3$s</string>
+    <string name="screen_title">Title</string>
+    <string name="screen_year">Year (optional)</string>
+    <string name="screen_type">Type</string>
+    <string name="screen_season">Season (optional)</string>
+    <string name="screen_episode">Episode</string>
+    <string name="screen_last">Last episode (optional)</string>
+    <string name="screen_film">Film</string>
+    <string name="screen_special">Special</string>
+    <string name="screen_ova">OVA</string>
+    <string name="screen_oad">OAD</string>
+    <string name="screen_collection">Collection</string>
+    <string name="screen_filename">From file name</string>
+    <string name="screen_unconfirmed">Needs confirmation</string>
+    <string name="screen_manual">Manually identified</string>
+    <string name="screen_group">Release group tag: %1$s</string>
+    <string name="screen_season_value">Season %1$d</string>
+    <string name="screen_episode_value">Episode %1$d</string>
+    <string name="screen_episode_range">Episodes %1$d–%2$d</string>
+    <string name="screen_saved">Identification saved on this device</string>
+    <string name="screen_changed">Identification changed. Review the current values.</string>
+</resources>

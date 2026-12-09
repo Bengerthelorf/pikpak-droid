@@ -9,17 +9,12 @@
     <string name="video_processing_title">画质与补帧</string>
     <string name="video_processing_mode">超分模式</string>
     <string name="video_target">目标分辨率</string>
-    <string name="video_native">原生 · 省电</string>
     <string name="video_auto">自动 · 流畅优先</string>
     <string name="video_balanced">均衡 · 细节增强</string>
     <string name="video_cinema">画质 · 真人电影</string>
     <string name="video_animation">画质 · 动画 CNN</string>
     <string name="video_window">跟随视频窗口</string>
-    <string name="video_1080">1080p</string>
-    <string name="video_1440">1440p</string>
-    <string name="video_2160">4K（2160p）</string>
     <string name="video_source">原尺寸增强</string>
-    <string name="video_dimensions">片源 %1$d × %2$d → 处理 %3$d × %4$d</string>
     <string name="playback_upscale_fallback">画面处理无法启动，已恢复原生播放。</string>
     <string name="video_none">无</string>
     <string name="video_source_column">原始分辨率</string>
@@ -41,6 +36,7 @@
     <string name="video_frame_multiplier">%1$d 倍帧率</string>
     <string name="video_frame_unsupported">当前片源按原帧率播放。</string>
     <string name="video_frame_compact">小窗内暂停插帧</string>
+    <string name="video_frame_auto_paused">自动画质保护已暂停插帧</string>
     <string name="video_frame_at_limit">片源帧率或屏幕刷新率已达上限</string>
     <string name="video_frame_active">%1$d → %2$d 帧/秒</string>
     <string name="video_model_resolution">模型处理 %1$d×%2$d → %3$d×%4$d</string>

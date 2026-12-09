@@ -21,7 +21,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal sealed interface CloudFolderSelection {
-    class Destination(val verb: String, val excluded: Set<String>, val confirm: (Folder) -> Unit) : CloudFolderSelection
+    class Destination(
+        val verb: String,
+        val excluded: Set<String>,
+        val search: ((List<Folder>) -> Unit)? = null,
+        val recent: ((List<Folder>) -> Unit)? = null,
+        val navigate: ((List<Folder>) -> Unit)? = null,
+        val confirmLabel: String? = null,
+        val confirm: (Folder) -> Unit,
+    ) : CloudFolderSelection
     class Subtitle(val choose: (CloudFile) -> Unit) : CloudFolderSelection
 }
 
@@ -42,7 +50,10 @@ internal class CloudFolderPicker(
     }
     private val navigation = FolderPathBar(context, ::goUp)
     private val status = LoadingMessage(context)
-    private val rows = CloudFolderRows(context)
+    private val rows = CloudFolderRows(context, selection is CloudFolderSelection.Subtitle)
+    private data class FolderPosition(val index: Int, val top: Int, val fileId: String?)
+
+    private val positions = mutableMapOf<String, FolderPosition>()
     private var load: Job? = null
     private var visibleFolder: String? = null
     private val back = object : PreviewBackCallback({ dialog.listView }) {
@@ -62,7 +73,21 @@ internal class CloudFolderPicker(
         .setPositiveButton(R.string.ui_retry, null)
         .create().apply {
             setOnShowListener {
-                listView.addHeaderView(context.dialogForm(listOf(navigation, status)), null, false)
+                val header = buildList {
+                    add(navigation)
+                    destination?.search?.let { find ->
+                        add(context.button(context.getString(R.string.folder_target_search)) {
+                            if (accountMatches()) find(path.drop(1))
+                        })
+                    }
+                    destination?.recent?.let { recent ->
+                        add(context.button(context.getString(R.string.folder_recent_targets)) {
+                            if (accountMatches()) recent(path.drop(1))
+                        })
+                    }
+                    add(status)
+                }
+                listView.addHeaderView(context.dialogForm(header), null, false)
                 listView.setOnItemClickListener { parent, _, position, _ ->
                     val file = parent.getItemAtPosition(position) as? CloudFile ?: return@setOnItemClickListener
                     if (accountMatches()) openItem(file)
@@ -103,10 +128,12 @@ internal class CloudFolderPicker(
         load?.cancel()
         if (!accountMatches()) return
         val id = path.last().id
+        destination?.navigate?.invoke(path.drop(1))
         val ignored = path.map(Folder::id).toSet() + destination?.excluded.orEmpty()
         back.isEnabled = path.size > 1
         navigation.display(path.map(Folder::name))
         if (id != visibleFolder) {
+            rememberPosition()
             rows.replace(emptyList())
             dialog.listView.setSelection(0)
             visibleFolder = id
@@ -125,13 +152,13 @@ internal class CloudFolderPicker(
                 } catch (_: Exception) {
                     null
                 }
-                if (saved != null && accountMatches()) rows.replace(saved)
+                if (saved != null && accountMatches()) replaceRows(saved)
             }
             try {
                 val files = withContext(Dispatchers.IO) { readFolder(id).visibleEntries() }
                 cached.cancel()
                 if (!accountMatches()) return@launch
-                rows.replace(files)
+                replaceRows(files)
                 val emptyText = if (destination == null) R.string.subtitle_picker_empty else R.string.ui_no_child_folders
                 status.display(if (files.isEmpty()) context.getString(emptyText) else null)
                 updateAction(ready = true)
@@ -145,12 +172,32 @@ internal class CloudFolderPicker(
         }
     }
 
+    private fun rememberPosition() {
+        val folder = visibleFolder ?: return
+        val list = dialog.listView
+        val row = list.getChildAt(0) ?: return
+        if (rows.count == 0) return
+        val position = list.firstVisiblePosition
+        positions[folder] = FolderPosition(position, row.top - list.paddingTop,
+            (list.getItemAtPosition(position) as? CloudFile)?.id)
+    }
+
+    private fun replaceRows(files: List<CloudFile>) {
+        rememberPosition()
+        rows.replace(files)
+        val list = dialog.listView
+        val position = visibleFolder?.let(positions::get) ?: return
+        val index = files.indexOfFirst { it.id == position.fileId }
+        val anchor = if (index >= 0) index + list.headerViewsCount else position.index.coerceAtMost(list.count - 1)
+        if (anchor >= 0) list.setSelectionFromTop(anchor, position.top)
+    }
+
     private fun updateAction(ready: Boolean, retry: Boolean = false) {
         val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         button.showWhen(retry || destination != null)
         button.isEnabled = retry || ready
         button.text = if (retry) context.getString(R.string.ui_retry)
-            else destination?.let { context.getString(R.string.ui_use_current_folder, it.verb) }
+            else destination?.let { it.confirmLabel ?: context.getString(R.string.ui_use_current_folder, it.verb) }
         button.setOnClickListener {
             if (retry) showDirectory()
             else if (ready && destination != null && accountMatches()) {
@@ -173,11 +220,14 @@ internal fun showCloudSubtitlePicker(
     readFolder, readCachedFolder, isCurrentAccount, initialPath,
 ).dialog.also(AlertDialog::show)
 
-private class CloudFolderRows(private val context: Context) : BaseAdapter() {
+private class CloudFolderRows(private val context: Context, private val disambiguate: Boolean) : BaseAdapter() {
     private var files: List<CloudFile> = emptyList()
+    private var labels = emptyArray<String>()
 
     fun replace(items: List<CloudFile>) {
         files = items
+        val names = items.map(CloudFile::name)
+        labels = if (disambiguate) subtitleCandidateLabels(context, names) else names.toTypedArray()
         notifyDataSetChanged()
     }
 
@@ -190,7 +240,7 @@ private class CloudFolderRows(private val context: Context) : BaseAdapter() {
         val row = convertView as? TextView ?: LayoutInflater.from(context)
             .inflate(Sesl.layout.sesl_select_dialog_item, parent, false) as TextView
         val file = files[position]
-        row.text = file.name
+        row.text = labels[position]
         row.setSingleLine(false)
         row.maxLines = 2
         row.ellipsize = TextUtils.TruncateAt.END

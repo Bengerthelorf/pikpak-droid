@@ -1,0 +1,6 @@
+<resources>
+    <string name="upload_resume">繼續上傳</string>
+    <string name="upload_source_changed">原始檔案已變更。請重新選取檔案以開始新上傳。</string>
+    <string name="upload_source_unavailable">上傳來源的存取權已失效。請重新選取原始檔案。</string>
+    <string name="upload_waiting_receipt">PikPak 可能已收到此項。重新上傳前請先檢查目標目錄。</string>
+</resources>

@@ -1,0 +1,65 @@
+package com.snaix.pikpak
+
+import android.content.Context
+import org.json.JSONObject
+
+internal data class DanmakuSeason(val title: String, val episodes: Map<String, Long>)
+
+internal fun danmakuSlot(part: ScreenPart): String? {
+    val episode = part.episode ?: return null
+    return when (part.kind) {
+        ScreenKind.Episode, ScreenKind.Special, ScreenKind.Ova, ScreenKind.Oad -> "${part.kind.name}:$episode"
+        else -> null
+    }
+}
+
+private val rawEpisode = Regex("""(?i)^\s*(?:EP(?:ISODE)?\s*)?(\d{1,3})(?=\s|[:：.、-]|$)""")
+
+/** Only explicit remote numbers are bound. Duplicate labels stay available for manual selection. */
+internal fun danmakuSeasons(matches: DanmakuMatches, season: Int): List<DanmakuSeason> =
+    matches.episodes.filter { it.animeId > 0 }.groupBy(DanmakuEpisode::animeId).values.mapNotNull { rows ->
+        val entries = rows.mapNotNull { row ->
+            val hint = parseScreenTitle("Title ${row.episodeTitle}.mkv").part
+                ?: rawEpisode.find(row.episodeTitle)?.groupValues?.get(1)?.toInt()?.let {
+                    ScreenPart(ScreenKind.Episode, episode = it)
+                }
+            hint?.takeIf { it.season == null || it.season == season }?.let(::danmakuSlot)?.let { it to row.id }
+        }.groupBy({ it.first }, { it.second }).mapNotNull { (slot, ids) ->
+            ids.distinct().singleOrNull()?.let { slot to it }
+        }.toMap()
+        entries.takeIf { it.isNotEmpty() }?.let { DanmakuSeason(rows.first().seriesTitle, it) }
+    }
+
+private fun danmakuSeasonPrefs(owner: String) = "danmaku-season-${digestKey(owner)}"
+
+internal fun forgetDanmakuSeasons(context: Context, owner: String) =
+    context.deleteSharedPreferences(danmakuSeasonPrefs(owner))
+
+internal class DanmakuSeasonMemory(context: Context, owner: String) {
+    private val prefs = context.getSharedPreferences(danmakuSeasonPrefs(owner), Context.MODE_PRIVATE)
+    private fun key(service: String, work: PlaybackWork) =
+        digestKey("season", service, work.storageKey, work.season?.toString().orEmpty())
+
+    fun get(service: String, work: PlaybackWork): DanmakuSeason? {
+        val season = prefs.getString(key(service, work), null) ?: return null
+        return runCatching {
+            val data = JSONObject(season)
+            val episodes = data.getJSONObject("episodes")
+            DanmakuSeason(data.getString("title"), episodes.keys().asSequence().associateWith(episodes::getLong))
+        }.getOrNull()
+    }
+
+    fun set(service: String, work: PlaybackWork, season: DanmakuSeason?) {
+        val id = key(service, work)
+        val edit = prefs.edit()
+        if (season == null) edit.remove(id)
+        else edit.putString(id, JSONObject().put("title", season.title).put("episodes", JSONObject(season.episodes)).toString())
+        edit.apply()
+    }
+
+    fun offset(service: String, fileId: String) = prefs.getInt(digestKey("offset", service, fileId), 0)
+
+    fun setOffset(service: String, fileId: String, offset: Int) {
+        prefs.edit().putInt(digestKey("offset", service, fileId), offset).apply()
+    }
+}

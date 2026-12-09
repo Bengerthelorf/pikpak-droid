@@ -1,0 +1,6 @@
+<resources>
+    <string name="offline_library">離線庫</string>
+    <string name="offline_account_unavailable">開啟已儲存的帳號後，即可查看該帳號下載到裝置的檔案。</string>
+    <string name="offline_no_downloads">已下載到裝置的音訊和影片會顯示在這裡。</string>
+    <string name="offline_access_lost">檔案存取權限已失效，或裝置上的檔案已變更。</string>
+</resources>

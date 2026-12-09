@@ -18,7 +18,6 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -29,7 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
-abstract class MiniPlayerHostActivity : AppCompatActivity() {
+abstract class MiniPlayerHostActivity : PrivacyActivity() {
     private val themeChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == APPEARANCE_THEME || key == null) applySavedTheme()
     }
@@ -53,6 +52,9 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.contains(Player.EVENT_VIDEO_SIZE_CHANGED)) sizeMini()
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                owner?.let { card?.contentDescription = getString(R.string.mini_expand_video, it.miniTitle) }
+            }
             if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                     Player.EVENT_VIDEO_SIZE_CHANGED, Player.EVENT_PLAYER_ERROR)) updateMiniPip()
         }
@@ -71,14 +73,14 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         super.onStart()
         appearancePreferences().registerOnSharedPreferenceChangeListener(themeChanges)
         applySavedTheme()
-        InAppPlayback.hostStarted(this)
+        if (!appLocked) InAppPlayback.hostStarted(this)
         observation = lifecycleScope.launch {
             InAppPlayback.mini.collect { parked ->
                 if (isInPictureInPictureMode && owner != null && parked !== owner) {
                     // A replacement video or logout ended this session. Remove its system window.
                     finish()
                 } else {
-                    showMini(InAppPlayback.ownerForHost(this@MiniPlayerHostActivity))
+                    if (!appLocked) showMini(InAppPlayback.ownerForHost(this@MiniPlayerHostActivity))
                 }
             }
         }
@@ -91,6 +93,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
         launching = false
         val saved = savedMini
         savedMini = null
+        if (appLocked) return
         if (saved != null && InAppPlayback.mini.value == null) InAppPlayback.restoreParkedState(this, saved)
         showMini(InAppPlayback.ownerForHost(this))
         sizeMini()
@@ -100,7 +103,13 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("playbackTask", playbackTaskId)
-        (InAppPlayback.saveParkedState(this) ?: savedMini)?.let { outState.putBundle("inAppPlayback", it) }
+        if (!privateMode) (InAppPlayback.saveParkedState(this) ?: savedMini)?.let { outState.putBundle("inAppPlayback", it) }
+    }
+
+    override fun onAppLocked() {
+        savedMini = null
+        showMini(null)
+        if (isInPictureInPictureMode) finish()
     }
 
     override fun onStop() {
@@ -179,7 +188,7 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
 
     private fun canAutoPip(): Boolean {
         val player = owner?.miniPlayer ?: return false
-        return !launching && !isFinishing && player.playWhenReady && player.playerError == null &&
+        return !privateMode && !launching && !isFinishing && player.playWhenReady && player.playerError == null &&
             player.playbackState in Player.STATE_BUFFERING..Player.STATE_READY
     }
 
@@ -244,6 +253,11 @@ abstract class MiniPlayerHostActivity : AppCompatActivity() {
 
     override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(inPip, newConfig)
+        if (inPip && privateMode) {
+            closeHostedMini()
+            finish()
+            return
+        }
         enteringPip = false
         leavingPip = !inPip && pinned && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         pinned = inPip

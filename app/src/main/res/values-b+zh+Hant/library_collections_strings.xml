@@ -1,0 +1,29 @@
+<resources>
+    <string name="library_collections">智慧合集</string>
+    <string name="library_collection_recent">最近新增</string>
+    <string name="library_collection_unfinished">未看完</string>
+    <string name="library_collection_unwatched">未觀看</string>
+    <string name="library_collection_custom">自訂合集</string>
+    <string name="library_collection_edit">編輯自訂合集</string>
+    <string name="library_collection_name">合集名稱</string>
+    <string name="library_collection_watch">觀看狀態</string>
+    <string name="library_watch_any">不限觀看狀態</string>
+    <string name="library_watch_unknown">觀看狀態未知</string>
+    <string name="library_unwatched_evidence">僅顯示有明確零進度記錄的檔案</string>
+    <string name="library_collection_any_date">不限日期</string>
+    <string name="library_collection_days">最近 %1$d 天</string>
+    <string name="library_collection_coverage">已建立索引的目錄 %1$d/%2$d</string>
+    <string name="library_collection_empty">已建立索引的目錄中沒有符合條件的檔案</string>
+    <string name="library_random">隨機瀏覽</string>
+    <string name="library_random_one">隨機預覽一部</string>
+    <string name="library_random_browse">打亂海報順序</string>
+    <string name="library_random_again">重新隨機</string>
+    <string name="library_random_exit">退出隨機瀏覽</string>
+    <string name="library_clip">預覽片段</string>
+    <string name="library_clip_loading">正在載入片段…</string>
+    <string name="library_clip_playing">12 秒片段 · 靜音</string>
+    <string name="library_clip_finished">片段播放完畢</string>
+    <string name="library_clip_limit">片段已達載入上限。</string>
+    <string name="library_clip_unavailable">無法播放片段</string>
+    <string name="library_clip_full">開啟正片</string>
+</resources>

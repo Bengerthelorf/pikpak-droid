@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_rename">批次重新命名</string>
+    <string name="batch_replace">取代文字</string>
+    <string name="batch_regex">規則運算式</string>
+    <string name="batch_affix">加上前綴或後綴</string>
+    <string name="batch_number">連續編號</string>
+    <string name="batch_find">要尋找的文字</string>
+    <string name="batch_replacement">取代為</string>
+    <string name="batch_pattern">比對運算式</string>
+    <string name="batch_prefix">前綴</string>
+    <string name="batch_suffix">後綴</string>
+    <string name="batch_start_number">起始數字</string>
+    <string name="batch_keep_extension">保留副檔名</string>
+    <string name="batch_checking">正在核對檔案…</string>
+    <string name="batch_bad_rule">請檢查比對運算式、取代內容或起始數字。</string>
+    <string name="batch_preview">重新命名預覽</string>
+    <string name="batch_row">%1$s → %2$s</string>
+    <string name="batch_invalid_name">名稱無效</string>
+    <string name="batch_duplicate">目標名稱重複</string>
+    <string name="batch_ready">待執行</string>
+    <string name="batch_unchanged">名稱不變</string>
+    <string name="batch_history">檔案操作記錄</string>
+    <string name="batch_history_empty">尚無可復原的檔案操作。</string>
+    <string name="batch_history_unavailable">無法開啟檔案操作記錄。</string>
+    <string name="batch_pause">目前步驟完成後暫停</string>
+    <string name="batch_resume">核對並繼續</string>
+    <string name="batch_check_receipt">僅核對執行結果</string>
+    <string name="batch_undo">復原</string>
+    <string name="batch_view_undo">查看復原記錄</string>
+    <string name="batch_undo_title">復原「%1$s」</string>
+    <string name="batch_undo_started">請從復原記錄繼續。</string>
+    <string name="batch_undo_confirm">核對並復原 %1$d 個項目的變更？已在其他位置變更的項目會略過。</string>
+    <string name="batch_summary">%1$d 個項目已變更 · %2$d 個項目未完成</string>
+    <string name="batch_temporary">已確認暫用名稱</string>
+    <string name="batch_applied">已確認完成</string>
+    <string name="batch_account_unavailable">請先登入並確認帳戶，再執行可復原操作。</string>
+    <string name="batch_problem_changed">項目已變更。</string>
+    <string name="batch_problem_occupied">目標名稱已被占用。</string>
+    <string name="batch_problem_parent">無法核實上層資料夾。</string>
+    <string name="batch_problem_unverified">無法定位或核實該項目，可能已移動或永久刪除。</string>
+    <string name="batch_problem_pending">服務端結果尚未確認，請重新核對後再繼續。</string>
+    <string name="batch_problem_rejected">服務拒絕了要求，已核實原項目。</string>
+    <string name="batch_problem_retained">無法繼續核實標記保留的副本。</string>
+</resources>

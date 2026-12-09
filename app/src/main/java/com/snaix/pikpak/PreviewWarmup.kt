@@ -48,7 +48,7 @@ internal class PreviewWarmup(
     private val listings = object : LruCache<String, List<CloudFile>>(4096) {
         override fun sizeOf(key: String, value: List<CloudFile>) = (value.size + 1).coerceAtMost(4096)
     }
-    private val covers = FolderCovers(context, previews, disk, currentOwner, ::children)
+    private val covers = FolderCovers(context, previews, disk, currentOwner, listChildren = ::children)
     private val prefs = context.appearancePreferences()
     private val listingCache = DriveListingCache(context)
     private var useIndex = false

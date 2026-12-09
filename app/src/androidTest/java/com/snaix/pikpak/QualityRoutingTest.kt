@@ -34,20 +34,22 @@ class IsolatedQualitySettings : ExternalResource() {
         saved = prefs.all.filterKeys(::isVideo).mapValues { it.value as String }
         frameMultiplier = prefs.all["video_frame_multiplier"] as? Int
         sharpen = prefs.all["video_sharpen"] as? Boolean
-        prefs.edit().apply {
+        val cleared = prefs.edit().apply {
             saved.keys.forEach(::remove)
             remove("video_frame_multiplier")
             remove("video_sharpen")
-        }.apply()
+        }.commit()
+        check(cleared) { "Could not isolate video preferences" }
     }
 
     override fun after() {
-        prefs.edit().apply {
+        val restored = prefs.edit().apply {
             prefs.all.keys.filter(::isVideo).forEach(::remove)
             saved.forEach(::putString)
             frameMultiplier?.let { putInt("video_frame_multiplier", it) } ?: remove("video_frame_multiplier")
             sharpen?.let { putBoolean("video_sharpen", it) } ?: remove("video_sharpen")
-        }.apply()
+        }.commit()
+        check(restored) { "Could not restore video preferences before instrumentation exits" }
     }
 }
 

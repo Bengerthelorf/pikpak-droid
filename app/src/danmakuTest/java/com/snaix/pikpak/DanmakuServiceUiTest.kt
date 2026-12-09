@@ -112,13 +112,13 @@ class DanmakuServiceUiTest {
     @Test fun switchServiceAndRestoreOnlyItsOwnEpisodeThroughPlayerMenu() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val transfers = context.getSharedPreferences("local_transfers", Context.MODE_PRIVATE)
-        val services = context.getSharedPreferences("danmaku_service", Context.MODE_PRIVATE)
-        val bindings = context.getSharedPreferences("danmaku_matches", Context.MODE_PRIVATE)
-        // Use only a fresh test account; never replace a signed-in user's identity or endpoint.
-        assumeTrue(!transfers.contains("owner") && !transfers.getBoolean("pending_owner_change", false) && !services.contains("address"))
+        val fixture = WorkspaceFixtureApplication(context)
         val owner = UUID.randomUUID().toString()
-        val file = CloudFile(UUID.randomUUID().toString(), "Private.File.S01E02.mkv", false)
+        val history = TransferHistory(fixture).apply { activate(owner) }
+        val bindings = fixture.getSharedPreferences("danmaku_matches", Context.MODE_PRIVATE)
+        val controllers = java.util.WeakHashMap<PlaybackActivity, PlaybackDanmaku>()
+        val file = CloudFile(UUID.randomUUID().toString(), "Private.File.S01E02.mkv", false, parentId = "synthetic-season")
+        val next = file.copy(id = UUID.randomUUID().toString(), name = "Private.File.S01E03.mkv")
         val video = Uri.parse("android.resource://${instrumentation.context.packageName}/raw/gesture_playback")
         val tls = loopbackTls(instrumentation.context)
         val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
@@ -141,6 +141,14 @@ class DanmakuServiceUiTest {
                         val body = when (path) {
                             "/library-a/token/api/v2/search/episodes?anime=Example&v2=true&episode=2" ->
                                 """{"animes":[{"animeTitle":"Example","episodes":[{"episodeId":7,"episodeTitle":"Two"}]}]}"""
+                            "/library-a/token/api/v2/search/episodes?anime=Season%20Pair&v2=true" ->
+                                """{"animes":[{"animeId":429,"animeTitle":"Synthetic season","episodes":[
+                                    {"episodeId":22,"episodeTitle":"Episode 2"},{"episodeId":33,"episodeTitle":"Episode 3"},
+                                    {"episodeId":44,"episodeTitle":"SP 1"}]}]}"""
+                            "/library-a/token/api/v2/comment/22?withRelated=true" ->
+                                """{"comments":[{"p":"1,1,255,123","m":"Season match two"}]}"""
+                            "/library-a/token/api/v2/comment/33?withRelated=true" ->
+                                """{"comments":[{"p":"2,1,255,123","m":"Season match three"}]}"""
                             "/library-a/token/api/v2/comment/7?withRelated=true" ->
                                 """{"comments":[{"p":"1,1,255,123","m":"Fixture"}]}"""
                             else -> "{}"
@@ -150,15 +158,23 @@ class DanmakuServiceUiTest {
                     }
                 }
             }
-            fun launch(snapshot: Bundle? = null): FixtureActivity<PlaybackActivity> {
-                val intent = PlaybackActivity.intent(context, file, JSONObject(), emptyList()).setData(video)
-                snapshot?.let { intent.putExtra(InAppPlayback.EXTRA_RECOVER, it) }
-                return launchFixtureActivity(PlaybackActivity::class.java, intent)
+            fun launch(snapshot: Bundle? = null, media: CloudFile = file): FixtureActivity<PlaybackActivity> {
+                val intent = PlaybackActivity.localIntent(context, video, media.name)
+                return launchFixtureActivity(PlaybackActivity::class.java, intent).also { screen ->
+                    screen.onActivity { activity ->
+                        val overlay = activity.videoLayer?.view as DanmakuOverlay
+                        val controller = PlaybackDanmaku(activity, overlay, media.name, media.id, owner,
+                            dataContext = fixture, playbackWork = { playbackWork(media, null) },
+                            ownsPlayback = { history.verifiedAccountScope() == owner && InAppPlayback.isCurrent(activity) }) {}
+                        controllers[activity] = controller
+                        controller.restore(snapshot)
+                        activity.findViewById<ImageButton>(R.id.playback_danmaku).setOnClickListener { controller.menu() }
+                    }
+                }
             }
-            val match = digestKey("danmaku-match", "$owner:${file.id}", DanDanPlay.compatible(sourceA, DanmakuCache(context.cacheDir, owner)).serviceId)
+            val match = digestKey("danmaku-match", "$owner:${file.id}", DanDanPlay.compatible(sourceA, DanmakuCache(fixture.cacheDir, owner)).serviceId)
             try {
                 HttpsURLConnection.setDefaultSSLSocketFactory(tls.socketFactory)
-                transfers.edit().putString("owner", owner).commit()
                 val snapshot = launch().use { screen ->
                     menu(screen)
                     configure(screen, "$sourceA/api/v2/")
@@ -176,7 +192,7 @@ class DanmakuServiceUiTest {
                     click(screen, "Example · Two")
                     loaded(screen)
                     assertEquals(7L, bindings.getLong(match, 0))
-                    screen.onActivity { it.playbackSnapshot() }
+                    screen.onActivity { activity -> Bundle().also { checkNotNull(controllers[activity]).save(it) } }
                 }
                 launch(snapshot).use { screen ->
                     loaded(screen)
@@ -199,13 +215,55 @@ class DanmakuServiceUiTest {
                 assertEquals(1, requests.count { "/search/" in it })
                 assertEquals(1, requests.count { "/comment/" in it })
                 assertTrue(requests.all { it.startsWith("/library-a/") })
+                launch().use { screen ->
+                    menu(screen)
+                    configure(screen, sourceA)
+                    click(screen, R.string.danmaku_season)
+                    await(screen, "consent and editable title") { activity ->
+                        dialogViews(activity).filterIsInstance<EditText>().singleOrNull { it.isShown }?.also {
+                            assertEquals("Private File", it.text.toString())
+                            it.setText("Season Pair")
+                        }
+                    }
+                    assertEquals(1, requests.count { "/search/" in it })
+                    click(screen, R.string.danmaku_find)
+                    click(screen, "Synthetic season · 3")
+                    assertEquals("Fixture", loaded(screen).comments.single().text)
+                    menu(screen)
+                    click(screen, R.string.danmaku_season_use)
+                    await(screen, "per-episode correction removed") {
+                        (it.videoLayer?.view as? DanmakuOverlay)?.comments?.singleOrNull()
+                            ?.takeIf { comment -> comment.text == "Season match two" }
+                    }
+                    menu(screen)
+                    click(screen, R.string.danmaku_offset)
+                    await(screen, "offset input") { activity ->
+                        dialogViews(activity).filterIsInstance<EditText>().singleOrNull { it.isShown }?.also { it.setText("700") }
+                    }
+                    click(screen, R.string.ui_save)
+                    screen.onActivity { activity ->
+                        activity.miniPlayer.setPlaybackSpeed(1.5f)
+                        activity.miniPlayer.seekTo(1_400)
+                        val overlay = activity.videoLayer?.view as DanmakuOverlay
+                        assertEquals(700, overlay.offset)
+                        assertEquals("Season match two", overlay.comments.single().text)
+                    }
+                }
+                launch(media = next).use { screen ->
+                    assertEquals("Season match three", loaded(screen).comments.single().text)
+                    assertEquals(0, screen.onActivity { (it.videoLayer?.view as DanmakuOverlay).offset })
+                    menu(screen)
+                    click(screen, R.string.danmaku_season_remove)
+                    assertFalse(screen.onActivity { (it.videoLayer?.view as DanmakuOverlay).loaded })
+                }
+                assertEquals(2, requests.count { "/search/" in it })
+                assertEquals(3, requests.count { "/comment/" in it })
+                assertTrue(requests.none { "Private" in it || file.id in it || next.id in it })
             } finally {
                 HttpsURLConnection.setDefaultSSLSocketFactory(previous)
-                services.edit().remove("address").commit()
-                transfers.edit().remove("owner").commit()
-                bindings.edit().remove(match).commit()
                 server.close()
                 worker.join(5_000)
+                fixture.close()
             }
         }
     }

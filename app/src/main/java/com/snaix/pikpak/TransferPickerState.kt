@@ -16,9 +16,13 @@ internal class TransferPickerState(private val directory: File, restoredState: B
     fun saveDownload(files: List<CloudFile>, accountScope: String? = null) = save(JSONObject().put("account", accountScope).put("files", JSONArray().apply {
         files.forEach { file ->
             put(JSONObject().put("id", file.id).put("name", file.name)
-                .put("kind", if (file.folder) "folder" else "file").put("size", file.bytes))
+                .put("kind", if (file.folder) "folder" else "file").put("size", file.fileSize?.toString()))
         }
     }))
+
+    fun saveDownloadAccess(key: TransferKey) = save(JSONObject().put("account", key.accountScope).put("task", key.id))
+
+    fun takeDownloadAccess(): TransferKey? = take { TransferKey(it.getString("account"), TaskTab.Download, it.getString("task")) }
 
     fun takeUpload(): Folder? = take { Folder(it.getString("id"), it.getString("name")) }
 

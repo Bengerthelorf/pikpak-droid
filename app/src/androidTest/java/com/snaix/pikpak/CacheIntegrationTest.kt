@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.system.Os
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
@@ -93,22 +94,32 @@ class CacheIntegrationTest {
     @Test fun nativeIndexPersistsFolderSizeAndContentTimeWithoutNetwork() {
         val folder = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "index-fixture-").toFile()
         val session = File(folder, "session.json")
+        val otherSession = File(folder, "other-session.json")
         val base = "PIKPAK_DRIVE_BASE_URL"
+        val authBase = "PIKPAK_AUTH_BASE_URL"
         val previous = Os.getenv(base)
+        val previousAuth = Os.getenv(authBase)
         val api = CloudApi(context)
         val timestamp = "2026-11-24T12:34:56Z"
-        fun init() = JSONObject(NativeClient.request(JSONObject().put("op", "init")
-            .put("path", session.absolutePath).toString())).getBoolean("value")
+        fun init(path: File = session) = api.sessionCall("init", path, null, null) == true
         fun cached() = api.call("folder_stats_cached", "ids" to listOf("AN", "child", "empty", "unknown")) as JSONObject
         try {
             val info = api.call("core_info") as JSONObject
             assertTrue(info.getJSONArray("capabilities").let { caps -> (0 until caps.length()).any { caps.getString(it) == "folder_index" } })
-            session.writeText(JSONObject().put("access_token", "fixture-token").put("refresh_token", "fixture-refresh")
-                .put("expires_at_unix", 4102444800L).put("user_id", "fixture-owner").toString())
+            val expectedListing = InstrumentationRegistry.getArguments().getString("expectedCachedDriveListing")
+                ?.toBooleanStrict()
+            if (expectedListing != null) assertEquals(expectedListing, api.supportsCachedDriveListing)
+            InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply { putString("offlineCoreInfo", info.toString()) })
+            val account = JSONObject().put("access_token", "fixture-token").put("refresh_token", "fixture-refresh")
+                .put("expires_at_unix", 4102444800L)
+            session.writeText(account.put("user_id", "fixture-owner").toString())
+            otherSession.writeText(account.put("user_id", "fixture-owner-b").toString())
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                 Os.setenv(base, "http://127.0.0.1:${server.localPort}", true)
+                Os.setenv(authBase, "http://127.0.0.1:${server.localPort}", true)
                 assertTrue(init())
                 assertTrue(cached().isNull("AN"))
+                if (api.supportsCachedDriveListing) assertEquals(null, api.cachedDriveListing(""))
                 val rows = JSONArray()
                 fun add(id: String, parent: String, file: Boolean = false) {
                     val row = JSONObject().put("id", id).put("name", id).put("parent_id", parent)
@@ -156,10 +167,16 @@ class CacheIntegrationTest {
                 assertEquals(emptyList<CloudFile>(), api.cachedDriveListing("empty"))
                 assertEquals(null, api.cachedDriveListing("clip"))
                 assertEquals(null, api.cachedDriveListing("unknown"))
+                assertTrue(init(otherSession))
+                assertEquals(null, api.cachedDriveListing(""))
+                assertEquals(null, api.cachedDriveListing("empty"))
+                assertTrue(init())
+                assertEquals(listOf("AN"), api.cachedDriveListing("")?.map(CloudFile::id))
             }
             assertTrue(folder.walk().any { it.extension == "sqlite3" && it.length() > 0 })
         } finally {
             if (previous == null) Os.unsetenv(base) else Os.setenv(base, previous, true)
+            if (previousAuth == null) Os.unsetenv(authBase) else Os.setenv(authBase, previousAuth, true)
             try { api.call("init") } finally { folder.deleteRecursively() }
         }
     }

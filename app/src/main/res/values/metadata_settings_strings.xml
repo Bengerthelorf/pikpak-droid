@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_settings_category">Media library</string>
+    <string name="metadata_settings">Metadata sources</string>
+    <string name="metadata_settings_summary">TMDB language and your MetaTube server</string>
+    <string name="metadata_tmdb">TMDB</string>
+    <string name="metadata_tmdb_language">TMDB request language</string>
+    <string name="metadata_language_follow_app">Follow app language</string>
+    <string name="metadata_adult_category">Adult metadata</string>
+    <string name="metadata_adult_enabled">Enable adult metadata</string>
+    <string name="metadata_adult_summary">Allow title matching by code through your MetaTube server.</string>
+    <string name="metadata_metatube_setup">MetaTube server</string>
+    <string name="metadata_metatube_setup_summary">Connect your own server</string>
+    <string name="metadata_metatube_configured">Server address saved</string>
+    <string name="metadata_metatube_server">HTTPS server address</string>
+    <string name="metadata_metatube_token">Server token (optional)</string>
+    <string name="metadata_metatube_dialog_help">Use the HTTPS address of your MetaTube server. Leave the token blank to keep the saved token for this server.</string>
+    <string name="metadata_metatube_invalid_endpoint">Enter a valid HTTPS server address</string>
+    <string name="metadata_metatube_invalid_token">Enter a valid server token</string>
+    <string name="metadata_metatube_test">Test connection</string>
+    <string name="metadata_metatube_saved">MetaTube server saved</string>
+    <string name="metadata_metatube_connected">Connected to MetaTube</string>
+    <string name="metadata_metatube_disconnect">Disconnect MetaTube</string>
+    <string name="metadata_metatube_disconnect_summary">Remove the server address and token from this device.</string>
+    <string name="metadata_metatube_unavailable">Could not connect to MetaTube.</string>
+    <string name="metadata_metatube_auth_error">MetaTube rejected the connection. Check the server token.</string>
+    <string name="metadata_metatube_tls_error">This device could not verify the server certificate.</string>
+    <string name="metadata_metatube_rate_limited">The server is limiting requests. Try again later.</string>
+    <string name="metadata_metatube_storage_error">Could not update the MetaTube settings on this device.</string>
+</resources>

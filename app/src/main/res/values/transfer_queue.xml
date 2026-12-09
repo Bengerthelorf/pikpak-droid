@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_space_exhausted">Free up space, then retry, or cancel to clear staged data.</string>
+    <string name="transfer_destination_unverified">Check the destination before starting another download. A document may have been created.</string>
+    <string name="transfer_select_original_folder">Select the original folder</string>
+    <string name="transfer_queue_controls">Queue controls</string>
+    <string name="transfer_pause_all">Pause downloads</string>
+    <string name="transfer_retry_failed">Retry failed downloads</string>
+    <string name="transfer_prioritize">Move to front of queue</string>
+    <string name="transfer_paused_playback">Paused for playback</string>
+    <string name="transfer_recovered">Ready to resume after restart</string>
+    <string name="transfer_space_unknown">Unknown</string>
+    <string name="transfer_stage_free">Staging space available</string>
+    <string name="transfer_target_free">Destination space available</string>
+    <string name="transfer_target_shared">Destination and staging share available space</string>
+    <string name="transfer_stage_peak">Estimated staging peak</string>
+    <string name="transfer_target_needed">Estimated destination space</string>
+    <string name="transfer_shared_peak">Estimated combined peak</string>
+    <string name="transfer_folder_estimate">Folder contents are checked as they are downloaded.</string>
+    <string name="transfer_already_queued">A download to this destination is already queued.</string>
+</resources>

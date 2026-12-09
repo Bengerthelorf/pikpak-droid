@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_rename">批量改名</string>
+    <string name="batch_replace">替换文本</string>
+    <string name="batch_regex">正则表达式</string>
+    <string name="batch_affix">添加前缀或后缀</string>
+    <string name="batch_number">连续编号</string>
+    <string name="batch_find">要查找的文本</string>
+    <string name="batch_replacement">替换为</string>
+    <string name="batch_pattern">匹配表达式</string>
+    <string name="batch_prefix">前缀</string>
+    <string name="batch_suffix">后缀</string>
+    <string name="batch_start_number">起始数字</string>
+    <string name="batch_keep_extension">保留文件扩展名</string>
+    <string name="batch_checking">正在核对文件…</string>
+    <string name="batch_bad_rule">请检查匹配表达式、替换内容或起始数字。</string>
+    <string name="batch_preview">改名预览</string>
+    <string name="batch_row">%1$s → %2$s</string>
+    <string name="batch_invalid_name">文件名无效</string>
+    <string name="batch_duplicate">目标名称重复</string>
+    <string name="batch_ready">待执行</string>
+    <string name="batch_unchanged">名称不变</string>
+    <string name="batch_history">文件操作记录</string>
+    <string name="batch_history_empty">还没有可恢复的文件操作。</string>
+    <string name="batch_history_unavailable">无法打开文件操作记录。</string>
+    <string name="batch_pause">当前步骤结束后暂停</string>
+    <string name="batch_resume">核验并继续</string>
+    <string name="batch_check_receipt">仅核验回执</string>
+    <string name="batch_undo">撤销</string>
+    <string name="batch_view_undo">查看撤销记录</string>
+    <string name="batch_undo_title">撤销「%1$s」</string>
+    <string name="batch_undo_started">请从撤销记录继续。</string>
+    <string name="batch_undo_confirm">核对并撤销 %1$d 项更改？已在别处发生变化的项目会跳过。</string>
+    <string name="batch_summary">%1$d 项已更改 · %2$d 项未完成</string>
+    <string name="batch_temporary">已确认临时名</string>
+    <string name="batch_applied">已确认完成</string>
+    <string name="batch_account_unavailable">请先登录并确认账号，再执行可恢复操作。</string>
+    <string name="batch_problem_changed">项目已发生变化。</string>
+    <string name="batch_problem_occupied">目标名称已被占用。</string>
+    <string name="batch_problem_parent">无法核实父目录。</string>
+    <string name="batch_problem_unverified">无法定位或核实该项目，可能已被移动或永久删除。</string>
+    <string name="batch_problem_pending">服务端结果尚未确认，请重新核验后再继续。</string>
+    <string name="batch_problem_rejected">服务拒绝了请求，已核实原项目。</string>
+    <string name="batch_problem_retained">无法继续核实标记保留的副本。</string>
+</resources>

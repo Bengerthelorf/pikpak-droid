@@ -56,7 +56,7 @@ class AboutActivity : MiniPlayerHostActivity() {
     private var hasCustomBackground = false
     private var loadingBackground = false
     private val chooseBackground = registerForActivityResult(PickVisualMedia()) { uri ->
-        if (uri != null) updateBackground { backdrop.save(uri) }
+        if (uri != null) afterAppUnlock { updateBackground { backdrop.save(uri) } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -284,6 +284,7 @@ class AboutActivity : MiniPlayerHostActivity() {
 }
 
 internal fun AppCompatActivity.showDroidUpdate(release: DroidRelease) {
+    if (appPrivacy?.state?.value?.locked == true) return
     if (packageName == DROID_RELEASE_PACKAGE) {
         val fragments = supportFragmentManager
         if (!fragments.isStateSaved && fragments.findFragmentByTag(DroidUpdateDialog.TAG) == null) {

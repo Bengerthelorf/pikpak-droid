@@ -16,6 +16,7 @@ import android.widget.TextView
 import android.widget.ImageView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatCheckBox
+import androidx.core.view.ViewCompat
 import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -99,6 +100,7 @@ class DriveInspectionTest {
         val emptyFolder = "empty-fixture-${UUID.randomUUID()}"
         val older = "2025-01-10T11:00:00Z"
         val newer = "2025-04-20T11:00:00Z"
+        val parentLookups = AtomicInteger()
         fun entry(id: String, name: String, kind: String = "drive#file", date: String = older, thumbnail: Boolean = true) =
             JSONObject().put("id", id).put("name", name).put("kind", kind).put("created_time", date)
                 .put("modified_time", date).apply {
@@ -107,6 +109,15 @@ class DriveInspectionTest {
         val gateway = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any = when (operation) {
                 "init" -> true
+                "info" -> {
+                    parentLookups.incrementAndGet()
+                    val parent = when (args.toMap()["id"]) {
+                        deepFolder -> coverChild
+                        coverChild -> coverFolder
+                        else -> error("Unexpected folder ancestry lookup")
+                    }
+                    JSONObject().put("parent_id", parent)
+                }
                 "files" -> when (args.toMap()["parent"]) {
                     coverFolder -> JSONArray().put(entry("old", "原始封面.jpg")).put(entry("new", "新封面.jpg", date = newer))
                         .put(entry(coverChild, "子文件夹封面", "drive#folder"))
@@ -128,8 +139,9 @@ class DriveInspectionTest {
             Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(color.toInt()) }
         }) { id -> if (id == "deep-photo") JSONObject().put("thumbnail", "https://fixture.example/deep-photo.png") else null }
         try {
-            fixture.getSharedPreferences("folder_covers", Context.MODE_PRIVATE).edit()
-                .putString(digestKey("local-session", coverFolder), "[\"old\"]").commit()
+            val coverPrefs = fixture.getSharedPreferences("folder_covers", Context.MODE_PRIVATE)
+            val coverKey = digestKey("local-session", coverFolder)
+            coverPrefs.edit().putString(coverKey, "[\"old\"]").commit()
             launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { scenario ->
                 val model = scenario.onActivity { activity ->
                     ViewModelProvider(activity, viewModelFactory {
@@ -220,12 +232,15 @@ class DriveInspectionTest {
                         bitmap.recycle()
                     }
                 }
-                val selectedFolder = scenario.onActivity { activity ->
-                    val folder = checkNotNull(text(activity.window.decorView, "封面测试文件夹"))
-                    assertTrue(generateSequence(folder as View) { it.parent as? View }.first(View::isLongClickable).performLongClick())
-                    model.entries.first { it.id == coverFolder }
+                fun openCoverPicker() {
+                    scenario.onActivity { activity ->
+                        val folder = checkNotNull(text(activity.window.decorView, "封面测试文件夹"))
+                        assertTrue(generateSequence(folder as View) { it.parent as? View }.first(View::isLongClickable).performLongClick())
+                    }
+                    tapChoice(scenario, appString(R.string.ui_choose_folder_cover))
                 }
-                tapChoice(scenario, appString(R.string.ui_choose_folder_cover))
+                val selectedFolder = scenario.onActivity { model.entries.first { it.id == coverFolder } }
+                openCoverPicker()
                 expect(scenario) { coverCheck("原始封面.jpg")?.isChecked == true && coverCheck("子文件夹封面")?.isChecked == false }
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 scenario.onActivity {
@@ -244,11 +259,26 @@ class DriveInspectionTest {
                     assertEquals(it.dp(48), legacy.width)
                     assertEquals("Checkboxes must share a column. ${viewWidths(legacy)} / ${viewWidths(child)}",
                         checkOnScreen(legacy), checkOnScreen(child))
-                    assertTrue(child.performClick())
                 }
-                expect(scenario) { coverCheck("子文件夹封面")?.isChecked == true && windowText("原始封面.jpg") != null }
+                fun containsSelection(name: String) = coverCheck(name)?.let { check ->
+                    !check.isChecked && ViewCompat.getStateDescription(check) == appString(R.string.ui_cover_selected_descendants)
+                } == true
+                scenario.onActivity {
+                    clickCoverRow("新封面.jpg")
+                    assertTrue(checkNotNull(coverCheck("子文件夹封面")).performClick())
+                }
+                expect(scenario) {
+                    coverCheck("子文件夹封面")?.isChecked == true &&
+                        windowText(it.getString(R.string.ui_cover_selection_count, FolderCovers.LIMIT, 3)) != null
+                }
                 scenario.onActivity { clickCoverRow("子文件夹封面") }
-                expect(scenario) { windowText("更深的目录") != null }
+                expect(scenario) { coverCheck("更深的目录")?.isChecked == false }
+                scenario.onActivity { assertTrue(checkNotNull(coverCheck("更深的目录")).performClick()) }
+                expect(scenario) { coverCheck("更深的目录")?.isChecked == true }
+                scenario.onActivity { coverUp(it) }
+                expect(scenario) { containsSelection("子文件夹封面") }
+                scenario.onActivity { clickCoverRow("子文件夹封面") }
+                expect(scenario) { coverCheck("更深的目录")?.isChecked == true }
                 scenario.onActivity { clickCoverRow("更深的目录") }
                 expect(scenario) { coverCheck("具体的图片.jpg")?.isChecked == false }
                 scenario.onActivity { assertTrue(checkNotNull(coverCheck("具体的图片.jpg")).performClick()) }
@@ -259,21 +289,36 @@ class DriveInspectionTest {
                     assertTrue("The fourth item stays unselected", !fourth.isChecked)
                     coverUp(it)
                 }
-                expect(scenario) { windowText("更深的目录") != null }
+                expect(scenario) { containsSelection("更深的目录") }
                 scenario.onActivity { coverUp(it) }
                 expect(scenario) {
-                    coverCheck("原始封面.jpg")?.isChecked == true && coverCheck("子文件夹封面")?.isChecked == true &&
+                    coverCheck("原始封面.jpg")?.isChecked == true && coverCheck("新封面.jpg")?.isChecked == true &&
+                        containsSelection("子文件夹封面") &&
                         windowText(it.getString(R.string.ui_cover_selection_count, FolderCovers.LIMIT, 3)) != null
                 }
                 scenario.onActivity {
                     assertTrue(checkNotNull(windowText(it.getString(R.string.ui_save_cover))).performClick())
                     assertEquals(DriveView.Icons, DrivePresentation.load(fixture.appearancePreferences()).view)
                 }
-                val choices = listOf(FolderCoverItem("old"), FolderCoverItem(coverChild), FolderCoverItem("deep-photo", deepFolder))
-                expect(scenario) { model.folderCovers.selection(selectedFolder) == choices }
+                val choices = listOf("old" to null, "new" to null, "deep-photo" to deepFolder)
+                expect(scenario) { model.folderCovers.selection(selectedFolder).map { it.id to it.parentId } == choices }
                 val request = scenario.onActivity { model.folderCover(selectedFolder) }
+                assertEquals(listOf(coverChild, deepFolder), request.selection.last().parentPath)
                 assertNotNull(runBlocking { model.folderCovers.load(request) })
                 assertTrue("The selected image can fetch a preview even without a listing thumbnail", deepPreview.get() > 0)
+                openCoverPicker()
+                expect(scenario) { containsSelection("子文件夹封面") }
+                scenario.onActivity { assertTrue(checkNotNull(windowText(it.getString(R.string.ui_cancel))).performClick()) }
+                assertEquals(0, parentLookups.get())
+
+                // 0.1.4 stored nested choices with just their immediate parent.
+                val legacyChoices = JSONArray().put("old").put("new")
+                    .put(JSONObject().put("id", "deep-photo").put("parent", deepFolder))
+                coverPrefs.edit().putString(coverKey, legacyChoices.toString()).commit()
+                openCoverPicker()
+                expect(scenario) { containsSelection("子文件夹封面") }
+                assertEquals(2, parentLookups.get())
+                scenario.onActivity { assertTrue(checkNotNull(windowText(it.getString(R.string.ui_cancel))).performClick()) }
                 scenario.onActivity { model.applyFolderCover(selectedFolder, emptyList()) }
             }
         } finally {

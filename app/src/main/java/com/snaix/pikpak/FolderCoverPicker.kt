@@ -4,6 +4,7 @@ import android.os.Parcelable
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -97,6 +98,7 @@ internal class FolderCoverPicker(
         load?.cancel()
         if (!accountMatches()) return
         val directory = path.last()
+        if (path.size > 1) rememberParentPath(currentParentPath())
         back.isEnabled = path.size > 1
         navigation.display(path.map { it.file.name }, showRoot = false)
         updateCount()
@@ -119,6 +121,7 @@ internal class FolderCoverPicker(
                 selected.removeAll { it.parentId == parent && it.id !in visibleIds }
                 directory.entries = files
                 display(files)
+                if (directory.file.id == root.id) restoreSavedPaths(directory, files)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -131,12 +134,14 @@ internal class FolderCoverPicker(
         showFeedback(R.string.ui_no_cover_candidates.takeIf { files.isEmpty() })
         val directory = path.last()
         val selectedIds = selected.map(FolderCoverItem::id).toSet()
+        val selectedParentIds = selected.flatMap { it.parentPath ?: listOfNotNull(it.parentId) }.toSet()
         adapter.submit(files.map { file ->
             WorkspaceRow(
                 file.name,
                 detail = if (file.folder) context.getString(R.string.ui_folder) else null,
                 icon = if (file.folder) Symbol.Folder else Symbol.Image,
                 selected = file.id in selectedIds,
+                hasSelectedDescendants = file.folder && file.id in selectedParentIds,
                 thumbnail = if (!file.folder && file.thumbnail != null) PreviewFile(file, canRefreshLink = true) else null,
                 fileId = file.id,
                 toggleSelection = { path.last() === directory && toggle(file) },
@@ -147,6 +152,28 @@ internal class FolderCoverPicker(
             }
         })
         updateCount()
+    }
+
+    private fun currentParentPath() = path.drop(1).map { it.file.id }
+
+    private fun rememberParentPath(parents: List<String>) {
+        val parentId = parents.last()
+        for ((index, item) in selected.withIndex()) {
+            if (item.parentId == parentId && item.parentPath != parents) {
+                selected[index] = item.copy(parentPath = parents)
+            }
+        }
+    }
+
+    private suspend fun restoreSavedPaths(directory: Directory, files: List<CloudFile>) {
+        val unresolved = selected.filter { it.parentPath == null }.mapNotNull(FolderCoverItem::parentId).distinct()
+        for (parentId in unresolved) {
+            if (files.any { it.folder && it.id == parentId }) continue
+            val parents = model.readFolderCoverPath(root.id, parentId)?.takeIf { it.isNotEmpty() } ?: continue
+            if (path.last() !== directory || !accountMatches()) return
+            rememberParentPath(parents)
+            display(files)
+        }
     }
 
     private fun enter(folder: CloudFile) {
@@ -169,8 +196,21 @@ internal class FolderCoverPicker(
             selected.removeAt(index)
             false
         } else {
-            if (selected.size >= FolderCovers.LIMIT) return false
-            selected.add(FolderCoverItem(file.id, path.last().file.id.takeUnless { it == root.id }))
+            val parents = currentParentPath()
+            val replaced = selected.indexOfFirst { it.id in parents }
+            if (replaced < 0 && selected.size >= FolderCovers.LIMIT) {
+                Toast.makeText(context, context.getString(R.string.ui_cover_selection_limit, FolderCovers.LIMIT), Toast.LENGTH_SHORT).show()
+                return false
+            }
+            val parent = parents.lastOrNull()
+            val item = FolderCoverItem(file.id, parent, parents.takeIf { it.isNotEmpty() })
+            if (replaced >= 0) {
+                selected[replaced] = item
+                selected.removeAll { it.id in parents }
+                Toast.makeText(context, R.string.ui_cover_subitem_replaces_folder, Toast.LENGTH_SHORT).show()
+            } else {
+                selected.add(item)
+            }
             true
         }
         display(path.last().entries.orEmpty())

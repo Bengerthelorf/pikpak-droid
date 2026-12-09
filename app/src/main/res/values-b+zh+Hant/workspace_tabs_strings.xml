@@ -1,0 +1,6 @@
+<resources>
+    <string name="workspace_tabs">目錄分頁</string>
+    <string name="workspace_tab_new">在此新增分頁</string>
+    <string name="workspace_tab_close">關閉目前分頁</string>
+    <string name="workspace_tab_missing">此目錄已失效，已開啟最近可用的上層目錄。</string>
+</resources>

@@ -133,11 +133,18 @@ internal class DeviceSignInStore(
         }
     }
 
-    private companion object {
-        const val KEYSTORE = "AndroidKeyStore"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_BYTES = 12
-        const val COOLDOWN_MS = 10 * 60_000L
-        val processLock = Any()
+    companion object {
+        fun forAccount(context: Context, profile: AccountProfile): DeviceSignInStore {
+            // A migrated UUID scope has no confirmed claim to the legacy password.
+            val trustedLegacyScope = profile.legacy && profile.dataScope != profile.id
+            return DeviceSignInStore(context,
+                if (trustedLegacyScope) "remembered-sign-in-v1" else "remembered-sign-in-${profile.id}")
+        }
+
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_BYTES = 12
+        private const val COOLDOWN_MS = 10 * 60_000L
+        private val processLock = Any()
     }
 }

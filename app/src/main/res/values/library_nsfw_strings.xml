@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_nsfw" translatable="false">NSFW</string>
+    <string name="library_nsfw_actors">Filter by actor</string>
+    <string name="library_nsfw_tags">Filter by tag</string>
+    <string name="library_nsfw_all_actors">All actors</string>
+    <string name="library_nsfw_all_tags">All tags</string>
+    <string name="library_nsfw_no_actors">No actors to filter by</string>
+    <string name="library_nsfw_no_tags">No tags to filter by</string>
+    <string name="library_nsfw_tags_title">Tags</string>
+    <string name="library_sort_actor">Actor</string>
+    <string name="library_sort_tag">Tag</string>
+    <string name="library_group_unknown_year">Unknown year</string>
+    <string name="library_group_unknown_actor">Unknown actor</string>
+    <string name="library_group_unknown_tag">No tags</string>
+    <string name="library_nsfw_in_watching">Show NSFW in the library’s Continue Watching</string>
+    <string name="library_nsfw_expanded_default">Expand NSFW by default</string>
+</resources>

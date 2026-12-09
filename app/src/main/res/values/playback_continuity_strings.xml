@@ -1,0 +1,34 @@
+<resources>
+    <string name="audio_background">Background audio</string>
+    <string name="audio_background_on">Keep playing in the background</string>
+    <string name="audio_background_off">Turn off background playback</string>
+    <string name="audio_background_failed">Android could not start background audio.</string>
+    <string name="audio_background_start_playback">Start playback first.</string>
+    <string name="audio_pause">Pause</string>
+    <string name="audio_play">Play</string>
+    <string name="audio_stop">Stop playback</string>
+    <string name="audio_sleep">Pause after %1$d minutes</string>
+    <string name="audio_sleep_cancel">Cancel sleep timer</string>
+    <string name="skip_title">Skip intro and credits</string>
+    <string name="skip_intro_start">Intro start (seconds)</string>
+    <string name="skip_intro_end">Intro end (seconds)</string>
+    <string name="skip_outro_start">Credits start (seconds)</string>
+    <string name="skip_outro_end">Credits end (seconds)</string>
+    <string name="skip_intro_done">Intro skipped</string>
+    <string name="skip_outro_done">Credits skipped</string>
+    <string name="skip_once">Do not skip this episode</string>
+    <string name="skip_undo">Undo</string>
+    <string name="skip_unavailable">Identify the series for this file before setting skips.</string>
+    <string name="skip_invalid">Enter both times in order, or leave both blank to clear the interval.</string>
+    <string name="danmaku_season">Bind season</string>
+    <string name="danmaku_season_remove">Remove season binding</string>
+    <string name="danmaku_season_use">Use season result for this episode</string>
+    <string name="danmaku_season_consent">Only the title you confirm is sent to %1$s. Matched episode IDs will be saved on this device for this season.</string>
+    <string name="danmaku_offset">Danmaku offset (ms)</string>
+    <string name="subtitle_second">Second subtitle</string>
+    <string name="subtitle_second_import">Choose a local SRT or WebVTT file</string>
+    <string name="subtitle_second_unsupported">Choose a readable SRT or WebVTT file different from the primary track.</string>
+    <string name="subtitle_second_delay">Second subtitle delay: %1$d ms</string>
+    <string name="subtitle_second_delay_title">Second subtitle delay (ms)</string>
+    <string name="subtitle_second_remove">Remove second subtitle</string>
+</resources>

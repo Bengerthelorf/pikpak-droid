@@ -74,6 +74,44 @@ internal class WatchHistory(context: Context) {
         if (owner != null) cache.edit().putString(owner, JSONArray(records.map(WatchRecord::toJson)).toString()).apply()
     }
 
+    private fun deviceKey(owner: String) = "@device:$owner"
+
+    fun deviceRecords(owner: String): Map<String, WatchRecord> =
+        runCatching { JSONArray(cache.getString(deviceKey(owner), null) ?: "[]") }.getOrNull()
+            .objects().mapNotNull(WatchRecord::from).associateBy(WatchRecord::fileId)
+
+    fun checkpointDevice(owner: String, file: QueueVideo, position: Long, duration: Long?, ended: Boolean): Boolean =
+        synchronized(cache) {
+            val known = deviceRecords(owner)
+            val previous = known[file.id]
+            val length = duration ?: if (ended) previous?.durationMs ?: position.takeIf { it > 0 } else null
+            val at = if (ended) length ?: return@synchronized false else position
+            if (at < 1_000 || previous?.positionMs?.div(1000) == at / 1000 &&
+                previous.durationMs == length && previous.finished == ended) return@synchronized false
+            val current = WatchRecord(null, file.id, file.title, at, length, java.time.Instant.now().toString())
+            val recent = (listOf(current) + known.values.filterNot { it.fileId == file.id }).take(24)
+            cache.edit().putString(deviceKey(owner), JSONArray(recent.map(WatchRecord::toJson)).toString()).apply()
+            true
+        }
+
+    fun forget(coreOwner: String?, scope: String) {
+        synchronized(cache) {
+            val edit = cache.edit().remove(deviceKey(scope))
+            if (coreOwner != null) edit.remove(coreOwner)
+            edit.apply()
+        }
+        synchronized(legacy) {
+            val edit = legacy.edit()
+            val ownsUnscoped = scope == legacy.getString(LEGACY_OWNER, null)
+            for (key in legacy.all.keys) {
+                if (key.startsWith("@resume:$scope:") || key.startsWith("@watch:$scope:") ||
+                    ownsUnscoped && !key.startsWith("@")) edit.remove(key)
+            }
+            if (ownsUnscoped) edit.remove(LEGACY_OWNER)
+            edit.apply()
+        }
+    }
+
     // Older selected cores keep their original single-file resume behavior. These offsets
     // are never published as cloud history; the server's record takes priority when available.
     fun legacyPosition(owner: String?, fileId: String): Long {
@@ -83,14 +121,38 @@ internal class WatchHistory(context: Context) {
         return if (owner == legacy.getString(LEGACY_OWNER, null)) legacy.getLong(fileId, 0L) else 0L
     }
 
+    fun legacyRecords(owner: String): Map<String, WatchRecord> {
+        val records = legacy.all
+        val prefix = "@resume:$owner:"
+        val positions = mutableMapOf<String, Long>()
+        if (records[LEGACY_OWNER] == owner) {
+            for ((id, value) in records) if (!id.startsWith("@") && value is Long) positions[id] = value
+        }
+        for ((key, value) in records) if (key.startsWith(prefix) && value is Long) {
+            positions[key.removePrefix(prefix)] = value
+        }
+        return positions.mapNotNull { (id, position) ->
+            val metadata = (records["@watch:$owner:$id"] as? String)?.let {
+                runCatching { JSONObject(it) }.getOrNull()
+            }
+            val duration = metadata?.optLong("duration")?.takeIf { it > 0L }
+            val ended = metadata?.optBoolean("ended") == true && duration != null
+            if (!ended && position <= 0L) null
+            else id to WatchRecord(null, id, "", if (ended) duration else position, duration, metadata?.stringOrNull("at"))
+        }.toMap()
+    }
+
     fun saveLegacyPosition(owner: String, fileId: String, position: Long, duration: Long, ended: Boolean) {
         if (duration <= 0) return
         val resume = if (ended || position < 3_000 || duration - position < 5_000L) 0L else position
-        legacy.edit().putLong("@resume:$owner:$fileId", resume).apply()
+        val observed = JSONObject().put("duration", duration).put("ended", ended)
+            .put("at", java.time.Instant.now().toString())
+        legacy.edit().putLong("@resume:$owner:$fileId", resume)
+            .putString("@watch:$owner:$fileId", observed.toString()).apply()
     }
 
     fun retireLegacyPosition(owner: String, fileId: String) {
-        val edit = legacy.edit().remove("@resume:$owner:$fileId")
+        val edit = legacy.edit().remove("@resume:$owner:$fileId").remove("@watch:$owner:$fileId")
         if (owner == legacy.getString(LEGACY_OWNER, null)) edit.remove(fileId)
         edit.apply()
     }
@@ -142,6 +204,8 @@ internal object WatchLookups {
         val read = ticket?.let(reads::remove) ?: return null
         return read.result.takeIf { read.owner == owner && read.id == id }
     }
+
+    fun discard(ticket: String?) { ticket?.let { reads.remove(it)?.result?.cancel() } }
 }
 
 internal class WatchReporter(
@@ -156,18 +220,32 @@ internal class WatchReporter(
     private var baselineMs = start.baselineMs
     private var uncertainWriteMs: Long? = null
     private var stopped = false
+    private var retired = false
     private var notified = 0
     private var lastCheckpoint: Pair<Long, Long>? = null
+    private val key = owner to fileId
+    private val lease = UUID.randomUUID().toString()
+
+    init { synchronized(writers) { writers[key] = lease } }
+
+    private fun isWriter() = synchronized(writers) { writers[key] == lease }
+
+    fun retire() {
+        retired = true
+        if (slots[key]?.pending?.session !== this && slots[key]?.job?.isActive != true) {
+            synchronized(writers) { if (writers[key] == lease) writers.remove(key) }
+            lateLookup?.cancel()
+        }
+    }
 
     // Media3 delivers these callbacks on the main thread. A slot survives Activity destruction
     // so a final pause can wait out the per-file cooldown or a temporary connection failure.
     fun checkpoint(position: Long, duration: Long, ended: Boolean) {
-        if (stopped || duration < 1_000 || position < 1_000) return
+        if (retired || stopped || !isWriter() || duration < 1_000 || position < 1_000) return
         val at = if (ended) duration else position.coerceAtMost(duration)
         val sample = at / 1_000 to duration / 1_000
         if (sample == lastCheckpoint) return
         lastCheckpoint = sample
-        val key = owner to fileId
         val slot = slots.getOrPut(key) { Slot() }
         slot.pending = Report(this, at, duration)
         if (slot.job?.isActive == true) return
@@ -177,7 +255,7 @@ internal class WatchReporter(
                 val report = slot.pending ?: break
                 slot.pending = null
                 val sender = report.session
-                if (sender.stopped) continue
+                if (sender.stopped || !sender.isWriter()) continue
                 try {
                     if (!sender.confirmBaseline()) {
                         // Another client moved this file. New playback samples can recheck,
@@ -186,6 +264,7 @@ internal class WatchReporter(
                         slot.availableAt = SystemClock.elapsedRealtime() + 30_000
                         continue
                     }
+                    if (!sender.isWriter()) continue
                     sender.send(report)
                     slot.failures = 0
                     sender.notified = 0
@@ -204,6 +283,7 @@ internal class WatchReporter(
                 }
             }
             slots.remove(key)
+            synchronized(writers) { if (writers[key] == lease && retired) writers.remove(key) }
         }
     }
 
@@ -245,7 +325,7 @@ internal class WatchReporter(
         uncertainWriteMs = report.position
         withContext(Dispatchers.IO) {
             identity.withOwner {
-                if (identity.verifiedAccountScope() != deviceAccount) throw TransferOwnerChanged()
+                if (!isWriter() || identity.verifiedAccountScope() != deviceAccount) throw TransferOwnerChanged()
                 if (api.call("report_playback", "owner" to owner, "id" to fileId,
                         "position_ms" to report.position, "duration_ms" to report.duration) != true) {
                     throw CloudError("invalid_response", appString(R.string.watch_sync_failed))
@@ -281,6 +361,9 @@ internal class WatchReporter(
         private const val COOLDOWN_MS = 6_500L
         private val RETRIES = longArrayOf(6_500, 15_000, 30_000, 60_000, 300_000)
         private val slots = mutableMapOf<Pair<String, String>, Slot>()
+        private val writers = object : LinkedHashMap<Pair<String, String>, String>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, String>?) = size > 256
+        }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val changed = MutableSharedFlow<String>(extraBufferCapacity = 1)
     }

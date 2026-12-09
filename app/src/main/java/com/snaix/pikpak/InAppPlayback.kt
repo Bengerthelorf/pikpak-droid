@@ -31,6 +31,8 @@ internal object InAppPlayback {
     private var sessionStarted = false
     private var restoring: Intent? = null
 
+    fun isCurrent(owner: PlaybackActivity) = current.get() === owner
+
     fun register(owner: PlaybackActivity) {
         val previous = current.get()
         if (previous !== owner && previous != null && !previous.isDestroyed) previous.closePlayback()
@@ -97,6 +99,11 @@ internal object InAppPlayback {
         current.get()?.takeIf { it.isCloudPlayback }?.closePlayback()
     }
 
+    fun closeForPrivacy() {
+        restoring = null
+        current.get()?.closePlayback()
+    }
+
     fun hostStarted(from: MiniPlayerHostActivity) {
         val owner = ownerForHost(from) ?: return
         if (expanding) return
@@ -123,6 +130,7 @@ internal object InAppPlayback {
             PlayerView.switchTargetView(owner.miniPlayer, original, surface)
         }
         owner.videoOutput(surface)
+        owner.applyCaptionAppearance(surface)
         owner.videoLayer?.attachTo(surface)
         target = WeakReference(surface)
         owner.rememberMiniHost(from)

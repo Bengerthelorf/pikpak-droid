@@ -41,6 +41,7 @@ private enum class CleanupAction(
 private const val CONFIRMED_CLEANUP = "confirmed_local_cleanup"
 private const val CLEANUP_ACTION = "action"
 private const val CLEANUP_OWNER = "owner"
+private const val CLEANUP_GENERATION = "generation"
 
 class CleanupSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var actions: Map<CleanupAction, Preference>
@@ -69,20 +70,22 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        val app = requireContext().applicationContext
+        val app = requireContext().applicationContext as DroidApplication
         childFragmentManager.setFragmentResultListener(CONFIRMED_CLEANUP, viewLifecycleOwner) { _, result ->
             val action = CleanupAction.entries.firstOrNull { it.name == result.getString(CLEANUP_ACTION) }
                 ?: return@setFragmentResultListener
-            clear(action, result.getString(CLEANUP_OWNER))
+            clear(action, result.getString(CLEANUP_OWNER), result.getString(CLEANUP_GENERATION))
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                actions.getValue(CleanupAction.Password).isVisible = withContext(Dispatchers.IO) {
-                    runCatching { TransferHistory(app).withOwner { DeviceSignInStore(app).hasSavedPassword() } }.getOrDefault(false)
-                }
-                combine(PreviewWarmupService.state, PreviewWarmupService.clearingDirectory) { state, clearing ->
-                    state.running to clearing
-                }.collectLatest { (running, clearing) ->
+                combine(PreviewWarmupService.state, PreviewWarmupService.clearingDirectory, app.accounts.current) { state, clearing, stamp ->
+                    Triple(state.running, clearing, stamp)
+                }.collectLatest { (running, clearing, stamp) ->
+                    actions.getValue(CleanupAction.Password).isVisible = withContext(Dispatchers.IO) {
+                        stamp != null && runCatching {
+                            app.accounts.access(stamp) { DeviceSignInStore.forAccount(app, stamp.account).hasSavedPassword() }
+                        }.getOrDefault(false)
+                    }
                     renderActions()
                     do {
                         if (!cleaning) refreshUsage()
@@ -97,17 +100,25 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
         if (cleaning || !actions.getValue(action).isEnabled ||
             childFragmentManager.findFragmentByTag(CONFIRMED_CLEANUP) != null
         ) return
-        val owner = TransferHistory(requireContext()).currentAccountScope()
+        val app = requireContext().applicationContext as DroidApplication
+        val stamp = app.accounts.current.value
         CleanupConfirmationDialog().apply {
-            arguments = bundleOf(CLEANUP_ACTION to action.name, CLEANUP_OWNER to owner)
+            arguments = bundleOf(CLEANUP_ACTION to action.name, CLEANUP_OWNER to stamp?.account?.dataScope,
+                CLEANUP_GENERATION to stamp?.generation)
         }.showNow(childFragmentManager, CONFIRMED_CLEANUP)
     }
 
-    private fun clear(action: CleanupAction, owner: String?) {
+    private fun clear(action: CleanupAction, owner: String?, generation: String?) {
         if (cleaning) return
+        val app = requireContext().applicationContext as DroidApplication
+        val stamp = app.accounts.current.value
+        if ((action == CleanupAction.Directory || action == CleanupAction.Password) &&
+            (stamp?.generation != generation || stamp?.account?.dataScope != owner)) {
+            Toast.makeText(app, R.string.model_cache_account_changed, Toast.LENGTH_SHORT).show()
+            return
+        }
         cleaning = true
         renderActions()
-        val app = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             val message = try {
                 when (action) {
@@ -115,16 +126,13 @@ class CleanupSettingsFragment : PreferenceFragmentCompat() {
                         val usage = withContext(NonCancellable + Dispatchers.IO) { PreviewWarmupService.clearPreviewCache(app) }
                         if (usage.entries == 0) R.string.preview_cache_cleared else action.failure
                     }
-                    CleanupAction.Directory -> if (PreviewWarmupService.clearDirectoryIndex(app, owner)) {
+                    CleanupAction.Directory -> if (PreviewWarmupService.clearDirectoryIndex(app, stamp)) {
                         R.string.search_index_cleared
                     } else R.string.settings_clear_index_busy
                     CleanupAction.Password -> {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            val history = TransferHistory(app)
-                            history.withOwner {
-                                if (history.currentAccountScope() != owner) throw TransferOwnerChanged()
-                                DeviceSignInStore(app).clear()
-                            }
+                            if (stamp == null) throw TransferOwnerChanged()
+                            app.accounts.access(stamp) { DeviceSignInStore.forAccount(app, stamp.account).clear() }
                         }
                         actions.getValue(action).isVisible = false
                         R.string.ui_password_forgotten

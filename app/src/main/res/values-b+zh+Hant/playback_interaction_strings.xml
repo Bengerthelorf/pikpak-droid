@@ -1,0 +1,11 @@
+<resources>
+    <string name="gesture_lock_controls">鎖定播放控制</string>
+    <string name="gesture_unlock_controls">解鎖播放控制</string>
+    <string name="gesture_reset_zoom">重設畫面縮放</string>
+    <string name="gesture_zoom_percent">縮放 %d%%</string>
+    <string name="gesture_brightness_percent">亮度 %d%%</string>
+    <string name="gesture_volume_percent">播放音量 %d%%</string>
+    <string name="gesture_seek_back_five">倒退 5 秒</string>
+    <string name="gesture_seek_forward_five">快轉 5 秒</string>
+    <string name="gesture_scrub_precision">%1$s · 1/%2$d 精細拖曳</string>
+</resources>

@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.coroutines.EmptyCoroutineContext
 
 class PreviewWarmupService : Service() {
@@ -33,10 +35,25 @@ class PreviewWarmupService : Service() {
     private var destroyed = false
     private var lastPosted = 0L
 
+    override fun onCreate() {
+        super.onCreate()
+        val privacy = (application as DroidApplication).appPrivacy
+        scope.launch {
+            privacy.state.map { it.enabled }.distinctUntilChanged().collect {
+                if (work != null) getSystemService(NotificationManager::class.java)
+                    .notify(CacheWarmupNotification.ID, CacheWarmupNotification.build(this@PreviewWarmupService, state.value))
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStart = startId
+        if (intent?.action == CANCEL && appPrivacy?.state?.value?.locked == true) {
+            if (work == null) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         if (intent?.action == CANCEL || intent == null) {
             if (work == null) {
                 mutableState.value = mutableState.value.copy(running = false, summary = appString(R.string.model_cache_stopped))
@@ -45,6 +62,13 @@ class PreviewWarmupService : Service() {
             return START_NOT_STICKY
         }
         if (work != null) return START_NOT_STICKY
+        val accounts = (application as DroidApplication).accounts
+        val stamp = accounts.current.value
+        if (stamp == null || stamp.generation != intent.getStringExtra(TransferService.ACCOUNT_GENERATION)) {
+            if (state.value.running) mutableState.value = CacheWarmupState(summary = appString(R.string.model_cache_stopped))
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         val target = CacheWarmupTarget.entries.firstOrNull { it.name == intent.getStringExtra(TARGET) }
             ?: CacheWarmupTarget.Directory
         val initial = CacheWarmupState(true, appString(R.string.model_cache_preparing), target = target)
@@ -55,17 +79,18 @@ class PreviewWarmupService : Service() {
         stopping = null
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val summary = try {
-                check(owner != null && history.currentAccountScope() == owner) { appString(R.string.model_cache_account_changed) }
+                check(owner != null && owner == stamp.account.dataScope && accounts.isCurrent(stamp) &&
+                    history.currentAccountScope() == owner) { appString(R.string.model_cache_account_changed) }
                 val requestedGeneration = intent.getLongExtra(PREVIEW_GENERATION, 0L)
-                val runner = PreviewWarmup(this@PreviewWarmupService, CloudApi(this@PreviewWarmupService),
-                    owner, history::currentAccountScope,
+                val runner = PreviewWarmup(this@PreviewWarmupService, CloudApi(this@PreviewWarmupService, accounts).boundTo(stamp),
+                    owner, { history.currentAccountScope().takeIf { accounts.isCurrent(stamp) } },
                     listingOwner = history::verifiedAccountScope,
                     previewsStillRequested = { requestedGeneration == previewGeneration.get() },
-                    onIndexSynced = { mutableIndexCommits.tryEmit(Unit) })
+                    onIndexSynced = { if (accounts.isCurrent(stamp)) mutableIndexCommits.tryEmit(Unit) })
                 warmup = runner
                 runner.run(target) { next ->
                     withContext(Dispatchers.Main.immediate) {
-                        if (stopping == null) {
+                        if (stopping == null && accounts.isCurrent(stamp)) {
                             val previous = mutableState.value
                             mutableState.value = next.copy(target = target)
                             val now = SystemClock.elapsedRealtime()
@@ -134,8 +159,12 @@ class PreviewWarmupService : Service() {
 
         internal fun start(context: Context, target: CacheWarmupTarget) {
             if (state.value.running || clearingDirectory.value) return
+            val app = context.applicationContext as DroidApplication
+            val stamp = app.accounts.current.value ?: return
+            if (app.appPrivacy.state.value.locked) return
             val intent = Intent(context, PreviewWarmupService::class.java)
-                .putExtra(OWNER, TransferHistory(context).currentAccountScope())
+                .putExtra(OWNER, stamp.account.dataScope)
+                .putExtra(TransferService.ACCOUNT_GENERATION, stamp.generation)
                 .putExtra(TARGET, target.name)
                 .putExtra(PREVIEW_GENERATION, previewGeneration.get())
             mutableState.value = CacheWarmupState(true, appString(R.string.model_cache_preparing), target = target)
@@ -154,16 +183,19 @@ class PreviewWarmupService : Service() {
             usage
         }
 
-        internal suspend fun clearDirectoryIndex(context: Context, owner: String?): Boolean =
+        internal suspend fun clearDirectoryIndex(context: Context, stamp: AccountSession?): Boolean =
             withContext(NonCancellable + Dispatchers.Main.immediate) {
-                if (state.value.running || clearingDirectory.value) return@withContext false
+                val app = context.applicationContext as DroidApplication
+                if (app.appPrivacy.state.value.locked || state.value.running || clearingDirectory.value ||
+                    stamp == null || app.accounts.current.value != stamp) return@withContext false
                 mutableClearingDirectory.value = true
                 try {
                     withContext(Dispatchers.IO) {
                         val history = TransferHistory(context)
                         history.withOwner {
+                            val owner = stamp.account.dataScope
                             if (history.currentAccountScope() != owner) throw TransferOwnerChanged()
-                            DriveSearchCache(context).clearAccountIndex(CloudApi(context), history.verifiedAccountScope() != null)
+                            DriveSearchCache(context).clearAccountIndex(CloudApi(context, app.accounts).boundTo(stamp), true, owner)
                         }
                     }
                     resetFinishedState()
@@ -187,6 +219,11 @@ class PreviewWarmupService : Service() {
 
         internal fun cancelIfRunning(context: Context) {
             if (state.value.running) cancel(context)
+        }
+
+        internal fun stopForAccountChange(context: Context) {
+            context.stopService(Intent(context, PreviewWarmupService::class.java))
+            mutableState.value = CacheWarmupState()
         }
     }
 }

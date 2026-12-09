@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_title">應用程式鎖定</string>
+    <string name="privacy_summary">離開應用程式或關閉螢幕後須驗證裝置身分。隱藏最近開啟的應用程式預覽與通知詳情，停用系統子母畫面。</string>
+    <string name="privacy_locked">PikPak-Droid 已鎖定</string>
+    <string name="privacy_unlock">解鎖 PikPak-Droid</string>
+    <string name="privacy_unlock_action">解鎖</string>
+    <string name="privacy_credential_required">請先在 Android 設定中啟用裝置鎖定憑證，再試一次。</string>
+    <string name="privacy_notification">開啟 PikPak-Droid 查看進度</string>
+</resources>

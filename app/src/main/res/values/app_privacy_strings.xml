@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_title">App lock</string>
+    <string name="privacy_summary">Require device authentication after leaving the app or turning off the screen. Hide the app preview and notification details. System picture-in-picture is disabled.</string>
+    <string name="privacy_locked">PikPak-Droid is locked</string>
+    <string name="privacy_unlock">Unlock PikPak-Droid</string>
+    <string name="privacy_unlock_action">Unlock</string>
+    <string name="privacy_credential_required">A device screen lock is required. Set one in Android Settings and try again.</string>
+    <string name="privacy_notification">Open PikPak-Droid to view progress</string>
+</resources>

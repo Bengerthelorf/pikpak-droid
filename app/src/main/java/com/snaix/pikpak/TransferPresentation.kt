@@ -31,7 +31,7 @@ internal class TransferRate {
 internal fun LocalTransfer.rateText(): String? = bytesPerSecond?.takeIf { status == TransferStatus.Running }?.let { rate ->
     val total = progress.byteTotal
     val eta = if (rate > 0 && total != null && total > progress.bytes)
-        appString(R.string.transfer_remaining, DateUtils.formatElapsedTime((total - progress.bytes + rate - 1) / rate)) else null
+        appString(R.string.transfer_remaining, DateUtils.formatElapsedTime((total - progress.bytes - 1) / rate + 1)) else null
     listOfNotNull(appString(R.string.transfer_speed, readableBytes(rate)), eta).joinToString(" · ")
 }
 

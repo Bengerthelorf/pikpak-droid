@@ -1,0 +1,8 @@
+<resources>
+    <string name="account_switch">Switch account</string>
+    <string name="account_add">Add account</string>
+    <string name="account_existing">Existing account</string>
+    <string name="account_active">%1$s (current)</string>
+    <string name="model_account_switching">Switching accounts…</string>
+    <string name="account_sign_in_again">This session has expired. Choose Add account to sign in again.</string>
+</resources>

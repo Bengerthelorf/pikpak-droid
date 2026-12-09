@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="duplicate_title">查找重复文件</string>
+    <string name="duplicate_scan_description">扫描云盘索引，并核对同大小文件的内容标识。</string>
+    <string name="duplicate_scan">扫描</string>
+    <string name="duplicate_reading_index">正在核对云盘索引…</string>
+    <string name="duplicate_scanning">正在核对文件 · %1$d / %2$d</string>
+    <string name="duplicate_core_required">当前 Core 需要更新后才能查重。</string>
+    <string name="duplicate_loading">正在读取结果…</string>
+    <string name="duplicate_snapshot_unavailable">索引尚不可用或已发生变化。请重新扫描。</string>
+    <string name="duplicate_group_count">精确重复组 · %1$d</string>
+    <string name="duplicate_review">待核文件</string>
+    <string name="duplicate_review_count">待核文件 · %1$d</string>
+    <string name="duplicate_group_row">%1$d 份 · 每份 %2$s\nGCID %3$s</string>
+    <string name="duplicate_empty">本次扫描未发现精确重复组。</string>
+    <string name="duplicate_no_review">本次扫描没有待核文件。</string>
+    <string name="duplicate_exact_groups">精确重复</string>
+    <string name="duplicate_missing">内容标识缺失或无效</string>
+    <string name="duplicate_hash_changed">无法确认文件位置、版本或内容标识。</string>
+    <string name="duplicate_hash_conflict">同一内容标识对应了不同大小。</string>
+    <string name="duplicate_name_only">同名文件需要核对。</string>
+    <string name="duplicate_keep_title">选择要移入回收站的副本</string>
+    <string name="duplicate_keep_selected">保留 %1$d 份 · 回收 %2$d 份 · %3$s</string>
+    <string name="duplicate_keep_one">每组至少保留一份。</string>
+    <string name="duplicate_confirm_title">核对回收清单 · %1$s</string>
+    <string name="duplicate_trash_explanation">预计大小为选中副本的合计。文件在回收站期间，可用容量可能不变。</string>
+    <string name="duplicate_keep">保留\n%1$s</string>
+    <string name="duplicate_remove">移入回收站\n%1$s</string>
+    <string name="duplicate_unknown_date">修改时间未知</string>
+    <string name="duplicate_unknown_size">无法计算大小</string>
+</resources>

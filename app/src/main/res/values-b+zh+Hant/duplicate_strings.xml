@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="duplicate_title">尋找重複檔案</string>
+    <string name="duplicate_scan_description">掃描雲端硬碟索引，並核對相同大小檔案的內容識別碼。</string>
+    <string name="duplicate_scan">掃描</string>
+    <string name="duplicate_reading_index">正在核對雲端硬碟索引…</string>
+    <string name="duplicate_scanning">正在核對檔案 · %1$d / %2$d</string>
+    <string name="duplicate_core_required">目前 Core 需要更新後才能尋找重複檔案。</string>
+    <string name="duplicate_loading">正在讀取結果…</string>
+    <string name="duplicate_snapshot_unavailable">索引尚無法使用或已變更。請重新掃描。</string>
+    <string name="duplicate_group_count">精確重複群組 · %1$d</string>
+    <string name="duplicate_review">待核對檔案</string>
+    <string name="duplicate_review_count">待核對檔案 · %1$d</string>
+    <string name="duplicate_group_row">%1$d 份 · 每份 %2$s\nGCID %3$s</string>
+    <string name="duplicate_empty">這次掃描未找到精確的重複群組。</string>
+    <string name="duplicate_no_review">這次掃描沒有待核對的檔案。</string>
+    <string name="duplicate_exact_groups">精確重複</string>
+    <string name="duplicate_missing">內容識別碼缺少或無效</string>
+    <string name="duplicate_hash_changed">無法確認檔案位置、版本或內容識別碼。</string>
+    <string name="duplicate_hash_conflict">相同的內容識別碼對應不同大小。</string>
+    <string name="duplicate_name_only">相同名稱的檔案需要核對。</string>
+    <string name="duplicate_keep_title">選擇要移至資源回收筒的副本</string>
+    <string name="duplicate_keep_selected">保留 %1$d 份 · 回收 %2$d 份 · %3$s</string>
+    <string name="duplicate_keep_one">每個群組至少保留一份。</string>
+    <string name="duplicate_confirm_title">核對回收清單 · %1$s</string>
+    <string name="duplicate_trash_explanation">預估大小為所選副本的合計。檔案在資源回收筒期間，可用容量可能維持原狀。</string>
+    <string name="duplicate_keep">保留\n%1$s</string>
+    <string name="duplicate_remove">移至資源回收筒\n%1$s</string>
+    <string name="duplicate_unknown_date">修改時間未知</string>
+    <string name="duplicate_unknown_size">無法計算大小</string>
+</resources>

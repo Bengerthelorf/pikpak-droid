@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_space_exhausted">释放空间后重试，或取消任务以清理暂存数据。</string>
+    <string name="transfer_destination_unverified">开始新下载前请检查目标目录，文件可能已经创建。</string>
+    <string name="transfer_select_original_folder">重新选择原目录</string>
+    <string name="transfer_queue_controls">队列操作</string>
+    <string name="transfer_pause_all">批量暂停下载</string>
+    <string name="transfer_retry_failed">重试失败的下载</string>
+    <string name="transfer_prioritize">移到队首</string>
+    <string name="transfer_paused_playback">已为播放让速</string>
+    <string name="transfer_recovered">重启后可继续</string>
+    <string name="transfer_space_unknown">未知</string>
+    <string name="transfer_stage_free">暂存卷可用空间</string>
+    <string name="transfer_target_free">目标卷可用空间</string>
+    <string name="transfer_target_shared">目标与暂存共用可用空间</string>
+    <string name="transfer_stage_peak">预计暂存峰值</string>
+    <string name="transfer_target_needed">预计目标所需空间</string>
+    <string name="transfer_shared_peak">预计同卷峰值</string>
+    <string name="transfer_folder_estimate">开始下载后将逐项检查目录内容。</string>
+    <string name="transfer_already_queued">此位置已有下载任务。</string>
+</resources>

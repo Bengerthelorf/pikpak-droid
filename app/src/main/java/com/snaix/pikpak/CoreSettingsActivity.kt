@@ -45,24 +45,32 @@ class CorePreferences : PreferenceFragmentCompat() {
     private var pickerHash: String? = null
 
     private val probe = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val versionExpected = expectedVersion
+        val hashExpected = expectedHash
+        expectedHash = null
+        expectedVersion = null
+        (requireActivity() as PrivacyActivity).afterAppUnlock { finishProbe(result, versionExpected, hashExpected) }
+    }
+
+    private fun finishProbe(result: androidx.activity.result.ActivityResult, versionExpected: String?, hashExpected: String?) {
         val data = result.data
         val version = data?.getStringExtra("version")
         val revision = data?.getStringExtra("revision")
         val hash = data?.getStringExtra("sha")
         if (result.resultCode == Activity.RESULT_OK && version != null && revision != null && hash != null &&
-            hash == expectedHash && (expectedVersion == null || expectedVersion == version)) {
+            hash == hashExpected && (versionExpected == null || versionExpected == version)) {
             CoreRuntime.select(requireContext(), CoreVersion(version, revision, hash))
             message(getString(R.string.ui_core_verified))
         } else message(data?.getStringExtra("error") ?: getString(R.string.ui_core_verification_failed))
-        expectedHash = null
-        expectedVersion = null
         refresh()
     }
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val hash = pickerHash
         pickerHash = null
-        if (uri != null && hash != null) importDevelopmentFile(uri, hash)
+        if (uri != null && hash != null) {
+            (requireActivity() as PrivacyActivity).afterAppUnlock { importDevelopmentFile(uri, hash) }
+        }
     }
 
     internal fun importDevelopmentFile(uri: android.net.Uri, hash: String) {

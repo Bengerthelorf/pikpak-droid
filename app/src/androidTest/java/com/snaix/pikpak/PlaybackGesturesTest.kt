@@ -85,12 +85,12 @@ class PlaybackGesturesTest {
         full.onActivity { activity ->
             // Sampling pixels goes after the sequence so rendering speed cannot change its input timing.
             val positions = sideTaps(activity, .85f, .38f, 3)
-            assertEquals("right double tap seeks ten seconds", 35_000L, positions[1])
-            assertEquals("third tap seeks ten more seconds", 45_000L, positions[2])
+            assertEquals("the taps accumulate before sending a seek", listOf(25_000L, 25_000L, 25_000L), positions)
             assertEquals(activity.getString(R.string.gesture_seconds_forward, 20),
                 activity.findViewById<TextView>(R.id.playback_seek_feedback).text.toString())
             assertFixedSeekHighlight(activity, .85f, .38f)
         }
+        waitUntil("right triple tap seeks twenty seconds once") { full.onActivity { player.currentPosition == 45_000L } }
         finishTapSequence()
 
         full.onActivity { activity ->
@@ -119,6 +119,49 @@ class PlaybackGesturesTest {
         full.onActivity { tapButton(it, androidx.media3.ui.R.id.exo_play_pause) }
         waitUntil("bottom pause") { full.onActivity { !player.playWhenReady } }
         assertFalse(workspace.onActivity { it.hasWindowFocus() })
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    fun activeLoopRunsInTheInAppMiniPlayer() = withVideo { workspace, full, player ->
+        val context = instrumentation.targetContext
+        val key = full.onActivity { PlaybackMarkKey(TransferHistory(context).verifiedAccountScope(), "local:${it.intent.data}") }
+        val store = PlaybackMarkStore(context)
+        val prior = store.read(key)
+        val a = 12_000L
+        val b = 14_000L
+        store.save(key, PlaybackMarks(a = a, b = b))
+        val repeats = AtomicInteger()
+        try {
+            full.onActivity { activity ->
+                player.pause()
+                player.seekTo(a)
+                player.addListener(object : Player.Listener {
+                    override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK && old.positionMs >= b && new.positionMs == a) repeats.incrementAndGet()
+                    }
+                })
+                val toolbar = activity.window.decorView.allViews.filterIsInstance<androidx.appcompat.widget.Toolbar>().first()
+                assertTrue(toolbar.menu.performIdentifierAction(R.id.playback_marks_action, 0))
+            }
+            waitUntil("loop menu is shown") { full.onActivity {
+                WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+                    .filterIsInstance<ListView>().any { list ->
+                        val title = appString(R.string.playback_loop_on, elapsedPlaybackTime(a), elapsedPlaybackTime(b))
+                        val index = (0 until list.count).firstOrNull { list.getItemAtPosition(it).toString() == title }
+                        list.isShown && index != null && list.performItemClick(null, index, list.getItemIdAtPosition(index))
+                    }
+            } }
+            full.onActivity { player.play() }
+            waitUntil("the original loop is playing") { full.onActivity { player.isPlaying } }
+            swipeDown(full)
+            val mini = awaitMini(workspace, player)
+            val before = repeats.get()
+            waitUntil("A–B rewinds while the mini player is visible") {
+                mini.onActivity { player.isPlaying && repeats.get() > before }
+            }
+            mini.onActivity { tapButton(it, R.id.playback_mini_video) }
+            awaitFull(mini, player).onActivity { assertTrue(player.currentPosition in a..(b + 100)) }
+        } finally { store.save(key, prior) }
     }
 
     @Test @SdkSuppress(minSdkVersion = 29)
@@ -174,6 +217,46 @@ class PlaybackGesturesTest {
             assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, it.requestedOrientation)
             assertEquals(1.25f, player.playbackParameters.speed, .001f)
             assertTrue(player.isPlaying && player.currentPosition >= first)
+        }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    fun appLockClosesTheMiniPlayerAndHidesTheSystemPipAction() {
+        val app = instrumentation.targetContext.applicationContext as DroidApplication
+        assumeTrue(InstrumentationRegistry.getArguments().getString("appLockFixture") == "true")
+        assumeTrue(app.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure)
+        val privacy = app.appPrivacy
+        withVideo(prepare = {
+            assertFalse(privacy.state.value.enabled)
+            assertTrue(privacy.configure(true))
+        }) { workspace, full, player ->
+            try {
+                full.onActivity { activity ->
+                    val pipLabel = activity.getString(R.string.ui_picture_in_picture)
+                    val pip = activity.window.decorView.allViews.filterIsInstance<androidx.appcompat.widget.Toolbar>()
+                        .flatMap { toolbar -> (0 until toolbar.menu.size()).asSequence().map(toolbar.menu::getItem) }
+                        .single { it.title == pipLabel }
+                    assertFalse(pip.isVisible)
+                    player.play()
+                }
+                swipeDown(full)
+                val mini = awaitMini(workspace, player)
+                mini.onActivity { privacy.lock() }
+                waitUntil("app lock closes the mini player and releases its decoder") {
+                    mini.onActivity { activity ->
+                        activity.appLocked && InAppPlayback.mini.value == null && player.isReleased &&
+                            !activity.isInPictureInPictureMode &&
+                            activity.findViewById<View>(R.id.playback_mini)?.isShown != true
+                    }
+                }
+            } finally {
+                workspace.onActivity {
+                    if (privacy.state.value.locked) {
+                        privacy.completeChallenge(checkNotNull(privacy.beginChallenge()), verified = true)
+                    }
+                    assertTrue(privacy.configure(false))
+                }
+            }
         }
     }
 
@@ -586,13 +669,14 @@ class PlaybackGesturesTest {
         return FixtureActivity(checkNotNull(result))
     }
 
-    private fun withVideo(raw: String = "gesture_playback", remote: Uri? = null,
+    private fun withVideo(raw: String = "gesture_playback", remote: Uri? = null, prepare: () -> Unit = {},
                           run: (FixtureActivity<MainActivity>, FixtureActivity<PlaybackActivity>, ExoPlayer) -> Unit) {
         val context = instrumentation.targetContext
         val video = Uri.parse("android.resource://${instrumentation.context.packageName}/raw/$raw")
         launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { workspace ->
             awaitFixtureActivity(PlaybackActivity::class.java) {
                 workspace.onActivity { activity ->
+                    prepare()
                     val launch = if (remote == null) PlaybackActivity.localIntent(activity, video, "Player QA")
                     else {
                         val source = JSONObject().put("label", "Original").put("url", remote.toString()).put("available", true)

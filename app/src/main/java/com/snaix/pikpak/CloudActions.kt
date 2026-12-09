@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
@@ -24,9 +25,11 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal data class Choice(
@@ -42,14 +45,27 @@ internal data class Choice(
 
 internal class CloudActions(private val context: AppCompatActivity, private val model: CloudModel) {
     private var dialog: android.app.Dialog? = null
+    private var childPreview: android.app.Dialog? = null
+    val driveSearch = DriveSearchActions(context, model, this)
+    val batch = BatchMutationActions(context, model, this)
+    val duplicates = DuplicateActions(context, model, this)
+    val driveSpace = DriveSpaceActions(context, model, this)
+    val screenCatalog = ScreenCatalogActions(context, model, this) { play(it) }
+    val resourcePreviews = ResourcePreviewActions(context, model, this)
+    val library = MediaLibraryActions(context, model, this) { file, resume, allowed ->
+        play(file, libraryResume = resume, allowed = allowed)
+    }
     var chooseUpload: (Folder) -> Unit = {}
     var chooseUploadTree: (Folder) -> Unit = {}
     var chooseSave: (CloudFile) -> Unit = {}
     var chooseTree: (List<CloudFile>) -> Unit = {}
+    var chooseTransferAccess: (TransferKey) -> Unit = {}
     var chooseHash: () -> Unit = {}
     var chooseLocalVideo: () -> Unit = {}
+    var chooseTorrent: () -> Unit = {}
+    var chooseLocalZip: () -> Unit = {}
 
-    private fun show(next: android.app.Dialog) {
+    fun show(next: android.app.Dialog) {
         dismissDialogs()
         dialog = next
         next.show()
@@ -57,17 +73,26 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun dismissDialogs() {
         dismissActionSheet()
+        childPreview?.dismiss()
+        childPreview = null
         dialog?.dismiss()
         dialog = null
     }
 
-    fun choices(title: String, items: List<Choice>, allowWhileBusy: Boolean = false) {
+    fun showChildPreview(next: android.app.Dialog) {
+        childPreview?.dismiss()
+        childPreview = next
+        next.show()
+    }
+
+    fun choices(title: String, items: List<Choice>, allowWhileBusy: Boolean = false, navigateUp: (() -> Unit)? = null) {
         val manager = context.supportFragmentManager
         if ((model.busy != null && !allowWhileBusy) || items.isEmpty() || manager.isStateSaved) return
         dismissDialogs()
         CloudActionSheet().apply {
             heading = title
             actions = items
+            this.navigateUp = navigateUp
         }.showNow(manager, CloudActionSheet.TAG)
     }
 
@@ -108,12 +133,126 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun refresh() = model.refreshFromUi()
 
+    fun libraryOnlineMetadata() {
+        val access = model.playbackAccess() ?: return
+        val route = model.location
+        val privacy = context.appPrivacy
+        val privacyEpoch = privacy?.accessEpoch
+        val catalog = model.tmdbCatalog
+        fun current() = model.location === route && model.playbackAccess() == access &&
+            privacy?.accessEpoch == privacyEpoch && privacy?.state?.value?.locked != true
+        if (!current()) return
+        if (!catalog.hasApplicationToken) {
+            context.startActivity(settingsIntent(context, SettingsSection.Tmdb))
+            return
+        }
+        fun update(success: Int? = null, action: () -> Unit) {
+            if (!current()) return
+            context.lifecycleScope.launch {
+                val message = try {
+                    withContext(Dispatchers.IO) { action() }
+                    success
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    R.string.model_action_failed
+                }
+                if (message != null && current()) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+        val enabled = catalog.applicationTokenEnabled
+        val title = context.getString(R.string.tmdb_online_title)
+        val clear = context.getString(R.string.tmdb_cache_clear)
+        choices(title, listOf(
+            Choice(title, Symbol.Movie, context.getString(R.string.tmdb_online_summary), selected = enabled) {
+                update { catalog.setApplicationTokenEnabled(!enabled) }
+            },
+            Choice(clear, Symbol.Trash) {
+                if (current()) confirm(clear, context.getString(R.string.tmdb_cache_clear_summary),
+                    context.getString(R.string.preview_cache_clear_confirm), dangerous = true) {
+                    update(R.string.tmdb_cache_cleared, catalog::clearCache)
+                }
+            },
+        ))
+    }
+
+    var captureWorkspaceAnchor: () -> DriveWorkspaceAnchor? = { null }
+
+    fun workspaceTabs() {
+        val owner = model.driveActivityOwner() ?: return
+        val stamp = model.accountSession()
+        val root = appString(R.string.ui_cloud_drive)
+        val state = model.driveWorkspaces
+        fun current() = owner == model.driveActivityOwner() && stamp == model.accountSession()
+        fun saveAnchor() {
+            captureWorkspaceAnchor()?.let { model.saveWorkspaceAnchor(model.location, it) }
+        }
+        choices(appString(R.string.workspace_tabs), buildList {
+            if (state.tabs.size < DriveWorkspaces.LIMIT && model.location.drivePath.isNotEmpty()) {
+                add(Choice(appString(R.string.workspace_tab_new), Symbol.Plus) {
+                    if (current()) {
+                        saveAnchor()
+                        model.createWorkspaceTab(captureWorkspaceAnchor())
+                    }
+                })
+            }
+            state.tabs.forEach { tab ->
+                val folder = tab.route.folders.lastOrNull()?.name ?: root
+                val detail = listOf(tab.route.details(root), tab.filter).filter(String::isNotBlank).joinToString("\n")
+                add(Choice(folder, Symbol.Folder, detail, selected = tab.id == model.location.workspaceTabId) {
+                    if (current()) {
+                        saveAnchor()
+                        model.selectWorkspaceTab(tab.id)
+                    }
+                })
+            }
+            val active = state.activeTab()
+            if (active != null) add(Choice(appString(R.string.workspace_tab_close), Symbol.Exit, separated = true) {
+                if (current()) model.closeWorkspaceTab(active.id)
+            })
+        })
+    }
+
+    fun offlineLibrary() {
+        val title = context.getString(R.string.offline_library)
+        val access = model.playbackAccess()
+        if (access == null) {
+            result(title, context.getString(R.string.offline_account_unavailable))
+            return
+        }
+        fun current() = access == model.playbackAccess() && context.appPrivacy?.state?.value?.locked != true
+        context.lifecycleScope.launch {
+            val downloads = model.offlineDownloads(access).distinctBy { it.uri }
+            if (!current()) return@launch
+            if (downloads.isEmpty()) {
+                result(title, context.getString(R.string.offline_no_downloads))
+                return@launch
+            }
+            choices(title, downloads.map { download ->
+                Choice(download.name, Symbol.Download,
+                    detail = if (download.hasGrant) readableBytes(download.bytes)
+                    else context.getString(R.string.offline_access_lost)) {
+                    context.lifecycleScope.launch open@ {
+                        if (!current()) return@open
+                        val latest = model.offlineDownloads(access).firstOrNull { it == download }
+                        val readable = withContext(Dispatchers.IO) { latest?.canOpen(context.contentResolver) == true }
+                        if (!current()) return@open
+                        if (readable) context.startActivity(PlaybackActivity.offlineIntent(context, download, access))
+                        else result(title, context.getString(R.string.offline_access_lost))
+                    }
+                }
+            }, allowWhileBusy = true)
+        }
+    }
+
     fun create() {
         val folder = model.folder
         choices(context.getString(R.string.ui_add_to, folder.name), listOf(Choice(context.getString(R.string.ui_new_folder), Symbol.Folder) { mkdir() }) +
             uploadChoices(folder) + listOf(
                 Choice(context.getString(R.string.ui_new_cloud_download), Symbol.Download, context.getString(R.string.ui_cloud_download_description)) { addTask(destination = folder) },
                 Choice(context.getString(R.string.ui_open_share), Symbol.Link) { openShare() },
+                Choice(context.getString(R.string.resource_torrent_preview), Symbol.Document) { chooseTorrent() },
+                Choice(context.getString(R.string.resource_local_zip), Symbol.Folder) { chooseLocalZip() },
             ))
     }
 
@@ -133,59 +272,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         },
     )
 
-    fun viewOptions() {
-        val current = model.listingPresentation
-        choices(context.getString(R.string.ui_view_options), buildList {
-            if (model.page == Page.Files) {
-                add(Choice(context.getString(R.string.ui_view), Symbol.ViewOptions, current.view.label, opensSubmenu = true) {
-                    choices(context.getString(R.string.ui_view), DriveView.entries.map { mode ->
-                        val icon = if (mode == DriveView.Icons) Symbol.GridView else Symbol.ListView
-                        Choice(mode.label, icon, selected = mode == current.view) {
-                            model.applyPresentation(current.copy(view = mode))
-                        }
-                    })
-                })
-                add(Choice(context.getString(R.string.ui_group_by), Symbol.GroupBy, current.grouping.label, opensSubmenu = true) {
-                    val available = DriveGrouping.entries.filter { model.hasListingFolderStats || it != DriveGrouping.ContentModified }
-                    choices(context.getString(R.string.ui_group_by), available.map { group ->
-                        val icon = when (group) {
-                            DriveGrouping.None -> Symbol.ListView
-                            DriveGrouping.Kind -> Symbol.FileKind
-                            DriveGrouping.Created -> Symbol.DateCreated
-                            DriveGrouping.Modified -> Symbol.DateModified
-                            DriveGrouping.ContentModified -> Symbol.Clock
-                            DriveGrouping.Size -> Symbol.FileSize
-                        }
-                        Choice(group.label, icon, selected = group == current.grouping) {
-                            model.applyPresentation(current.copy(grouping = group))
-                        }
-                    })
-                })
-            }
-            add(Choice(context.getString(R.string.ui_sort_by), Symbol.Sort, current.sort.label, opensSubmenu = true) {
-                val available = FileSort.entries.filter { model.hasListingFolderStats || it != FileSort.ContentModified }
-                choices(context.getString(R.string.ui_sort_by), available.map { sort ->
-                    val icon = when (sort) {
-                        FileSort.Name -> Symbol.FileName
-                        FileSort.Created -> Symbol.DateCreated
-                        FileSort.Recent -> Symbol.DateModified
-                        FileSort.ContentModified -> Symbol.Clock
-                        FileSort.Kind -> Symbol.FileKind
-                        FileSort.Size -> Symbol.FileSize
-                    }
-                    Choice(sort.label, icon, selected = sort == current.sort) {
-                        model.applyPresentation(current.copy(sort = sort,
-                            descending = if (sort == current.sort) current.descending else sort.defaultDescending))
-                    }
-                })
-            })
-            val directionIcon = if (current.descending) Symbol.SortDown else Symbol.SortUp
-            val direction = if (current.descending) context.getString(R.string.ui_descending) else context.getString(R.string.ui_ascending)
-            add(Choice(context.getString(R.string.ui_sort_order), directionIcon, direction, separated = true) {
-                model.applyPresentation(current.copy(descending = !current.descending))
-            })
-        })
-    }
+    fun viewOptions() = driveViewOptions(model)
 
     fun theme() {
         if (model.busy != null) return
@@ -202,7 +289,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun fileMenu(file: CloudFile) = fileMenu(listOf(file))
 
-    fun selectionMenu() = fileMenu(model.chosen)
+    fun selectionMenu() = if (model.mutationRunning) batch.history() else fileMenu(model.chosen)
 
     private fun fileMenu(files: List<CloudFile>) {
         if (files.isEmpty()) return
@@ -235,8 +322,25 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                         chooseFolderCover(single)
                     })
                     add(Choice(context.getString(R.string.ui_details), Symbol.Info) { detail(single) })
+                    if (model.playbackAccess() != null && model.page != Page.Trash && model.page != Page.SharedFiles) {
+                        if (single.folder) add(Choice(context.getString(R.string.library_add_destination), Symbol.Plus) {
+                            library.addFolder(single)
+                        })
+                        else add(Choice(context.getString(R.string.library_annotation), Symbol.Rename, opensSubmenu = true) {
+                            library.annotation(single)
+                        })
+                    }
                     if (single.category in setOf(FileCategory.Video, FileCategory.Audio)) {
                         add(Choice(context.getString(R.string.ui_external_player), Symbol.External) { externalPlay(single) })
+                    }
+                    if (single.category in setOf(FileCategory.Video, FileCategory.Audio) && model.playbackAccess() != null) {
+                        if (single.category == FileCategory.Video) {
+                            add(Choice(context.getString(R.string.screen_catalog), Symbol.Info, opensSubmenu = true) {
+                                screenCatalog.open(single)
+                            })
+                            add(Choice(context.getString(R.string.queue_add), Symbol.Play) { model.addVideoToQueue(single) })
+                        }
+                        add(Choice(context.getString(R.string.stream_cache_clear), Symbol.Trash) { model.clearPlaybackCache(single) })
                     }
                     if (!single.folder) add(Choice(context.getString(R.string.ui_copy_download_link), Symbol.Link) {
                         withLinks(single) { response ->
@@ -245,7 +349,13 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                             else copy(uri.toString(), context.getString(R.string.ui_download_link), sensitive = true)
                         }
                     })
+                    if (!single.folder && model.page != Page.Trash &&
+                        single.name.substringAfterLast('.', "").lowercase() in setOf("zip", "rar", "7z")) {
+                        add(Choice(context.getString(R.string.resource_cloud_archive), Symbol.Folder) { resourcePreviews.archive(single) })
+                    }
                     add(Choice(context.getString(R.string.ui_rename), Symbol.Rename) { rename(single) })
+                } else {
+                    add(Choice(context.getString(R.string.batch_rename), Symbol.Rename, opensSubmenu = true) { batch.rename(files) })
                 }
                 add(Choice(context.getString(R.string.ui_download_to_device), Symbol.Download) { download(files) })
                 add(Choice(context.getString(R.string.ui_move_to), Symbol.Move) { relocate(files, "move", context.getString(R.string.ui_move)) })
@@ -259,8 +369,13 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                 add(Choice(context.getString(R.string.ui_create_share), Symbol.Share) { createShare(files) })
                 if (model.selected.isEmpty()) add(Choice(context.getString(R.string.ui_select), Symbol.Check) { files.forEach(model::select) })
                 add(Choice(context.getString(R.string.ui_move_to_trash), Symbol.Trash, dangerous = true) {
+                    val access = model.batchAccess()
+                    if (access == null) {
+                        model.notice = context.getString(R.string.batch_account_unavailable)
+                        return@Choice
+                    }
                     confirm(context.getString(R.string.ui_move_to_trash), context.getString(R.string.ui_move_to_trash_confirm, files.size), context.getString(R.string.ui_move_to_trash)) {
-                        model.command(context.getString(R.string.ui_moving_to_trash), "remove", "ids" to ids, done = context.getString(R.string.ui_moved_to_trash))
+                        model.trashWithHistory(files, access)
                     }
                 })
             }
@@ -344,7 +459,44 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         play(CloudFile(current.fileId, current.title, folder = false), useFolderCaptions = false)
     }
 
-    private fun play(file: CloudFile, useFolderCaptions: Boolean = true) {
+    fun resumeFromLauncher(allowed: () -> Boolean) {
+        val record = model.launcherResume()
+        if (record == null) {
+            model.open(Page.WatchHistory)
+            return
+        }
+        play(CloudFile(record.fileId, record.title, folder = false), useFolderCaptions = false, allowed = allowed)
+    }
+
+    fun resumeFromWidget(entry: WidgetPlayback, allowed: () -> Boolean) {
+        if (allowed()) play(entry.file, useFolderCaptions = false, libraryResume = entry.record, allowed = allowed)
+    }
+
+    fun resumeVideoQueue(queue: VideoQueue) {
+        if (!model.signedIn || model.savedVideoQueue?.id != queue.id) return
+        val openedAt = android.os.SystemClock.elapsedRealtime()
+        model.openVideo(queue.currentVideo.file(), resume = queue) { episode, saved ->
+            openQueuedEpisode(episode, saved, openedAt)
+        }
+    }
+
+    private fun openQueuedEpisode(episode: EpisodeMedia, queue: VideoQueue?, openedAt: Long) {
+        queue?.let { saved -> model.playbackQueueSession()?.let { PlaybackQueueHandoffs.offer(saved, it) } }
+        context.startActivity(PlaybackActivity.intent(
+            context, episode.video.file(), episode.links, episode.captions, episode.folderPath, episode.start, queue?.id,
+            openedAt = openedAt, cacheVersion = episode.cacheVersion,
+        ).putExtra("accountGeneration", model.accountSession()?.generation))
+    }
+
+    private fun play(file: CloudFile, useFolderCaptions: Boolean = true, libraryResume: WatchRecord? = null,
+                     allowed: () -> Boolean = { true }) {
+        val openedAt = android.os.SystemClock.elapsedRealtime()
+        if (file.category == FileCategory.Video && model.playbackAccess() != null) {
+            model.openVideo(file, libraryResume = libraryResume) { episode, queue ->
+                if (allowed()) openQueuedEpisode(episode, queue, openedAt)
+            }
+            return
+        }
         val origin = model.location
         val directory = when {
             !useFolderCaptions || origin.page != Page.Files -> null
@@ -364,8 +516,11 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             }
         } else emptyList()
         model.playbackLinks(file) { response, watchStart ->
+            if (!allowed()) return@playbackLinks
             if (PlaybackSource.from(response).isNotEmpty()) {
-                context.startActivity(PlaybackActivity.intent(context, file, response, captions, folderPath, watchStart))
+                context.startActivity(PlaybackActivity.intent(
+                    context, file, response, captions, folderPath, watchStart, openedAt = openedAt,
+                ))
             } else {
                 val media = response.optJSONArray("play").objects()
                 model.notice = if (media.any { it.optString("reason").contains("quota") }) {
@@ -393,8 +548,15 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         }
     }
 
-    private fun rename(file: CloudFile) = input(context.getString(R.string.ui_rename), context.getString(R.string.ui_name), file.name, context.getString(R.string.ui_save)) { name ->
-        if (name != file.name) model.command(context.getString(R.string.ui_renaming), "rename", "id" to file.id, "name" to name, done = context.getString(R.string.ui_name_updated))
+    private fun rename(file: CloudFile) {
+        val access = model.batchAccess()
+        if (access == null) {
+            model.notice = context.getString(R.string.batch_account_unavailable)
+            return
+        }
+        input(context.getString(R.string.ui_rename), context.getString(R.string.ui_name), file.name, context.getString(R.string.ui_save)) { name ->
+            if (name != file.name) model.renameWithHistory(file, name, access)
+        }
     }
 
     private fun input(title: String, label: String, initial: String, confirm: String, perform: (String) -> Unit) {
@@ -406,15 +568,14 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     }
 
     private fun relocate(files: List<CloudFile>, operation: String, verb: String) {
-        pickFolder(context.getString(R.string.ui_relocate_to, verb), verb, files.filter(CloudFile::folder).map(CloudFile::id).toSet()) { target ->
-            model.command(context.getString(R.string.ui_relocating, verb), operation, "ids" to files.map(CloudFile::id), "parent" to target.id,
-                done = context.getString(R.string.ui_relocated_to, verb, target.name))
-        }
+        FolderRelocationPicker(context, model, this, files, operation, verb).browse()
     }
 
-    private fun pickFolder(title: String, verb: String, excluded: Set<String> = emptySet(), perform: (Folder) -> Unit) {
+    fun pickFolder(title: String, verb: String, excluded: Set<String> = emptySet(), confirmLabel: String? = null,
+        perform: (Folder) -> Unit) {
         val account = model.transferAccountScope()
-        show(CloudFolderPicker(context, title, CloudFolderSelection.Destination(verb, excluded, perform),
+        show(CloudFolderPicker(context, title, CloudFolderSelection.Destination(verb, excluded,
+            confirmLabel = confirmLabel, confirm = perform),
             readFolder = model::readDriveFolder,
             readCachedFolder = model::readCachedDriveFolder,
             isCurrentAccount = { model.signedIn && account == model.transferAccountScope() },
@@ -428,7 +589,19 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         val target = context.label(context.getString(R.string.ui_save_to, destination?.name ?: context.getString(R.string.ui_default_download_folder)), 14f)
         link.edit.id = R.id.incoming_link
         name.edit.id = R.id.incoming_description
-        return editDialog(context.getString(R.string.ui_new_cloud_download), listOf(link.layout, name.layout, target), context.getString(R.string.ui_start_download), listOf(link),
+        val scope = context.label(context.getString(R.string.resource_whole_download), 14f, secondary = true)
+        val preview = context.button(context.getString(R.string.resource_magnet_preview)) {
+            linkFromSharedText(link.value)?.takeIf { it.startsWith("magnet:") && isOfflineLink(it) }
+                ?.let(resourcePreviews::magnet)
+        }
+        fun updateMagnetActions() {
+            val magnet = linkFromSharedText(link.value)?.let { it.startsWith("magnet:") && isOfflineLink(it) } == true
+            scope.showWhen(magnet)
+            preview.showWhen(magnet)
+        }
+        link.edit.doAfterTextChanged { updateMagnetActions() }
+        updateMagnetActions()
+        return editDialog(context.getString(R.string.ui_new_cloud_download), listOf(link.layout, name.layout, target, scope, preview), context.getString(R.string.ui_start_download), listOf(link),
             valid = { linkFromSharedText(link.value)?.let(::isOfflineLink) == true }) {
             val url = linkFromSharedText(link.value) ?: return@editDialog
             (context as? MainActivity)?.askTransferNotifications()
@@ -571,6 +744,62 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         }
     }
 
+    fun followShare() {
+        val route = model.currentFollowShare() ?: return
+        val access = model.playbackAccess() ?: return
+        confirm(context.getString(R.string.follow_share_title), context.getString(R.string.follow_share_confirm),
+            context.getString(R.string.follow_share_action)) {
+            if (context.appPrivacy?.state?.value?.locked != true) {
+                model.addFollowedShare(route, access)
+                (context as? MainActivity)?.askLibraryNotifications()
+            }
+        }
+    }
+
+    fun followedShares(refresh: Boolean = false) {
+        val access = model.playbackAccess() ?: return
+        fun current() = access == model.playbackAccess() && context.appPrivacy?.state?.value?.locked != true
+        val title = context.getString(R.string.follow_share_list)
+        context.lifecycleScope.launch {
+            try {
+                if (refresh) model.scanFollowedShares(access.owner)
+                val followed = model.followedShareRows(access)
+                if (!current()) return@launch
+                val options = followed.map { item ->
+                    val label = followedShareLabel(item)
+                    val status = context.getString(when (item.status) {
+                        FollowShareStatus.Waiting -> R.string.follow_share_waiting
+                        FollowShareStatus.Current -> R.string.follow_share_current
+                        FollowShareStatus.Unavailable -> R.string.follow_share_unavailable
+                        FollowShareStatus.Incomplete -> R.string.follow_share_incomplete
+                    })
+                    Choice(label, Symbol.Share, status, opensSubmenu = true) {
+                        if (!current()) return@Choice
+                        choices(label, listOf(
+                            Choice(context.getString(R.string.ui_open_share), Symbol.Folder) {
+                                if (current()) model.openFollowedShare(item, access)
+                            },
+                            Choice(context.getString(R.string.follow_share_remove), Symbol.Trash) {
+                                if (current()) model.removeFollowedShare(item.route, access) { followedShares() }
+                            },
+                        ))
+                    }
+                }
+                if (options.isEmpty()) result(title, context.getString(R.string.follow_share_empty))
+                else choices(title, options + Choice(context.getString(R.string.follow_share_refresh), Symbol.Refresh) {
+                    if (current()) followedShares(refresh = true)
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current()) result(title, context.getString(R.string.follow_share_incomplete))
+            }
+        }
+    }
+
+    private fun followedShareLabel(item: FollowedShare): String =
+        item.route.path.lastOrNull()?.name ?: context.getString(R.string.follow_share_root, item.route.shareId.takeLast(6))
+
     fun saveShare(files: List<CloudFile>) {
         val share = model.shareBrowser ?: return
         if (files.isEmpty()) return
@@ -692,14 +921,14 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         }
     }
 
-    private fun textField(label: String, initial: String = "", type: Int = InputType.TYPE_CLASS_TEXT): DialogField {
+    fun textField(label: String, initial: String = "", type: Int = InputType.TYPE_CLASS_TEXT): DialogField {
         val layout = TextInputLayout(context).apply { hint = label }
         val edit = TextInputEditText(context).apply { inputType = type; isSingleLine = true; setText(initial) }
         layout.addView(edit)
         return DialogField(layout, edit)
     }
 
-    private fun editDialog(
+    fun editDialog(
         title: String,
         views: List<View>,
         confirm: String,
@@ -753,7 +982,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         box.setOnDismissListener { job.cancel() }
     }
 
-    private data class DialogField(val layout: TextInputLayout, val edit: TextInputEditText) {
+    data class DialogField(val layout: TextInputLayout, val edit: TextInputEditText) {
         val value: String get() = edit.text?.toString().orEmpty()
     }
 }

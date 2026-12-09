@@ -1,0 +1,12 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/workspace_widget"
+    android:minWidth="216dp"
+    android:minHeight="108dp"
+    android:minResizeWidth="216dp"
+    android:minResizeHeight="108dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen"
+    android:description="@string/widget_sections_summary" />

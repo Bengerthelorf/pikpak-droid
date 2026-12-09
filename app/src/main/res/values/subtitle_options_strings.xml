@@ -1,0 +1,35 @@
+<resources>
+    <item name="playback_subtitle_settings" type="id" />
+    <string name="subtitle_settings">Subtitle settings</string>
+    <string name="subtitle_language">Preferred language</string>
+    <string name="subtitle_language_device">Device language</string>
+    <string name="subtitle_language_zh_hans">Simplified Chinese</string>
+    <string name="subtitle_language_zh_hant">Traditional Chinese</string>
+    <string name="subtitle_language_en">English</string>
+    <string name="subtitle_language_ja">Japanese</string>
+    <string name="subtitle_language_ko">Korean</string>
+    <string name="subtitle_encoding">External subtitle encoding</string>
+    <string name="subtitle_encoding_auto">Automatic encoding</string>
+    <string name="subtitle_encoding_utf8">UTF-8</string>
+    <string name="subtitle_encoding_utf16">UTF-16</string>
+    <string name="subtitle_encoding_gb18030">GB18030</string>
+    <string name="subtitle_encoding_big5">Big5</string>
+    <string name="subtitle_encoding_sjis">Shift_JIS</string>
+    <string name="subtitle_encoding_windows">Windows-1252</string>
+    <string name="subtitle_delay">Subtitle delay (ms)</string>
+    <string name="subtitle_delay_value">Subtitle delay · %d ms</string>
+    <string name="subtitle_delay_help">Use a negative value to show subtitles earlier, or a positive value to show them later.</string>
+    <string name="subtitle_delay_invalid">Enter a value from −10,000 to 10,000 ms.</string>
+    <string name="subtitle_size">Subtitle size</string>
+    <string name="subtitle_size_percent">%d%%</string>
+    <string name="subtitle_placement">Subtitle position</string>
+    <string name="subtitle_placement_bottom">Bottom</string>
+    <string name="subtitle_placement_raised">Raised</string>
+    <string name="subtitle_placement_top">Top</string>
+    <string name="subtitle_style">Subtitle style</string>
+    <string name="subtitle_style_original">Original style</string>
+    <string name="subtitle_style_outline">Outline</string>
+    <string name="subtitle_style_box">Dark background</string>
+    <string name="subtitle_pref_value">%1$s · %2$s</string>
+    <string name="subtitle_duplicate_candidate">%1$s (copy %2$d)</string>
+</resources>

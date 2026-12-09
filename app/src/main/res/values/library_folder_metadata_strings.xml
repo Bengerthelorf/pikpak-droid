@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_metadata_loading_match">Loading metadata…</string>
+    <string name="library_metadata_folders">Folder matching</string>
+    <string name="library_metadata_folders_summary">Set automatic matching and source order for each library folder</string>
+    <string name="library_metadata_folder_policy">Folder matching settings</string>
+    <string name="library_metadata_folders_loading">Reading library folders…</string>
+    <string name="library_metadata_folders_locked">Unlock the app to view the library folders</string>
+    <string name="library_metadata_folders_account">Sign in to configure folders for your account</string>
+    <string name="library_metadata_folders_empty">Add a folder in the media library to configure it here</string>
+    <string name="library_metadata_folders_unavailable">Could not read library folders</string>
+    <string name="library_metadata_folders_retry">Try again</string>
+    <string name="library_metadata_folder_unavailable">This folder is unavailable for the current account</string>
+    <string name="library_metadata_folder_save_failed">Could not save the folder settings</string>
+    <string name="library_metadata_automatic">Automatic matching</string>
+    <string name="library_metadata_automatic_summary">Look up metadata automatically when browsing the library.</string>
+    <string name="library_metadata_automatic_on">Automatic matching on</string>
+    <string name="library_metadata_automatic_off">Automatic matching off</string>
+    <string name="library_metadata_metatube_disabled">Enable adult metadata in Metadata sources before using MetaTube.</string>
+    <string name="library_metadata_metatube_not_configured">Add a MetaTube server in Metadata sources before using it here.</string>
+    <string name="library_metadata_tmdb">TMDB</string>
+    <string name="library_metadata_metatube">MetaTube</string>
+    <string name="library_metadata_add_sources">Add sources</string>
+    <string name="library_metadata_move_source">Reorder %1$s</string>
+    <string name="library_metadata_delete_source">Remove %1$s</string>
+    <string name="library_metadata_move_source_up">Move up</string>
+    <string name="library_metadata_move_source_down">Move down</string>
+</resources>

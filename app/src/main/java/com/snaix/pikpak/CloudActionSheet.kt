@@ -1,6 +1,7 @@
 package com.snaix.pikpak
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -12,15 +13,25 @@ import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import androidx.activity.addCallback
+import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.R as AppCompatResources
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnAttach
+import androidx.core.view.doOnDetach
+import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.core.view.updatePaddingRelative
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import dev.oneuiproject.oneui.app.SemBottomSheetDialogFragment
 
 internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_action_sheet) {
     var heading: String = ""
     var actions: List<Choice> = emptyList()
+    var navigateUp: (() -> Unit)? = null
+
+    override fun getTheme() = R.style.CloudActionSheetDialog
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,14 +44,71 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
         if (actions.isEmpty()) return
         super.onViewCreated(view, savedInstanceState)
 
-        val edgeInset = resources.getDimensionPixelSize(R.dimen.cloud_sheet_edge_inset)
+        val sheet = dialog as BottomSheetDialog
+        val panel = checkNotNull(sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet))
         val decor = view.rootView
-        decor.updatePadding(left = maxOf(decor.paddingLeft, edgeInset), right = maxOf(decor.paddingRight, edgeInset))
+        fun updateBounds(insets: WindowInsetsCompat?) {
+            val edge = resources.getDimensionPixelSize(R.dimen.cloud_sheet_edge_inset)
+            val bottomSpace = resources.getDimensionPixelSize(R.dimen.cloud_sheet_bottom_space)
+            val safe = insets?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val navigation = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+            val gestures = insets?.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())?.bottom ?: 0
+            val left = maxOf(edge, safe?.left ?: 0)
+            val right = maxOf(edge, safe?.right ?: 0)
+            if (left != decor.paddingLeft || right != decor.paddingRight) decor.updatePadding(left = left, right = right)
 
+            // SESL already positions the panel above the navigation bar. Reserve only
+            // the remaining cutout/gesture area and the normal inside breathing room.
+            val insideBottom = bottomSpace + maxOf(safe?.bottom ?: 0, gestures, navigation) - navigation
+            if (insideBottom != view.paddingBottom) view.updatePadding(bottom = insideBottom)
+
+            // Measure the ListView within the same vertical space that SESL uses for
+            // the expanded offset, so a long panel never lays out beyond that viewport.
+            if (decor.height > 0) {
+                val available = (decor.height - decor.paddingTop - decor.paddingBottom - (safe?.top ?: 0) - navigation)
+                    .coerceAtLeast(1)
+                if (sheet.behavior.maxHeight != available) {
+                    sheet.behavior.maxHeight = available
+                    panel.requestLayout()
+                }
+            }
+        }
+        val onWindowLayout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateBounds(ViewCompat.getRootWindowInsets(decor))
+        }
+        view.doOnAttach {
+            decor.addOnLayoutChangeListener(onWindowLayout)
+            view.doOnDetach { decor.removeOnLayoutChangeListener(onWindowLayout) }
+            updateBounds(ViewCompat.getRootWindowInsets(decor))
+            ViewCompat.requestApplyInsets(view)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(view) { _, insets ->
+            updateBounds(insets)
+            insets
+        }
+
+        ViewCompat.setAccessibilityPaneTitle(view, heading)
         view.findViewById<TextView>(R.id.cloud_sheet_title).text = heading
+        view.findViewById<AppCompatImageButton>(R.id.cloud_sheet_up).apply {
+            val up = navigateUp
+            isVisible = up != null
+            if (up != null) {
+                fun openParent() {
+                    dismissNow()
+                    up()
+                }
+                setImageDrawable(context.icon(Symbol.Back)?.apply { isAutoMirrored = true })
+                setOnClickListener {
+                    it.confirmHapticFeedback()
+                    openParent()
+                }
+                sheet.onBackPressedDispatcher.addCallback(viewLifecycleOwner) { openParent() }
+            }
+        }
         val rowInset = resources.getDimensionPixelSize(R.dimen.cloud_sheet_content_inset) -
             resources.getDimensionPixelSize(R.dimen.cloud_sheet_list_inset)
         view.findViewById<ListView>(R.id.cloud_sheet_actions).apply {
+            isNestedScrollingEnabled = true
             adapter = object : ArrayAdapter<Choice>(context, AppCompatResources.layout.sesl_select_dialog_item, actions) {
                 override fun getViewTypeCount() = 2
 
@@ -50,6 +118,9 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
                     val choice = checkNotNull(getItem(position))
                     val recycled = old?.findViewById<TextView>(android.R.id.text1)
                     val row = super.getView(position, recycled, parent) as TextView
+                    // ListView measures detached rows. Resolve their relative padding and
+                    // compound icons before line wrapping is used to determine row height.
+                    row.layoutDirection = parent.layoutDirection
                     row.bindChoice(choice, rowInset)
                     if (old != null || !choice.separated) return old ?: row
                     return context.column().apply {
@@ -64,8 +135,9 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
                     }
                 }
             }
-            setOnItemClickListener { _, _, index, _ ->
+            setOnItemClickListener { _, row, index, _ ->
                 val perform = actions[index].action
+                row.confirmHapticFeedback()
                 dismissNow()
                 perform()
             }
@@ -73,6 +145,9 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
     }
 
     private fun TextView.bindChoice(choice: Choice, rowInset: Int) {
+        minimumHeight = maxOf(minimumHeight, context.controlTouchSize)
+        isSingleLine = false
+        ellipsize = null
         val color = if (choice.dangerous) context.themeColor(com.google.android.material.R.attr.colorError)
             else context.themeColor(android.R.attr.textColorPrimary, currentTextColor)
         val hintColor = context.contentTextColors(secondary = true)?.defaultColor
@@ -99,7 +174,20 @@ internal class CloudActionSheet : SemBottomSheetDialogFragment(R.layout.cloud_ac
 
     override fun onStart() {
         super.onStart()
-        if (actions.isEmpty()) dismissAllowingStateLoss()
+        if (actions.isEmpty()) dismissAllowingStateLoss() else capNativeWidth()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        capNativeWidth()
+    }
+
+    private fun capNativeWidth() {
+        val sheet = dialog as? BottomSheetDialog ?: return
+        val cap = resources.getDimensionPixelSize(R.dimen.cloud_sheet_max_width)
+        val nativeWidth = sheet.behavior.maxWidth.takeIf { it > 0 } ?: cap
+        sheet.behavior.maxWidth = minOf(nativeWidth, cap)
+        sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.requestLayout()
     }
 
     companion object {

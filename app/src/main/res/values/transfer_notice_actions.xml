@@ -1,0 +1,4 @@
+<resources>
+    <string name="transfer_notice_pause">Pause download</string>
+    <string name="transfer_notice_resume">Resume download</string>
+</resources>

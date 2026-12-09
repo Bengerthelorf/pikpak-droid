@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tmdb_correct_match">修正匹配</string>
+    <string name="tmdb_enable_from_library">可在影视库菜单开启在线影视资料。</string>
+    <string name="tmdb_match_empty">没有匹配作品，请核对片名和年份。</string>
+    <string name="tmdb_match_use">要使用《%1$s》的 TMDB 资料吗？</string>
+    <string name="tmdb_change_artwork">更换封面</string>
+    <string name="tmdb_choose_poster">影视库海报</string>
+    <string name="tmdb_choose_hero">详情主图</string>
+    <string name="tmdb_choose_backdrop">详情宽幅背景</string>
+    <string name="tmdb_reset_artwork">恢复默认图片</string>
+    <string name="tmdb_use_image">使用这张图片</string>
+    <string name="tmdb_no_images">暂无图片。</string>
+    <string name="tmdb_image_unavailable">图片仍在加载或暂时不可用。</string>
+    <string name="tmdb_crew">主创</string>
+    <string name="tmdb_cast">演员</string>
+    <string name="tmdb_credit_director">导演</string>
+    <string name="tmdb_credit_writer">编剧</string>
+    <string name="tmdb_credit_creator">创作者</string>
+    <string name="tmdb_performs">饰 %1$s</string>
+    <string name="tmdb_posters">海报</string>
+    <string name="tmdb_backdrops">宽幅剧照</string>
+    <string name="tmdb_episode_images">分集剧照</string>
+    <string name="tmdb_gallery_page">%1$d / %2$d</string>
+    <string name="tmdb_work_score">TMDB %1$.1f</string>
+    <string name="tmdb_work_votes">TMDB 评分人数 · %1$,d</string>
+    <string name="tmdb_more_information">更多资料</string>
+    <string name="tmdb_original_title">原片名 · %1$s</string>
+    <string name="tmdb_original_language">原语言 · %1$s</string>
+    <string name="tmdb_countries">制作国家或地区 · %1$s</string>
+    <string name="tmdb_studios">制作公司 · %1$s</string>
+    <string name="tmdb_networks">电视台或平台 · %1$s</string>
+    <string name="tmdb_work_status">状态 · %1$s</string>
+    <string name="tmdb_certification">分级（%1$s） · %2$s</string>
+    <string name="tmdb_birth_date">出生日期 · %1$s</string>
+    <string name="tmdb_death_date">逝世日期 · %1$s</string>
+    <string name="tmdb_birthplace">出生地 · %1$s</string>
+    <string name="tmdb_representative_works">代表作品</string>
+    <string name="tmdb_loading_details">正在加载 TMDB 资料…</string>
+</resources>

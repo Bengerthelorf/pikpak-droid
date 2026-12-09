@@ -12,6 +12,16 @@
     android:paddingTop="2dp"
     android:paddingBottom="4dp">
 
+    <TextView
+        android:id="@+id/playback_scrub_preview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingTop="4dp"
+        android:importantForAccessibility="no"
+        android:textColor="@android:color/white"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

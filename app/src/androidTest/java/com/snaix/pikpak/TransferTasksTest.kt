@@ -64,7 +64,8 @@ class TransferTasksTest {
         val colors = mutableSetOf<Int>()
         for (tab in TaskTab.entries) {
             val ref = TransferRef(tab, "fixture-id", "fixture-owner")
-            val n = ref.notification(context, TransferNotice("clip", tab.title, 45))
+            val n = ref.notification(context, TransferNotice("clip", tab.title, 45),
+                TransferNoticePolicy(appLockEnabled = false, deviceLocked = false, notificationsAllowed = true, promotionAllowed = true))
             assertEquals(android.app.Notification.CATEGORY_PROGRESS, n.category)
             assertTrue(n.contentIntent != null)
             assertTrue(icons.add(n.smallIcon.resId))
@@ -78,6 +79,27 @@ class TransferTasksTest {
                 assertEquals(n.color, style.progressSegments.single().color)
                 assertTrue(style.progressTrackerIcon != null)
             } else assertEquals(45, n.extras.getInt(android.app.Notification.EXTRA_PROGRESS))
+        }
+    }
+
+    @Test fun transferNotificationRedactsLockScreenAndFallsBackToOrdinaryProgress() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val ref = TransferRef(TaskTab.Download, "fixture", "isolated", "generation")
+        val state = TransferNotice("private-fixture.mkv", "1.2 MB/s", 45, "private stage")
+        val allowed = TransferNoticePolicy(false, false, true, false)
+        val ordinary = ref.notification(context, state, allowed)
+        assertEquals(state.title, ordinary.extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
+        assertEquals(45, ordinary.extras.getInt(android.app.Notification.EXTRA_PROGRESS))
+        assertFalse(ordinary.extras.getBoolean("android.requestPromotedOngoing"))
+        assertTrue(ordinary.contentIntent != null)
+        assertEquals(context.getString(R.string.app_name), ordinary.publicVersion.extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
+        for (policy in listOf(allowed.copy(deviceLocked = true), allowed.copy(appLockEnabled = true),
+            allowed.copy(notificationsAllowed = false))) {
+            val hidden = ref.notification(context, state, policy)
+            assertEquals(context.getString(R.string.app_name), hidden.extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
+            assertEquals(context.getString(R.string.privacy_notification), hidden.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+            assertEquals(android.app.Notification.VISIBILITY_PRIVATE, hidden.visibility)
+            assertFalse(hidden.extras.getBoolean("android.requestPromotedOngoing"))
         }
     }
 
@@ -337,7 +359,7 @@ class TransferTasksTest {
                 expect(scenario, "upload tab shows the in-flight transfer") { activity ->
                     val pager = activity.findViewById<ViewPager2>(R.id.workspace_task_pager)
                     pager != null && pager.currentItem == TaskTab.Upload.ordinal &&
-                        visibleText(pager, "正在上传 · 0/2 个文件")
+                        visibleText(pager, TransferStage.Uploading.label + " · " + appString(R.string.ui_transfer_file_count, 0, 2))
                 }
                 assertEquals(TransferStatus.Interrupted, history.load().first().status)
                 scenario.onActivity { capture(it, "oneui-upload-tasks.png") }
@@ -345,7 +367,8 @@ class TransferTasksTest {
                 try {
                     expect(scenario, "partial upload keeps the completed file count") { activity ->
                         model.busy == null && model.localTransfers.first().progress.completed == 1 &&
-                            visibleText(activity.window.decorView, "未完成 · 1/2 个文件")
+                            visibleText(activity.window.decorView,
+                                TransferStatus.Failed.label + " · " + appString(R.string.ui_transfer_file_count, 1, 2))
                     }
                 } catch (error: IllegalStateException) {
                     val record = scenario.onActivity { model.localTransfers.first() }
@@ -388,6 +411,9 @@ class TransferTasksTest {
     @Test
     fun transferControlsStopWorkersAndReuseTheDownloadCheckpoint() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        InstrumentationRegistry.getArguments().getString("expectedTransferNotifications")?.toBooleanStrict()?.let { expected ->
+            assertEquals(expected, context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+        }
         val directory = Files.createTempDirectory(context.cacheDir.toPath(), "transfer-controls-").toFile()
         val first = CloudFile("first", "first.txt", false, bytes = 7)
         val second = CloudFile("second", "second.txt", false, bytes = 7)
@@ -458,7 +484,8 @@ class TransferTasksTest {
                     model.open(Page.Tasks)
                 }
                 expect(scenario, "download shows byte progress") { activity ->
-                    visibleText(activity.window.decorView, "正在下载 · 0/1 个文件\n4 B / 7 B")
+                    val row = TransferStage.Downloading.label + " · " + appString(R.string.ui_transfer_file_count, 0, 1)
+                    visibleText(activity.window.decorView, row + "\n4 B / 7 B")
                 }
                 scenario.onActivity { model.pauseTransfer(model.localTransfers.last().id) }
                 expect(scenario, "pause stops current worker and advances the queue") {
@@ -524,6 +551,16 @@ class TransferTasksTest {
             assertEquals(TransferStatus.Interrupted, firstProcess.recover("account-a").single().status)
             assertTrue(granted.isEmpty() && !stage.exists())
 
+            val legacyId = UUID.randomUUID().toString()
+            val legacy = File(root, legacyId).apply { mkdirs() }
+            val legacyTarget = destination("legacy-write")
+            granted.add(legacyTarget)
+            File(legacy, "transfer.json").writeText(JSONObject().put("id", legacyId).put("owner", "account-a")
+                .put("file", file.id).put("title", file.name).put("bytes", 7).put("uri", legacyTarget.toString())
+                .put("started", 1).put("phase", "Writing").toString())
+            assertEquals(TransferStatus.Interrupted, firstProcess.recover("account-a").single().status)
+            assertTrue(granted.isEmpty() && !legacy.exists())
+
             val revoked = checkNotNull(firstProcess.create("account-a", file, destination("revoked")))
             firstProcess.release(revoked, keep = true)
             granted.remove(revoked.destination)
@@ -532,17 +569,161 @@ class TransferTasksTest {
             val cancelled = checkNotNull(firstProcess.create("account-a", file, destination("cancelled")))
             firstProcess.cancel(cancelled)
             firstProcess.release(cancelled, keep = true)
-            assertEquals(TransferStatus.Cancelled, restarted.recover("account-a").single().status)
+            assertTrue(restarted.recover("account-a").isEmpty())
             assertTrue(granted.isEmpty())
 
             val other = checkNotNull(firstProcess.create("account-a", file, destination("other-account")))
             firstProcess.release(other, keep = true)
             assertTrue(restarted.recover("account-b").isEmpty())
+            assertTrue(other.destination in granted)
+            assertEquals(other.id, restarted.recover("account-a").single().transfer.id)
+            restarted.release(other, keep = false)
             assertTrue(granted.isEmpty() && root.listFiles().orEmpty().isEmpty())
 
             allowPersist = false
             assertEquals(null, restarted.create("account-b", file, destination("unsupported")))
             assertTrue(granted.isEmpty() && root.listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun playbackYieldKeepsUserPausesAndBulkRetryOnlyRestartsFailures() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = Files.createTempDirectory(context.cacheDir.toPath(), "queue-policy-fixture-").toFile()
+        val name = "queue-policy-" + UUID.randomUUID()
+        val history = TransferHistory(context.getSharedPreferences(name, Context.MODE_PRIVATE))
+        history.authenticate("queue-fixture@example.invalid") {}
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val gateway = object : Gateway {
+            override fun call(operation: String, vararg args: Pair<String, Any?>): Any = when (operation) {
+                "init" -> true
+                "files", "tasks" -> JSONArray()
+                else -> error("Unexpected transfer fixture operation: $operation")
+            }
+
+            override fun transfer(operation: String, control: TransferControl, progress: TransferProgress,
+                vararg args: Pair<String, Any?>) {
+                val parameters = args.toMap()
+                val id = parameters.getValue("id") as String
+                calls.add(id)
+                if (id == "fail-once" && calls.count { it == id } == 1) throw CloudError("network", "Fixture error")
+                File(parameters.getValue("path") as String).writeText("data")
+            }
+        }
+        try {
+            launchFixtureActivity(MainActivity::class.java, Intent(context, MainActivity::class.java)).use { scenario ->
+                val model = scenario.onActivity { activity ->
+                    ViewModelProvider(activity, viewModelFactory {
+                        initializer { CloudModel(activity.application, gateway, transferHistory = history) }
+                    })["queue-policy-fixture", CloudModel::class.java].also { activity.showFixture(it) }
+                }
+                expect(scenario, "queue fixture signs in") { model.signedIn }
+                scenario.onActivity {
+                    val session = checkNotNull(model.transferSession())
+                    assertTrue(model.setPlaybackTransferYield(session, true))
+                    listOf("keep-paused", "fail-once", "success").forEach { id ->
+                        model.export(CloudFile(id, "$id.txt", false, bytes = 4), Uri.fromFile(File(directory, id)))
+                    }
+                    val paused = model.localTransfers.single { record -> record.title.startsWith("keep-paused") }
+                    val key = TransferKey(session.accountScope, TaskTab.Download, paused.id)
+                    assertEquals(TransferPauseReason.Playback, model.transferSnapshot(key, session)?.pauseReason)
+                    assertFalse(model.controlTransfer(key, session.copy(generation = "stale"), TransferAction.Pause))
+                    assertTrue(model.controlTransfer(key, session, TransferAction.Pause))
+                    assertEquals(TransferPauseReason.User, model.transferSnapshot(key, session)?.pauseReason)
+                    assertTrue(calls.isEmpty())
+                    assertTrue(model.setPlaybackTransferYield(session, false))
+                    model.export(CloudFile("priority", "priority.txt", false, bytes = 4), Uri.fromFile(File(directory, "priority")))
+                    model.prioritizeTransfer(model.localTransfers.single { record -> record.title.startsWith("priority") }.id)
+                }
+                expect(scenario, "one finished, one failed and user pause retained") {
+                    model.localTransfers.count { it.status == TransferStatus.Failed } == 1 &&
+                        model.localTransfers.count { it.status == TransferStatus.Completed } == 2
+                }
+                scenario.onActivity { model.retryFailedDownloads(checkNotNull(model.transferSession())) }
+                expect(scenario, "only failed transfer is retried") {
+                    model.localTransfers.count { it.status == TransferStatus.Completed } == 3
+                }
+                assertEquals(listOf("fail-once", "priority", "success", "fail-once"), calls)
+                assertFalse(File(directory, "keep-paused").exists())
+            }
+        } finally {
+            context.deleteSharedPreferences(name)
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun spacePreflightCountsSharedStorageOnceAndLeavesUnknownDestinationOpen() {
+        val stage = DownloadVolume(1, 100)
+        val destination = DownloadVolume(2, 100)
+        assertFalse(DownloadSpace(stage, destination, stagingPeak = 40, targetBytes = 70).insufficient)
+        assertTrue(DownloadSpace(stage, DownloadVolume(1, 100), stagingPeak = 40, targetBytes = 70).insufficient)
+        assertTrue(DownloadSpace(stage, null, stagingPeak = 101, targetBytes = null).insufficient)
+        assertFalse(DownloadSpace(stage, null, stagingPeak = 60, targetBytes = null).insufficient)
+        assertEquals(Long.MAX_VALUE, DownloadSpace(stage, stage, Long.MAX_VALUE, 19).sharedPeak)
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val primary = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+        val plan = DownloadStorage(context).check(listOf(CloudFile("f", "video.mp4", false, bytes = 1)), primary, tree = true)
+        assertTrue("Emulated primary storage shares the staging disk", plan.sharedVolume)
+    }
+
+    @Test
+    fun treeCheckpointKeepsConfirmedUrisAcrossAccountSwitchAndGrantLoss() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "durable-tree-fixture-").toFile()
+        val uri = Uri.parse("content://fixture.documents/tree/root")
+        val completedUri = Uri.parse("content://fixture.documents/tree/root/document/result")
+        val workingUri = Uri.parse("content://fixture.documents/tree/root/document/working")
+        var permission = 0
+        val access = object : DownloadWriteGrants {
+            override fun isDocument(uri: Uri) = false
+            override fun isTree(uri: Uri) = uri.authority == "fixture.documents"
+            override fun hasWrite(uri: Uri) = permission and 2 != 0
+            override fun persisted(uri: Uri) = permission
+            override fun takeWrite(uri: Uri) { permission = permission or 2 }
+            override fun releaseWrite(uri: Uri) { permission = permission and 2.inv() }
+            override fun take(uri: Uri, flags: Int) { permission = permission or flags }
+            override fun release(uri: Uri, flags: Int) { permission = permission and flags.inv() }
+        }
+        val first = DurableDownloads(root, access)
+        val children = listOf(CloudFile("complete", "same.txt", false, bytes = 8), CloudFile("working", "same.txt", false, bytes = 9))
+        val record = checkNotNull(first.create("legacy-a", children, uri, tree = true))
+        try {
+            val checkpoint = TreeDownloadJournal(File(first.staging(record), "items"))
+            val completed = checkpoint.item("root", 0)
+            val working = checkpoint.item("root", 1)
+            checkpoint.write(completed, TreeDownloadJournal.Entry(TreeDownloadJournal.Phase.Completed, completedUri, 8, "complete"))
+            checkpoint.write(working, TreeDownloadJournal.Entry(TreeDownloadJournal.Phase.Writing, workingUri, 4, "working"))
+            File(checkpoint.stage(working).parentFile, "data.part").writeText("part")
+            first.release(record, keep = true)
+
+            val restarted = DurableDownloads(root, access)
+            assertTrue(restarted.recover("account-b").isEmpty())
+            assertEquals(3, permission)
+            permission = 0
+            val paused = restarted.recover("account-a", verifiedLegacyOwner = "legacy-a").single()
+            assertEquals(record.id, paused.transfer.id)
+            assertEquals(TransferPauseReason.AccessLost, paused.reason)
+            assertEquals(1, paused.completed)
+            assertEquals(4L, paused.bytes)
+            assertTrue(paused.writing)
+            assertEquals(listOf(TransferOutput("complete", completedUri, 8)), restarted.outputs("account-a", record.id))
+            assertTrue(restarted.outputs("account-b", record.id).isEmpty())
+            assertFalse(restarted.restoreAccess(paused.transfer, Uri.parse("content://fixture.documents/tree/elsewhere")))
+            assertTrue(restarted.restoreAccess(paused.transfer, uri))
+            assertEquals(workingUri, checkpoint.read(working)?.uri)
+
+            checkpoint.write(working, TreeDownloadJournal.Entry(TreeDownloadJournal.Phase.Creating))
+            restarted.release(paused.transfer, keep = true)
+            val unverified = first.recover("account-a").single()
+            assertEquals(TransferPauseReason.DestinationUnverified, unverified.reason)
+            assertEquals(1, unverified.completed)
+            first.cancel(unverified.transfer)
+            first.release(unverified.transfer, keep = false)
+            assertEquals(0, permission)
         } finally {
             root.deleteRecursively()
         }

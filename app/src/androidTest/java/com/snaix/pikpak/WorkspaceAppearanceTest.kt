@@ -176,7 +176,7 @@ class WorkspaceAppearanceTest {
         fun clickHeader() = check(drawer.findViewById<View>(R.id.nav_stars_header).performClick())
         val listener = ViewTreeObserver.OnPreDrawListener {
             val header = drawer.findViewById<View>(R.id.nav_stars_header)
-            val rotation = header?.findViewById<View>(R.id.drawer_stars_chevron)?.rotation?.let { abs(it) }
+            val rotation = header?.findViewById<View>(R.id.drawer_group_chevron)?.rotation?.let { abs(it) }
             val offset = header?.let(::footerOffset)
             if (header != null && rotation != null && offset != null) {
                 if (footerOffsets.lastOrNull() != offset) footerLastMoved = SystemClock.uptimeMillis()
