@@ -31,8 +31,12 @@ internal class LibraryMetadataRequests(
     private val metaTube = Semaphore(metaTubeParallelism)
     private val thePornDb = Semaphore(1)
     private val unavailable = mutableSetOf<LibraryMetadataProvider>()
-    val hasUnavailableProvider get() = unavailable.isNotEmpty()
-    fun isUnavailable(provider: LibraryMetadataProvider) = provider in unavailable
+    private var metaTubeFailures = 0
+    private var retryMetaTubeAt = 0L
+    private var hadTransientFailure = false
+    val hasUnavailableProvider get() = unavailable.isNotEmpty() || hadTransientFailure
+    fun isUnavailable(provider: LibraryMetadataProvider) = provider in unavailable ||
+        provider == LibraryMetadataProvider.MetaTube && android.os.SystemClock.elapsedRealtime() < retryMetaTubeAt
 
     suspend fun <T> read(provider: LibraryMetadataProvider, request: suspend () -> T): T? {
         val limit = when (provider) {
@@ -41,15 +45,25 @@ internal class LibraryMetadataRequests(
             LibraryMetadataProvider.ThePornDb -> thePornDb
             else -> return null
         }
-        if (provider in unavailable) return null
+        if (isUnavailable(provider)) return null
         return limit.withPermit {
-            if (!current() || provider in unavailable) return@withPermit null
+            if (!current() || isUnavailable(provider)) return@withPermit null
             try {
-                request()
+                request().also {
+                    if (provider == LibraryMetadataProvider.MetaTube) metaTubeFailures = 0
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                if (providerUnavailable(error)) unavailable.add(provider)
+                // A single upstream movie can fail while the rest of the self-hosted catalog works.
+                if (provider == LibraryMetadataProvider.MetaTube &&
+                    (error is IOException || error is MetaTubeFailure && error.status >= 500)) {
+                    hadTransientFailure = true
+                    if (++metaTubeFailures >= 3) {
+                        retryMetaTubeAt = android.os.SystemClock.elapsedRealtime() + 15_000L
+                        metaTubeFailures = 0
+                    }
+                } else if (providerUnavailable(error)) unavailable.add(provider)
                 null
             }
         }

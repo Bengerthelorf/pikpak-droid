@@ -15,6 +15,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryMetadataConcurrencyTest {
+    @Test fun oneBadMovieDoesNotDisableMetaTubeButCredentialsStillStopIt() = runBlocking {
+        val requests = LibraryMetadataRequests { true }
+        val provider = LibraryMetadataProvider.MetaTube
+        assertNull(requests.read<String>(provider) { throw MetaTubeFailure(500) })
+        assertFalse(requests.isUnavailable(provider))
+        assertEquals("next", requests.read(provider) { "next" })
+        assertNull(requests.read<String>(provider) { throw MetaTubeFailure(401) })
+        assertTrue(requests.isUnavailable(provider))
+        assertNull(requests.read<String>(provider) { error("must not retry credentials") })
+        assertEquals("fallback", requests.read(LibraryMetadataProvider.ThePornDb) { "fallback" })
+    }
+
     @Test fun cacheQueueRetainsFinishedItemsAndIgnoresReplacedRuns() = runBlocking(Dispatchers.Main.immediate) {
         val queue = LibraryCacheQueue(this)
         val old = queue.begin()

@@ -25,18 +25,7 @@ internal val libraryDetailSafeInsets = WindowInsetsCompat.Type.systemBars() or W
 internal class LibraryDetailLayout(context: Context, back: () -> Unit, more: (View) -> Unit) : FrameLayout(context) {
     private val scrim = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
         intArrayOf(0xb0000000.toInt(), 0x54000000, Color.TRANSPARENT))
-    private val loading = LoadingIndicator(context).apply {
-        indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-    }
-    private val loadingBadge = FrameLayout(context).apply {
-        visibility = GONE
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(0x9005080c.toInt())
-        }
-        addView(loading, LayoutParams(context.dp(20), context.dp(20), Gravity.CENTER))
-    }
+    private val loadingBadge = CornerStatusBadge(context).apply { visibility = GONE }
     private val header = FrameLayout(context).apply {
         id = R.id.library_detail_header
         background = scrim
@@ -93,7 +82,7 @@ internal class LibraryDetailLayout(context: Context, back: () -> Unit, more: (Vi
     }
 
     fun showLoading(message: CharSequence?) {
-        if (loading.contentDescription != message) loading.contentDescription = message
+        loadingBadge.contentDescription = message
         loadingBadge.showWhen(message != null)
     }
 
@@ -188,5 +177,31 @@ internal class LibraryDetailLayout(context: Context, back: () -> Unit, more: (Vi
             setOnClickListener { action(it) }
         }
         addView(button, LayoutParams(context.controlTouchSize, context.controlTouchSize, edge or Gravity.TOP))
+    }
+}
+
+/** Same size, contrast and SESL indicator for playback and account recovery. */
+internal class CornerStatusBadge(context: Context) : FrameLayout(context) {
+    private val spinner = LoadingIndicator(context).apply {
+        indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+    }
+    private val warning = android.widget.ImageView(context).apply {
+        setImageResource(R.drawable.ic_session_warning)
+        visibility = GONE
+    }
+
+    init {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x9005080c.toInt())
+        }
+        addView(spinner, LayoutParams(context.dp(20), context.dp(20), Gravity.CENTER))
+        addView(warning, LayoutParams(context.dp(24), context.dp(24), Gravity.CENTER))
+    }
+
+    fun failed(value: Boolean) {
+        spinner.showWhen(!value)
+        warning.showWhen(value)
     }
 }

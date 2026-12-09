@@ -76,7 +76,7 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
     private fun bind(launch: LibraryWindow) {
         val model = launch.model
         val fileId = checkNotNull(launch.route.libraryFileId)
-        fun snapshot() = Details(model.library?.takeIf { it.owner == launch.access.owner }, model.librarySeason,
+        fun snapshot() = Details((model.library ?: model.firstLibraryDetail)?.takeIf { it.owner == launch.access.owner }, model.librarySeason,
             model.libraryEpisodes, model.libraryFormat, model.libraryRichDetails,
             model.libraryRichLoading || model.libraryMatchLoading, model.libraryAdultCover,
             model.libraryAdultArtworkLoading, model.showThumbnails, model.loading, model.busy, model.loadError)

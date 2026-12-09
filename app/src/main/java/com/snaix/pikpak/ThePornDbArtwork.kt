@@ -5,8 +5,6 @@ import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 
 internal data class ThePornDbPoster(
     override val owner: String,
@@ -22,8 +20,8 @@ internal object ThePornDbArtwork {
 
     suspend fun load(context: Context, poster: ThePornDbPoster): Bitmap? = AdultArtwork.load(context, poster)
 
-    internal suspend fun download(poster: ThePornDbPoster): Bitmap? = runInterruptible(Dispatchers.IO) {
-        val source = thePornDbPosterUrl(poster.url) ?: return@runInterruptible null
+    internal fun download(poster: ThePornDbPoster): ByteArray? {
+        val source = thePornDbPosterUrl(poster.url) ?: return null
         val http = (URL(source).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = false
             useCaches = false
@@ -33,18 +31,18 @@ internal object ThePornDbArtwork {
         }
         try {
             if (http.responseCode != HttpURLConnection.HTTP_OK || http.contentLengthLong > MAX_BYTES ||
-                http.contentType?.startsWith("image/", ignoreCase = true) != true) return@runInterruptible null
+                http.contentType?.startsWith("image/", ignoreCase = true) != true) return null
             val output = ByteArrayOutputStream()
             http.inputStream.use { input ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 while (true) {
                     val size = input.read(buffer)
                     if (size < 0) break
-                    if (output.size() > MAX_BYTES - size) return@runInterruptible null
+                    if (output.size() > MAX_BYTES - size) return null
                     output.write(buffer, 0, size)
                 }
             }
-            decodeAdultPoster(output.toByteArray())
+            return output.toByteArray()
         } finally {
             http.disconnect()
         }

@@ -7,7 +7,7 @@
     <string name="metadata_tmdb_automatic_summary">Get artwork and descriptions for movies and shows.</string>
     <string name="metadata_cache_clear">Clear media metadata cache</string>
     <string name="metadata_cache_clear_question">Clear media metadata cache?</string>
-    <string name="metadata_cache_clear_summary">Clear this account’s library index, artwork and details. Folder settings, matches and connections are kept.</string>
+    <string name="metadata_cache_clear_summary">Library artwork is saved automatically as you browse. Clearing removes this account’s index, artwork and details. Folder settings, matches and connections are kept.</string>
     <string name="library_cache_ready">Media library cache ready</string>
     <string name="library_cache_directory_incomplete">Some folders are missing from the file tree. Update the directory cache, then try again.</string>
     <string name="metadata_cache_cleared">Media metadata cache cleared</string>
@@ -52,4 +52,6 @@
     <string name="metadata_metatube">MetaTube</string>
     <string name="metadata_matching_paused">Matching paused</string>
     <string name="metadata_adult_off">Adult metadata is off</string>
+    <string name="metadata_source_language">Metadata language</string>
+    <string name="metadata_source_original">As provided by the source</string>
 </resources>

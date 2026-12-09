@@ -53,8 +53,7 @@ internal fun metaTubeNumber(input: String): String? = normalizedNumberText(input
 internal fun metaTubeNumberInFilename(filename: String): String? =
     embeddedNumber.findAll(normalizedNumberText(filename)).map { it.value }.distinct().singleOrNull()
 
-internal fun LibraryWork.metaTubeNumber() = media.mapNotNull { metaTubeNumberInFilename(it.file.name) }
-    .distinct().singleOrNull()
+internal fun LibraryWork.metaTubeNumber(): String? = detectedNumber
 
 internal fun sameMetaTubeNumber(first: String, second: String): Boolean =
     first.replace("FC2-PPV-", "FC2-") == second.replace("FC2-PPV-", "FC2-")
@@ -222,10 +221,8 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
         return result.copy(automatic = false)
     }
 
-    suspend fun cover(movie: MetaTubeCandidate): Bitmap? = runInterruptible(Dispatchers.IO) {
-        val bytes = request(listOf("v1", "images", "primary", movie.provider, movie.id), null, 3 * 1024 * 1024, "image/*")
-        decodeAdultPoster(bytes)
-    }
+    fun coverBytes(movie: MetaTubeCandidate): ByteArray =
+        request(listOf("v1", "images", "primary", movie.provider, movie.id), null, 3 * 1024 * 1024, "image/*")
 
     private suspend fun json(path: List<String>, query: Pair<String, String>? = null): JSONObject =
         runInterruptible(Dispatchers.IO) { JSONObject(request(path, query, 512 * 1024, "application/json").decodeToString()) }
@@ -264,65 +261,46 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
 }
 
 internal class MetaTubeMatchStore(context: Context) {
-    private val directory = File(context.noBackupFilesDir, "metatube/matches")
-    private fun account(owner: String) = File(directory, digestKey(owner))
-    private fun file(owner: String, fileId: String) = File(account(owner), "${digestKey(fileId)}.json")
+    private val records = ProviderRecords(context,"metatube")
 
     fun read(owner: String, files: List<String>, endpoint: Uri): MetaTubeMatch? = synchronized(lock) {
         val server = digestKey(endpoint.toString())
-        files.firstNotNullOfOrNull { id -> readMatch(file(owner, id), server) }
+        files.firstNotNullOfOrNull { id -> records.get(owner,id)?.let { readMatch(it,server) } }
     }
 
     fun library(owner: String, fileIds: Sequence<String>, endpoint: Uri): Map<String, MetaTubeMatch> = synchronized(lock) {
         val server = digestKey(endpoint.toString())
-        libraryRecords(owner, fileIds) { readMatch(it, server) }
+        records.read(owner, fileIds) { readMatch(it, server) }
     }
 
     fun nsfwBindings(owner: String, fileIds: Sequence<String>): Map<String, LibraryNsfwBinding> = synchronized(lock) {
-        libraryRecords(owner, fileIds, ::readNsfwBinding)
+        records.read(owner, fileIds, ::readNsfwBinding)
     }
 
     fun nsfwBinding(owner: String, fileId: String): LibraryNsfwBinding? = synchronized(lock) {
-        readNsfwBinding(file(owner, fileId))
+        records.get(owner,fileId)?.let(::readNsfwBinding)
     }
 
-    private fun readNsfwBinding(path: File): LibraryNsfwBinding? {
-        val record = readRecord(path) ?: return null
+    private fun readNsfwBinding(record: JSONObject): LibraryNsfwBinding? {
         if (record.optString("server").isBlank() || record.optBoolean("skipAutomatic")) return null
         return MetaTubeCandidate.from(record)?.let { LibraryNsfwBinding(it.number, record.optBoolean("automatic")) }
     }
 
-    private fun <T> libraryRecords(owner: String, fileIds: Sequence<String>, read: (File) -> T?): Map<String, T> {
-        val stored = account(owner).list()?.toHashSet().orEmpty()
-        if (stored.isEmpty()) return emptyMap()
-        return buildMap {
-            for (id in fileIds) {
-                val path = file(owner, id)
-                if (path.name !in stored && path.name + ".bak" !in stored) continue
-                read(path)?.let { put(id, it) }
-            }
-        }
-    }
-
-    private fun readMatch(path: File, server: String): MetaTubeMatch? = readRecord(path, server)?.let(MetaTubeMatch::from)
-
-    private fun readRecord(path: File, server: String? = null): JSONObject? {
-        val json = runCatching { JSONObject(AtomicFile(path).readFully().decodeToString()) }.getOrNull()
-        return json?.takeIf { server == null || it.optString("server") == server }
-    }
+    private fun readMatch(record: JSONObject, server: String) =
+        record.takeIf { it.optString("server") == server }?.let(MetaTubeMatch::from)
 
     fun bind(owner: String, fileId: String, endpoint: Uri, value: MetaTubeMatch,
         epoch: Int = MetaTubeConfigStore.revision.value,
     ): Boolean = synchronized(lock) {
         if (epoch != MetaTubeConfigStore.revision.value) return@synchronized false
-        writeAtomic(file(owner, fileId), value.json().put("server", digestKey(endpoint.toString())))
+        records.put(owner, fileId, value.json().put("server", digestKey(endpoint.toString())))
         true
     }
 
     fun allowsAutomatic(owner: String, files: List<String>, endpoint: Uri, number: String): Boolean = synchronized(lock) {
         val server = digestKey(endpoint.toString())
         files.none { id ->
-            readRecord(file(owner, id), server)?.let { record ->
+            records.get(owner,id)?.takeIf { it.optString("server") == server }?.let { record ->
                 record.optBoolean("skipAutomatic") || MetaTubeMatch.from(record)?.let {
                     !it.automatic || sameMetaTubeNumber(it.movie.number, number)
                 } == true
@@ -340,22 +318,19 @@ internal class MetaTubeMatchStore(context: Context) {
     fun unbind(owner: String, files: List<String>, endpoint: Uri, epoch: Int = MetaTubeConfigStore.revision.value): Boolean = synchronized(lock) {
         if (epoch != MetaTubeConfigStore.revision.value) return@synchronized false
         val server = digestKey(endpoint.toString())
-        files.forEach { writeAtomic(file(owner, it), JSONObject().put("server", server).put("skipAutomatic", true)) }
+        files.forEach { records.put(owner, it, JSONObject().put("server", server).put("skipAutomatic", true)) }
         true
     }
 
     fun clearCache(owner: String) = synchronized(lock) {
         try {
-            val folder = account(owner)
-            val names = folder.list() ?: if (folder.exists()) error("Unable to read MetaTube cache") else return@synchronized
-            for (name in names.mapNotNull {
-                it.removeSuffix(".bak").takeIf { base -> base.endsWith(".json") }
-            }.distinct()) {
-                val path = File(folder, name)
-                val json = readRecord(path) ?: continue
-                if (json.optBoolean("skipAutomatic") || MetaTubeCandidate.from(json) == null) continue
-                for (key in listOf("summary", "release_date", "runtime", "maker", "actors", "genres")) json.remove(key)
-                writeAtomic(path, json.put("needsDetails", true))
+            records.rows(owner).edit {
+                for ((id,body) in texts("match")) {
+                    val json = JSONObject(body)
+                    if (json.optBoolean("skipAutomatic") || MetaTubeCandidate.from(json) == null) continue
+                    for (key in listOf("summary", "release_date", "runtime", "maker", "actors", "genres")) json.remove(key)
+                    put("match",id,json.put("needsDetails",true))
+                }
             }
         } finally {
             MetaTubeArtwork.clear()
@@ -371,15 +346,15 @@ internal class MetaTubeMatchStore(context: Context) {
             refreshed.movie.id != existing.movie.id || !sameMetaTubeNumber(refreshed.movie.number, existing.movie.number)
         ) return@synchronized false
         val server = digestKey(endpoint.toString())
-        val bound = files.filter { readMatch(file(owner, it), server) == existing }
+        val bound = files.filter { records.get(owner,it)?.let { row -> readMatch(row,server) } == existing }
         bound.forEach { id ->
-            writeAtomic(file(owner, id), refreshed.copy(automatic = existing.automatic, needsDetails = false).json().put("server", server))
+            records.put(owner, id, refreshed.copy(automatic = existing.automatic, needsDetails = false).json().put("server", server))
         }
         bound.isNotEmpty()
     }
 
     fun forget(owner: String) = synchronized(lock) {
-        account(owner).deleteRecursively()
+        records.forget(owner)
     }
 
     private companion object { val lock = Any() }

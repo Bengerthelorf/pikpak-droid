@@ -5,4 +5,6 @@
     <string name="account_active">%1$s（当前）</string>
     <string name="model_account_switching">正在切换账号…</string>
     <string name="account_sign_in_again">此账号的会话已失效。请选择「添加账号」重新登录。</string>
+    <string name="session_restoring">正在恢复登录</string>
+    <string name="session_sign_in_action">需要重新登录，点按进入登录页面</string>
 </resources>

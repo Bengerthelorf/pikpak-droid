@@ -45,6 +45,11 @@ internal object AdultArtwork {
         images.evictAll()
     }
 
+    private suspend fun loadCover(context: Context, poster: AdultPoster, key: String, fetch: () -> ByteArray?) =
+        kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            LibraryArtworkStore(context.applicationContext, poster.owner).load(key, ::decodeAdultPoster, fetch)
+        }
+
     fun current(context: Context, poster: AdultPoster): Boolean {
         val configuration = when (poster) {
             is MetaTubePoster -> MetaTubeConfigStore.revision.value
@@ -72,9 +77,14 @@ internal object AdultArtwork {
                     val connection = withContext(Dispatchers.IO) { MetaTubeConfigStore(context.applicationContext).readActive() }
                         ?: return@withPermit null
                     if (!current()) return@withPermit null
-                    MetaTubeClient(connection).cover(poster.movie)
+                    val movie = poster.movie
+                    loadCover(context, poster, "metatube/${connection.endpoint}/${movie.provider}/${movie.id}") {
+                        MetaTubeClient(connection).coverBytes(movie)
+                    }
                 }
-                is ThePornDbPoster -> ThePornDbArtwork.download(poster)
+                is ThePornDbPoster -> loadCover(context, poster, "theporndb/${poster.id}/${poster.url}") {
+                    ThePornDbArtwork.download(poster)
+                }
             }
         } ?: return null
         return synchronized(images) {

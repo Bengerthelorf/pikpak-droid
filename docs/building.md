@@ -8,7 +8,7 @@
 ./gradlew :app:assembleDebug
 ```
 
-默认 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。仓库内附带的 ARM64 核心版本和 SHA-256 记录在[核心清单](../core/bundled/manifest.json)中。内置 pikpaktui Core 0.0.69，支持云端播放记录、画质元数据和传输进度。[Core 0.0.69 发布说明](https://github.com/Bengerthelorf/pikpaktui/releases/tag/v0.0.69)
+默认 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。仓库内附带的 ARM64 核心版本和 SHA-256 记录在[核心清单](../core/bundled/manifest.json)中。当前内置 Core 基于 0.0.69，另含[影视库文件树批量读取与增量同步](library-index.md)。清单记录的是本次构建的本地提交。要从公开源码还原同一份 Android 核心代码，请检出 [pikpaktui 1be21d9](https://github.com/Bengerthelorf/pikpaktui/commit/1be21d94d0271bc211a3c50486488cd498f099aa)，在其根目录用 `git apply` 应用[源码差异](../core/bundled/media-index-source.patch)。该公开提交还包含额外的测试和文档，不影响核心编译。
 
 主题、控件复用和交互约定见[界面规范](design.md)。
 

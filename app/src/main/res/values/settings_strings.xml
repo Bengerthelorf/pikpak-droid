@@ -3,7 +3,6 @@
     <string name="settings_data_integration_category">Data and integrations</string>
     <string name="settings_privacy_notifications_category">Privacy and notifications</string>
     <string name="settings_library_display_category">Media library display</string>
-    <string name="settings_widget_pin_summary">Add the Continue Watching widget to your home screen</string>
     <string name="settings_widget_pin_hint">Add Continue Watching from your home screen’s widget picker.</string>
     <string name="settings_storage_backup_category">Storage and backup</string>
     <string name="settings_display">Display and language</string>

@@ -84,7 +84,8 @@ internal fun LibraryPresentation.collectionWorks(
         LibraryCollection.Unwatched -> LibraryWatchCondition.Unwatched
         else -> custom?.watch ?: LibraryWatchCondition.Any
     }
-    val filtered = works.mapNotNull { work ->
+    val filtered = if (category == LibraryCategory.All && color == null && custom == null &&
+        after == null && watch == LibraryWatchCondition.Any) works else works.mapNotNull { work ->
         val kind = categoryOf(work)
         if (!category.matches(kind) || (custom != null && !custom.category.matches(kind))) return@mapNotNull null
         val files = work.media.filter { media ->
@@ -95,7 +96,11 @@ internal fun LibraryPresentation.collectionWorks(
                 (after == null || created != null && !created.isBefore(after) && !created.isAfter(now)) &&
                 (watch == LibraryWatchCondition.Any || watchStatus(id) == watch)
         }
-        work.copy(media = files).takeIf { files.isNotEmpty() }
+        when (files.size) {
+            0 -> null
+            work.media.size -> work
+            else -> work.copy(media = files)
+        }
     }
     if (randomSeed != null) return filtered.map { work ->
         val file = work.media.first().file.id

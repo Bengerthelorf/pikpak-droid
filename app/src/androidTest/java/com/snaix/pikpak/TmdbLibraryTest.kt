@@ -705,10 +705,10 @@ class TmdbLibraryTest {
             assertTrue(store.library("two", "en-US").links.isEmpty())
             now += 31L * 24 * 60 * 60 * 1000
             assertEquals(match.identity, store.library("one", "en-US").links["stable"])
-            assertTrue(store.library("one", "en-US").works.isEmpty())
+            assertEquals(match.id, store.library("one", "en-US").works["stable"]?.id)
             assertTrue(store.refresh("one", "zh-TW", match.copy(title = "鐵巨人"), epoch))
             assertEquals("鐵巨人", store.library("one", "zh-TW").works["stable"]?.title)
-            assertTrue(store.library("one", "en-US").works.isEmpty())
+            assertEquals(match.id, store.library("one", "en-US").works["stable"]?.id)
             store.clear()
             assertFalse(store.hasToken())
             assertTrue(store.library("one", "en-US").links.isEmpty())

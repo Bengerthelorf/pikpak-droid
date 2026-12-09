@@ -65,43 +65,54 @@ internal class ScreenBindings(context: Context) {
 
     private fun file(owner: String) = AtomicFile(File(directory, "${digestKey("screen-bindings", owner)}.json"))
 
-    fun read(owner: String): Map<String, ScreenBinding> = synchronized(lock) {
+    private val db = LibraryDatabase.get(context)
+    private fun rows(owner: String) = db.records(owner,"bindings") { rows ->
         val source = try {
             JSONObject(file(owner).readFully().decodeToString())
         } catch (_: FileNotFoundException) {
-            return@synchronized emptyMap()
+            return@records emptyList()
         }
         check(source.getInt("version") == 1 && source.getString("owner") == owner)
         val values = source.getJSONObject("bindings")
-        values.keys().asSequence().associateWith { id ->
+        for (id in values.keys()) {
             val value = values.getJSONObject(id)
-            val part = ScreenPart(ScreenKind.valueOf(value.getString("kind")), value.number("season"),
-                value.number("episode"), value.number("last"))
-            ScreenBinding(value.getString("title"), value.number("year"), part, value.getString("partition"))
+            decode(value)
+            rows.put("manual",id,value)
         }
+        listOf(file(owner).baseFile)
+    }
+
+    private fun decode(value: JSONObject): ScreenBinding {
+        val part = ScreenPart(ScreenKind.valueOf(value.getString("kind")),value.number("season"),
+            value.number("episode"),value.number("last"))
+        return ScreenBinding(value.getString("title"),value.number("year"),part,value.getString("partition"))
+    }
+
+    fun read(owner: String): Map<String,ScreenBinding> = synchronized(lock) {
+        rows(owner).cached("manual",::decode)
     }
 
     fun update(owner: String, edits: Map<String, ScreenChange>): Boolean = synchronized(lock) {
         val existing = read(owner)
-        if (edits.any { (id, edit) -> existing[id] != edit.expected }) return@synchronized false
-        val result = existing.toMutableMap()
-        for ((id, edit) in edits) {
-            val next = edit.binding
-            if (next == null) result.remove(id) else result[id] = next
+        if (edits.any { (id,edit) -> existing[id] != edit.expected }) return@synchronized false
+        rows(owner).edit {
+            for ((id,edit) in edits) {
+                val binding = edit.binding
+                if (binding == existing[id]) continue
+                if (binding == null) remove("manual",id)
+                else put("manual",id,JSONObject().put("title",binding.title).put("year",binding.year)
+                    .put("partition",binding.partition).put("kind",binding.part.kind.name)
+                    .put("season",binding.part.season).put("episode",binding.part.episode)
+                    .put("last",binding.part.lastEpisode))
+            }
         }
-        if (result == existing) return@synchronized true
-        val entries = JSONObject()
-        result.forEach { (id, binding) ->
-            entries.put(id, JSONObject().put("title", binding.title).put("year", binding.year)
-                .put("partition", binding.partition).put("kind", binding.part.kind.name)
-                .put("season", binding.part.season).put("episode", binding.part.episode)
-                .put("last", binding.part.lastEpisode))
-        }
-        writeAtomic(file(owner).baseFile, JSONObject().put("version", 1).put("owner", owner).put("bindings", entries))
         true
     }
 
-    fun clear(owner: String) = synchronized(lock) { file(owner).delete() }
+    fun clear(owner: String) = synchronized(lock) {
+        file(owner).delete()
+        db.clear("bindings",owner)
+    }
 
     companion object {
         private val lock = Any()

@@ -1,6 +1,8 @@
 <resources>
     <string name="widget_sections_title">Continue Watching widget</string>
-    <string name="widget_sections_summary">Show titles, artwork and playback progress in the Continue Watching widget.</string>
+    <string name="widget_sections_summary">Resume from your home screen. Resize from 4×2 to 4×4 to see more titles.</string>
+    <string name="widget_sample_title">Beyond the Lake</string>
+    <string name="widget_sample_episode">Sample · S1 E3</string>
     <string name="widget_no_resume">Nothing to continue watching</string>
     <string name="widget_resume_title">Resume %1$s</string>
     <string name="widget_open_app">Open PikPak Droid</string>

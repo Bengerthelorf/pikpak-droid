@@ -80,6 +80,9 @@ internal class LibraryCacheQueue(private val scope: CoroutineScope) {
         }
 
         @MainThread
+        fun outcome(id: String) = items[id]?.outcome
+
+        @MainThread
         fun complete(id: String, outcome: LibraryCacheOutcome) {
             val entry = items[id]?.takeIf { it.state != LibraryCacheItemState.Completed } ?: return
             replace(entry.copy(state = LibraryCacheItemState.Completed, outcome = outcome))

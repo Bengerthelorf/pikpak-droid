@@ -5,4 +5,6 @@
     <string name="account_active">%1$s（目前）</string>
     <string name="model_account_switching">正在切換帳號…</string>
     <string name="account_sign_in_again">此帳號的工作階段已失效。請選擇「新增帳號」重新登入。</string>
+    <string name="session_restoring">正在恢復登入</string>
+    <string name="session_sign_in_action">需要重新登入，輕觸進入登入頁面</string>
 </resources>

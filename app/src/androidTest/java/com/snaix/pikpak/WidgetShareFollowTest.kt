@@ -32,6 +32,37 @@ import java.io.File
 import java.util.UUID
 
 class WidgetShareFollowTest {
+    @Test fun launcherPreviewShowsAnExampleWithoutAnAccount() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val app = runner.targetContext
+        val export = InstrumentationRegistry.getArguments().getString("exportWidgetPreview") == "yes"
+        for (language in listOf("en", "zh-Hans", "zh-Hant")) {
+            val config = android.content.res.Configuration(app.resources.configuration).apply {
+                setLocale(java.util.Locale.forLanguageTag(language))
+                fontScale = 1f
+            }
+            val context = app.createConfigurationContext(config)
+            runner.runOnMainSync {
+                val view = WorkspaceWidget.preview(context).apply(context, FrameLayout(context))
+                fun pixels(dp: Int) = (dp * context.resources.displayMetrics.density).toInt()
+                fun exact(dp: Int) = View.MeasureSpec.makeMeasureSpec(pixels(dp), View.MeasureSpec.EXACTLY)
+                view.measure(exact(320), exact(216))
+                view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+                assertTrue(view.findViewById<TextView>(R.id.widget_title).text.isNotBlank())
+                assertTrue(view.findViewById<ImageView>(R.id.widget_artwork).drawable != null)
+                assertTrue(view.findViewById<android.widget.ProgressBar>(R.id.widget_progress).progress in 1..999)
+                if (export) {
+                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                    view.draw(android.graphics.Canvas(bitmap))
+                    java.io.File(app.cacheDir, "preview-$language.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bitmap.recycle()
+                }
+            }
+        }
+    }
+
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val source = ShareInput("https://mypikpak.com/s/fixture-share/fixture-anchor", "fixture-only-passcode")
     private val path = listOf(Folder("first-folder", "Initial folder"))

@@ -1,9 +1,9 @@
 {
   "source": "https://github.com/Bengerthelorf/pikpaktui",
-  "build": "github-release",
-  "revision": "92fb67aac9a86e72b8ba0a27cccafe049facdfd0",
+  "build": "local-source",
+  "revision": "a410d8ef04e9a2047c4ff261a246a83813f73f2d",
   "version": "0.0.69",
   "abi": "arm64-v8a",
   "api": 1,
-  "sha256": "dd26350d7f9686634c0db6ee9a5b3ed33ef367d33315a1b0306fa2fc67aeeb2d"
+  "sha256": "8e5dec26b1e27ac97adb8677d2cefc4da117500364c143ede2f2f91cb07cf3b5"
 }

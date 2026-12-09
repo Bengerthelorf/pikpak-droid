@@ -190,6 +190,9 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
 
     private fun discard(view: View) {
         removeView(view)
+        // A retained page can be reattached without another animation (drawer navigation).
+        // Its final pop offset would otherwise leave the entire list outside the viewport.
+        view.translationX = 0f
         if (view is RecyclerView && !retainOnDetach(view)) view.adapter = null
     }
 

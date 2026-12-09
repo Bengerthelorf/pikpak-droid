@@ -110,7 +110,8 @@ class ScreenCatalogTest {
             assertEquals(listOf("a", "b"), initial.versions(a).map { it.file.id })
             assertTrue(initial.candidates(checkNotNull(initial.item("e"))).any { it.file.id == "a" })
             assertNull(initial.item("e")?.binding)
-            assertNull(initial.item("f")?.binding)
+            assertEquals(ScreenPart(ScreenKind.Collection,2,1,6),initial.item("f")?.binding?.part)
+            assertEquals(listOf("f"),initial.versions(checkNotNull(initial.item("f"))).map { it.file.id })
 
             val store = ScreenBindings(fixture)
             assertTrue(store.update("owner-a", mapOf("a" to ScreenChange(null, key), "e" to ScreenChange(null, key))))

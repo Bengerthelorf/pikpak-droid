@@ -45,6 +45,7 @@ class DroidApplication : Application() {
         val name = if (Build.VERSION.SDK_INT >= 28) getProcessName()
             else File("/proc/self/cmdline").inputStream().bufferedReader().use { it.readLine()?.substringBefore('\u0000') }
         if (name != "$packageName:core_probe") CoreRuntime.start(this)
+        if (name == packageName) WorkspaceWidget.publishPreview(this)
     }
 }
 

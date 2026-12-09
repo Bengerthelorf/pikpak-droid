@@ -72,7 +72,9 @@ internal class WidgetLibrary(private val context: Context) {
         val matches = if (tmdb.hasToken()) {
             runCatching { tmdb.library(owner, tmdbMetadataLanguage(context)) }.getOrNull()
         } else null
-        val works = saved?.works(bindings, matches?.links.orEmpty()).orEmpty()
+        val works = saved?.let { account ->
+            LibraryDatabase.get(context).grouping.resolve(owner, account, bindings, matches?.links.orEmpty())
+        }.orEmpty()
         val candidateIds = candidates.mapTo(mutableSetOf()) { it.file.id }
         val relevantIds = candidateIds + works.asSequence().filter { work -> work.media.any { it.file.id in candidateIds } }
             .flatMap { it.media.asSequence() }.map { it.file.id }
@@ -141,7 +143,7 @@ internal class WidgetLibrary(private val context: Context) {
         if (lastAttempt != null && now - lastAttempt < 60_000) return card
         posterAttempts.put(poster, now)
         return try {
-            val image = TmdbArtwork.load(poster, if (featured) 256 else 128)?.first ?: return card
+            val image = TmdbArtwork.load(context, poster, if (featured) 256 else 128)?.first ?: return card
             card.copy(artwork = image.widgetSize(featured))
         } catch (cancellation: CancellationException) {
             posterAttempts.remove(poster)

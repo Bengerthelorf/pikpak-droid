@@ -196,14 +196,17 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         addPreference(Preference(context).apply {
             key = "pin_continue_watching_widget"
             setTitle(R.string.widget_sections_title)
-            setSummary(R.string.settings_widget_pin_summary)
+            setSummary(R.string.widget_sections_summary)
             isPersistent = false
             icon = context.icon(Symbol.Play, context.accentColor())
             setOnPreferenceClickListener {
                 val manager = AppWidgetManager.getInstance(context)
                 val provider = ComponentName(context, WorkspaceWidgetProvider::class.java)
                 val requested = try {
-                    manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(provider, null, null)
+                    manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(provider,
+                        android.os.Bundle().apply {
+                            putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, WorkspaceWidget.preview(context))
+                        }, null)
                 } catch (_: IllegalStateException) {
                     false
                 }

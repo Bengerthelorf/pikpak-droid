@@ -82,6 +82,22 @@ internal object WorkspaceWidget {
     private const val MIN_WIDTH = 216f
     private const val SAMSUNG_ROWS = "semAppWidgetRowSpan"
 
+    fun preview(context: Context) = RemoteViews(context.packageName, R.layout.workspace_widget_preview)
+
+    fun publishPreview(context: Context) {
+        if (Build.VERSION.SDK_INT < 35) return
+        scope.launch(Dispatchers.IO) {
+            // Static XML and the bundled bitmap remain available if the host declines the preview.
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                val provider = ComponentName(context, WorkspaceWidgetProvider::class.java)
+                val home = android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
+                val info = manager.installedProviders.firstOrNull { it.provider == provider } ?: return@launch
+                if (info.generatedPreviewCategories and home == 0) manager.setWidgetPreview(provider, home, preview(context))
+            }
+        }
+    }
+
     fun refresh(context: Context, screenOff: Boolean = false) {
         val app = context.applicationContext as? DroidApplication ?: return
         val manager = AppWidgetManager.getInstance(app)

@@ -41,7 +41,7 @@ internal object TmdbArtwork {
         }.maxByOrNull { (key, _) -> key.second }?.value
     }
 
-    suspend fun load(poster: TmdbPoster, width: Int): Pair<Bitmap, Boolean>? {
+    suspend fun load(context: Context, poster: TmdbPoster, width: Int): Pair<Bitmap, Boolean>? {
         val path = tmdbImagePath(poster.path) ?: return null
         val size = poster.type.widths.firstOrNull { it >= width } ?: poster.type.widths.last()
         val key = poster to size
@@ -50,11 +50,13 @@ internal object TmdbArtwork {
             generation
         }
         val result = runInterruptible(dispatcher) {
-            val bytes = poster.client.artwork(path, size, poster.type)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth !in 1..1280 || bounds.outHeight !in 1..1536) return@runInterruptible null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val disk = LibraryArtworkStore(context.applicationContext, poster.owner)
+            disk.load("tmdb/$size/$path", decode = { bytes ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth in 1..1280 && bounds.outHeight in 1..1536)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+            }) { poster.client.artwork(path, size, poster.type) }
         } ?: return null
         return synchronized(images) {
             if (generation != epoch) null else result.also { images.put(key, it) } to true
@@ -146,7 +148,7 @@ internal class TmdbPosterView(context: Context, private val scope: CoroutineScop
         request = scope.launch {
             for (poster in expected) {
                 val (bitmap, fresh) = try {
-                    TmdbArtwork.load(poster, width)
+                    TmdbArtwork.load(context, poster, width)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {

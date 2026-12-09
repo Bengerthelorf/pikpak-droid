@@ -7,7 +7,7 @@
     <string name="metadata_tmdb_automatic_summary">為電影和影集取得海報及簡介。</string>
     <string name="metadata_cache_clear">清除影視資料快取</string>
     <string name="metadata_cache_clear_question">清除影視資料快取？</string>
-    <string name="metadata_cache_clear_summary">清除目前帳號的影視庫索引、海報與詳細資料快取。目錄設定、配對和連線設定會保留。</string>
+    <string name="metadata_cache_clear_summary">影視圖片會在瀏覽時自動儲存。清除後會移除目前帳號的影視庫索引、圖片和詳細資料，保留目錄設定、配對和連線設定。</string>
     <string name="library_cache_ready">影視庫快取已就緒</string>
     <string name="library_cache_directory_incomplete">檔案樹缺少部分目錄。請先更新目錄快取，再試一次。</string>
     <string name="metadata_cache_cleared">已清除影視資料快取</string>
@@ -52,4 +52,6 @@
     <string name="metadata_metatube">MetaTube</string>
     <string name="metadata_matching_paused">已暫停配對</string>
     <string name="metadata_adult_off">成人影片資料已關閉</string>
+    <string name="metadata_source_language">資料語言</string>
+    <string name="metadata_source_original">使用來源提供的原文</string>
 </resources>

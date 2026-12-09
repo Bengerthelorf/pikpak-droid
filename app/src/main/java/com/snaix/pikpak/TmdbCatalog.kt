@@ -75,7 +75,7 @@ internal data class TmdbWork(
     val score: Double? = null,
 ) {
     val identity get() = TmdbIdentity(kind, id)
-    val needsDetails get() = !detailsLoaded || genres == null || (!artworkChecked && (poster == null || backdrop == null))
+    val needsDetails get() = System.currentTimeMillis() - savedAt > 30L * 86_400_000 || !detailsLoaded || genres == null || (!artworkChecked && (poster == null || backdrop == null))
 
     fun json() = JSONObject().put("id", id).put("kind", kind.name).put("title", title)
         .put("year", year).put("overview", overview).put("poster", poster).put("saved", savedAt)
@@ -483,8 +483,21 @@ internal class TmdbCatalog(
     private val defaults = TmdbCredentialDefaults(directory, packagedToken)
     @Volatile private var sourceSnapshot: Pair<Int, TmdbCredentialSource>? = null
     private val alias = "${context.packageName}.tmdb.${digestKey(directory.absolutePath)}"
-    private fun file(owner: String, section: String) =
-        AtomicFile(File(directory, "${digestKey("tmdb", owner)}-$section.json"))
+    private val db = LibraryDatabase.get(context)
+    private fun rows(owner: String) = db.records(owner,"tmdb") { rows ->
+        val prefix = digestKey("tmdb",owner) + "-"
+        directory.legacyRecords().filter { it.name.startsWith(prefix) }.onEach { file ->
+            val section = file.nameWithoutExtension.removePrefix(prefix)
+            val entries = file.legacyObject()
+            for (id in entries.keys()) {
+                val body = entries.getJSONObject(id)
+                rows.put(section,id,body,if (section == "links") TmdbIdentity.from(body).key else null)
+                if (section.startsWith("rich-")) body.optJSONObject("document")?.let {
+                    rows.indexCredits(section.removePrefix("rich-"),id,it)
+                }
+            }
+        }
+    }
 
     val hasApplicationToken get() = defaults.available
     val applicationTokenEnabled get() = synchronized(lock) { defaults.enabled }
@@ -550,68 +563,78 @@ internal class TmdbCatalog(
         }
     }
 
-    fun library(owner: String, language: String): TmdbLibraryCache = synchronized(lock) {
-        val records = readLinks(owner)
+    fun library(owner: String, language: String, files: Set<String>? = null): TmdbLibraryCache = synchronized(lock) {
+        val records = readLinks(owner, files)
         val links = records.mapValues { it.value.identity }
-        val works = readCache(owner, language)
+        val keys = files?.let { links.values.map { it.key }.distinct() }
+        fun <T : Any> read(section: String, decode: (JSONObject) -> T): Map<String, T> =
+            if (keys == null) rows(owner).cached(section, decode)
+            else rows(owner).texts(section, keys).mapValues { decode(JSONObject(it.value)) }
+        val works = read(language, TmdbWork::from)
         TmdbLibraryCache(links, links.mapNotNull { (id, reference) ->
             works[reference.key]?.let { id to it }
-        }.toMap(), read(file(owner, "artwork"), TmdbWorkArtwork::from), records.filterValues { !it.automatic }.keys,
+        }.toMap(), read("artwork", TmdbWorkArtwork::from), records.filterValues { !it.automatic }.keys,
             records.filterValues(TmdbLink::checkedSeries).keys)
     }
 
     fun artwork(owner: String, identity: TmdbIdentity, choice: TmdbWorkArtwork, epoch: Int): Boolean = synchronized(lock) {
-        if (revision.value != epoch || readLinks(owner).values.none { it.identity == identity }) return@synchronized false
-        val cache = file(owner, "artwork")
-        val records = read(cache, TmdbWorkArtwork::from).toMutableMap()
-        if (choice == TmdbWorkArtwork()) records.remove(identity.key) else records[identity.key] = choice
-        write(cache, records.mapValues { it.value.json() })
+        if (revision.value != epoch || !rows(owner).hasTarget("links",identity.key)) return@synchronized false
+        if (choice == TmdbWorkArtwork()) rows(owner).remove("artwork",identity.key)
+        else rows(owner).put("artwork",identity.key,choice.json())
         true
     }
 
     fun document(owner: String, language: String, key: String, epoch: Int): JSONObject? = synchronized(lock) {
         if (revision.value != epoch) return@synchronized null
-        readDocuments(owner, language)[key]?.optJSONObject("document")
+        rows(owner).get("rich-$language",key)?.optJSONObject("document")
     }
+
+    fun documentFresh(owner: String, language: String, key: String): Boolean =
+        (rows(owner).get("rich-$language",key)?.optLong("saved") ?: 0L) >= now() - 7L * 86_400_000
 
     fun saveDocument(owner: String, language: String, key: String, value: JSONObject, epoch: Int) = synchronized(lock) {
         if (revision.value != epoch || value.toString().length > 256_000) return@synchronized
-        val records = readDocuments(owner, language) + (key to JSONObject().put("saved", now()).put("document", value))
-        write(file(owner, "rich-$language"), records.entries.sortedByDescending { it.value.optLong("saved") }
-            .take(18).associate { it.key to it.value })
-    }
-
-    private fun readDocuments(owner: String, language: String): Map<String, JSONObject> {
-        val expiry = now() - 7L * 24 * 60 * 60 * 1000
-        return read(file(owner, "rich-$language")) { it.takeIf { entry -> entry.optLong("saved") >= expiry } }
-    }
-
-    private fun readLinks(owner: String): Map<String, TmdbLink> =
-        read(file(owner, "links")) { json ->
-            TmdbIdentity.from(json).takeIf { it.id > 0 }?.let { identity ->
-                val automatic = json.optBoolean("automatic")
-                TmdbLink(identity, automatic, automatic && identity.kind == TmdbKind.Tv && json.optBoolean("checkedSeries"))
-            }
+        rows(owner).edit {
+            put("rich-$language",key,JSONObject().put("saved",now()).put("document",value))
+            indexCredits(language,key,value)
         }
-
-    private fun readCache(owner: String, language: String): Map<String, TmdbWork> {
-        val cache = file(owner, language)
-        val expiry = now() - 30L * 24 * 60 * 60 * 1000
-        val records = read(cache, TmdbWork::from)
-        val fresh = records.filterValues { it.savedAt >= expiry }
-        if (fresh.size != records.size) write(cache, fresh.mapValues { it.value.json() })
-        return fresh
     }
+
+    private fun LibraryRecords.indexCredits(language: String, key: String, document: JSONObject) {
+        if (!key.startsWith("work-")) return
+        val kind = TmdbKind.entries.firstOrNull { key.startsWith("work-${it.endpoint}:") } ?: return
+        val identity = TmdbIdentity(kind,key.substringAfter(':').toIntOrNull() ?: return)
+        val credits = runCatching { TmdbDetails.from(identity,document).credits }.getOrNull() ?: return
+        put("credits-$language",identity.key,JSONObject().put("names",org.json.JSONArray(credits.map { it.name })))
+    }
+
+    fun credits(owner: String, language: String) = synchronized(lock) {
+        rows(owner).cached("credits-$language") { row ->
+            row.getJSONArray("names").let { names -> List(names.length(),names::getString) }
+        }
+    }
+
+    private fun decodeLink(json: JSONObject): TmdbLink {
+        val identity = TmdbIdentity.from(json)
+        val automatic = json.optBoolean("automatic")
+        return TmdbLink(identity,automatic,automatic && identity.kind == TmdbKind.Tv && json.optBoolean("checkedSeries"))
+    }
+
+    private fun readLinks(owner: String, ids: Set<String>? = null) =
+        if (ids == null) rows(owner).cached("links",::decodeLink)
+        else rows(owner).texts("links",ids).mapValues { decodeLink(JSONObject(it.value)) }
+
+    private fun LibraryRecords.link(id: String, link: TmdbLink) = put("links",id,link.json(),link.identity.key)
 
     fun bind(owner: String, language: String, ids: Set<String>, work: TmdbWork?, epoch: Int): Boolean = synchronized(lock) {
         if (revision.value != epoch) return@synchronized false
-        val next = readLinks(owner).toMutableMap()
-        if (work == null) next.keys.removeAll(ids)
-        else {
-            saveCache(owner, language, work)
-            ids.forEach { next[it] = TmdbLink(work.identity) }
+        rows(owner).edit {
+            if (work == null) ids.forEach { remove("links",it) }
+            else {
+                saveCache(owner,language,work)
+                ids.forEach { link(it,TmdbLink(work.identity)) }
+            }
         }
-        write(file(owner, "links"), next.mapValues { it.value.json() })
         true
     }
 
@@ -625,55 +648,51 @@ internal class TmdbCatalog(
         checkedSeries: Boolean = false,
     ): Boolean = synchronized(lock) {
         if (revision.value != epoch || ids.isEmpty()) return@synchronized false
-        val next = readLinks(owner).toMutableMap()
-        val existing = ids.mapNotNull(next::get)
+        val existing = readLinks(owner,ids).values
         val expected = if (replacing == null) existing.isEmpty()
             else existing.isNotEmpty() && existing.all { it.automatic && it.identity == replacing }
         if (!expected) return@synchronized false
-        saveCache(owner, language, work)
-        val link = TmdbLink(work.identity, automatic = true, checkedSeries = checkedSeries && work.kind == TmdbKind.Tv)
-        ids.forEach { next[it] = link }
-        write(file(owner, "links"), next.mapValues { it.value.json() })
+        rows(owner).edit {
+            saveCache(owner,language,work)
+            val value = TmdbLink(work.identity,automatic = true,checkedSeries = checkedSeries && work.kind == TmdbKind.Tv)
+            ids.forEach { link(it,value) }
+        }
         true
     }
 
     fun markAutomaticSeriesChecked(owner: String, ids: Set<String>, prior: TmdbIdentity, epoch: Int): Boolean = synchronized(lock) {
         if (revision.value != epoch || ids.isEmpty() || prior.kind != TmdbKind.Tv) return@synchronized false
-        val records = readLinks(owner)
-        val existing = records.filterKeys { it in ids }
+        val existing = readLinks(owner,ids)
         if (existing.isEmpty() || existing.values.any { !it.automatic || it.identity != prior }) return@synchronized false
-        if (existing.values.any { !it.checkedSeries }) {
-            val checked = existing.mapValues { it.value.copy(checkedSeries = true) }
-            write(file(owner, "links"), (records + checked).mapValues { it.value.json() })
+        rows(owner).edit {
+            existing.forEach { (id,value) -> if (!value.checkedSeries) link(id,value.copy(checkedSeries = true)) }
         }
         true
     }
 
     fun removeAutomatic(owner: String, ids: Set<String>) = synchronized(lock) {
-        val links = readLinks(owner)
-        val kept = links.filterNot { (id, link) -> id in ids && link.automatic }
-        if (kept.size != links.size) write(file(owner, "links"), kept.mapValues { it.value.json() })
+        val automatic = readLinks(owner,ids).filterValues { it.automatic }
+        rows(owner).edit { automatic.keys.forEach { remove("links",it) } }
     }
 
     fun refresh(owner: String, language: String, work: TmdbWork, epoch: Int): Boolean = synchronized(lock) {
-        if (revision.value != epoch || readLinks(owner).values.none { it.identity == work.identity }) return@synchronized false
+        if (revision.value != epoch || !rows(owner).hasTarget("links",work.identity.key)) return@synchronized false
         saveCache(owner, language, work)
         true
     }
 
     private fun saveCache(owner: String, language: String, work: TmdbWork) {
-        val next = readCache(owner, language).toMutableMap()
-        val previous = next[work.identity.key]
+        val previous = rows(owner).get(language,work.identity.key)?.let(TmdbWork::from)
         val preferred = previous?.takeIf { it.detailsLoaded && !work.detailsLoaded } ?: work
         val other = if (preferred === work) previous else work
-        next[work.identity.key] = preferred.copy(savedAt = now(), poster = preferred.poster ?: other?.poster,
+        val merged = preferred.copy(savedAt = now(), poster = preferred.poster ?: other?.poster,
             backdrop = preferred.backdrop ?: other?.backdrop, genres = preferred.genres ?: other?.genres,
             score = preferred.score ?: other?.score)
-        write(file(owner, language), next.entries.sortedByDescending { it.value.savedAt }.take(256)
-            .associate { it.key to it.value.json() })
+        rows(owner).put(language,work.identity.key,merged.json())
     }
 
     fun forget(owner: String) = synchronized(lock) {
+        db.clear("tmdb",owner)
         val prefix = "${digestKey("tmdb", owner)}-"
         directory.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach(File::delete)
         TmdbArtwork.clear()
@@ -694,6 +713,7 @@ internal class TmdbCatalog(
     }
 
     private fun clearRecords(keepLinks: Boolean, owner: String? = null) {
+        db.clear("tmdb",owner,if (keepLinks) setOf("links","artwork") else emptySet())
         val prefix = owner?.let { "${digestKey("tmdb", it)}-" }
         directory.listFiles()?.filter { entry ->
             (prefix == null || entry.name.startsWith(prefix)) && ".json" in entry.name &&
@@ -715,22 +735,6 @@ internal class TmdbCatalog(
     }
 
     private fun keys() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private fun <T : Any> read(cache: AtomicFile, entry: (JSONObject) -> T?): Map<String, T> {
-        if (!cache.baseFile.isFile) return emptyMap()
-        val selected = runCatching { JSONObject(cache.readFully().decodeToString()) }.getOrNull() ?: return emptyMap()
-        return selected.keys().asSequence().mapNotNull { id ->
-            runCatching { entry(selected.getJSONObject(id)) }.getOrNull()?.let { id to it }
-        }.toMap()
-    }
-
-    private fun write(cache: AtomicFile, records: Map<String, JSONObject>) {
-        if (records.isEmpty()) cache.delete()
-        else {
-            directory.mkdirs()
-            writeAtomic(cache.baseFile, JSONObject().apply { records.forEach { (id, value) -> put(id, value) } })
-        }
-    }
-
     companion object {
         private val lock = Any()
         val revision = MutableStateFlow(0)

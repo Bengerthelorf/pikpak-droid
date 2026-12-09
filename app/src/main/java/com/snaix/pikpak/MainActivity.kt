@@ -215,6 +215,20 @@ class MainActivity : MiniPlayerHostActivity() {
             }
         }
         setContentView(content)
+        // Let the platform launch window cover a short local session restore. Never delay
+        // the lock screen or hold the first draw indefinitely on a slow account recovery.
+        val deadline = android.os.SystemClock.uptimeMillis() + 350L
+        content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!appLocked && viewStage <= 0 && model.starting &&
+                    android.os.SystemClock.uptimeMillis() < deadline) {
+                    content.postInvalidateOnAnimation()
+                    return false
+                }
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
         onBackPressedDispatcher.addCallback(this, miniBack)
         val freshLauncherEntry = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
             intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
@@ -228,6 +242,39 @@ class MainActivity : MiniPlayerHostActivity() {
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             if (!acceptWidget(intent) && !acceptLauncher(intent)) acceptLinkIntent(intent)
         }
+    }
+
+    private var recoveryOverlay: FrameLayout? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal fun showRecovery(failed: Boolean) {
+        recoveryOverlay?.let(content::removeView)
+        val overlay = FrameLayout(this).apply {
+            // The retained workspace is read-only until a fresh account stamp is available.
+            isClickable = true
+            val badge = CornerStatusBadge(context).apply { failed(failed) }
+            val target = FrameLayout(context).apply {
+                contentDescription = getString(if (failed) R.string.session_sign_in_action else R.string.session_restoring)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                addView(badge, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+                if (failed) {
+                    isFocusable = true
+                    tooltipText = contentDescription
+                    setOnClickListener { if (!appLocked) model.openRequiredSignIn() }
+                }
+            }
+            addView(target, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP))
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val safe = insets.getInsets(libraryDetailSafeInsets)
+                view.setPadding(safe.left + dp(8), safe.top + dp(4), safe.right + dp(8), safe.bottom)
+                insets
+            }
+        }
+        content.getChildAt(0)?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        content.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        recoveryOverlay = overlay
+        overlay.requestApplyInsets()
     }
 
     private fun startWorkspace() {
@@ -253,8 +300,23 @@ class MainActivity : MiniPlayerHostActivity() {
         }
         lifecycleScope.launch { InAppPlayback.mini.collect { updateMiniBack() } }
         lifecycleScope.launch {
-            model.observe { Triple(model.starting, model.signedIn, model.addingAccount) }.collect { (starting, signedIn, adding) ->
-                if (!fixtureMode) showStage(if (starting) 0 else if (signedIn && !adding) 2 else 1)
+            model.observe {
+                when {
+                    model.signInRequired -> -2
+                    model.renewingSession -> -1
+                    model.starting -> 0
+                    model.signedIn && !model.addingAccount -> 2
+                    else -> 1
+                }
+            }.collect { stage ->
+                if (fixtureMode) return@collect
+                recoveryOverlay?.let(content::removeView)
+                recoveryOverlay = null
+                content.getChildAt(0)?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                if (stage <= 0) {
+                    if (viewStage != 2) showStage(0)
+                    showRecovery(stage == -2)
+                } else showStage(stage)
             }
         }
         lifecycleScope.launch {
@@ -284,11 +346,11 @@ class MainActivity : MiniPlayerHostActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch {
                     privacy.state.collect { state ->
-                        if (!state.locked) { openPendingTransfer(); showPendingLink(); showPendingFiles(); openPendingLauncher(); openPendingWidget() }
+                        if (!state.locked) { model.resumeLibraryCache(); openPendingTransfer(); showPendingLink(); showPendingFiles(); openPendingLauncher(); openPendingWidget() }
                     }
                 }
                 model.observe { model.signedIn && !model.starting && model.busy == null }.collect { ready ->
-                    if (ready) { openPendingTransfer(); showPendingLink(); showPendingFiles(); openPendingLauncher(); openPendingWidget() }
+                    if (ready) { model.resumeLibraryCache(); openPendingTransfer(); showPendingLink(); showPendingFiles(); openPendingLauncher(); openPendingWidget() }
                 }
             }
         }
@@ -375,7 +437,9 @@ class MainActivity : MiniPlayerHostActivity() {
         content.removeAllViews()
         val next = when (stage) {
             0 -> FrameLayout(this).apply {
-                addView(LoadingIndicator(context), FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+                addView(android.widget.ImageView(context).apply {
+                    setImageResource(applicationInfo.icon)
+                }, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
             }
             1 -> {
                 login = LoginView(this, screenModel, screenActions)

@@ -1,0 +1,12 @@
+<!-- Some launchers inflate initialLayout even for the pin confirmation. Use a labelled,
+     account-independent example until the provider supplies the actual widget. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:theme="@style/WorkspaceWidgetPreview"
+    android:background="@drawable/widget_background"
+    android:clipToOutline="true"
+    android:forceDarkAllowed="false">
+    <include layout="@layout/workspace_widget_header" />
+</FrameLayout>

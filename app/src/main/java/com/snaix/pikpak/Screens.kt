@@ -40,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -80,6 +81,8 @@ internal class WorkspaceView(
     private val folderPane: WideDrivePane = root.findViewById(R.id.workspace_folder_pane)
     private var paneWidth = 0
     private var paneEpoch = 0
+    private var libraryLimit = 60
+    private var moreLibraryRows = false
     private var latestScreen: ScreenData? = null
     private var paneMoveAllowed: (() -> Boolean)? = null
     private val drawer: DrawerNavigationView = root.findViewById(R.id.workspace_drawer)
@@ -126,7 +129,6 @@ internal class WorkspaceView(
     private var activeSearchView: SearchView? = null
     private var backMotionView: View? = null
     private val observe: Job
-    private val tmdbChanges: Job
     private val routeBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackStarted(backEvent: BackEventCompat) =
             startBack(backEvent.progress, backEvent.swipeEdge == BackEventCompat.EDGE_RIGHT)
@@ -193,6 +195,19 @@ internal class WorkspaceView(
                 }
             }
             view.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (view !== list || !moreLibraryRows || dy < 0) return
+                    val last = (view.layoutManager as? LinearLayoutManager)?.findLastVisibleItemPosition() ?: return
+                    if (last < rows.itemCount - 15) return
+                    moreLibraryRows = false
+                    view.post {
+                        if (view === list && activeLocation == model.location) {
+                            libraryLimit += 60
+                            latestScreen?.let(::render)
+                        }
+                    }
+                }
+
                 override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                     if (view !== list) return
                     if (newState == RecyclerView.SCROLL_STATE_DRAGGING) pendingScroll = null
@@ -285,16 +300,8 @@ internal class WorkspaceView(
             true
         }
         observe = activity.lifecycleScope.launch {
-            model.observe { currentData() }.collect { data -> render(data) }
-        }
-        tmdbChanges = activity.lifecycleScope.launch {
-            var previous = TmdbCatalog.revision.value
-            TmdbCatalog.revision.collect { next ->
-                if (next != previous) {
-                    previous = next
-                    model.reloadLibraryMetadata()
-                    if (model.page == Page.Library) render(currentData())
-                }
+            activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.observe { if (model.renewingSession || model.signInRequired) null else currentData() }.collect { data -> data?.let(::render) }
             }
         }
     }
@@ -314,6 +321,7 @@ internal class WorkspaceView(
         searchStatus = model.searchStatus,
         savedVideoQueue = model.savedVideoQueue, watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
         fileReveal = model.fileReveal,
+        firstPage = model.firstLibraryPage?.takeIf { it.owner == model.driveActivityOwner() },
         library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
         libraryScanProgress = model.libraryScanProgress.takeIf { model.page == Page.Library },
         libraryFilter = model.libraryCategory to model.libraryLabel,
@@ -391,7 +399,7 @@ internal class WorkspaceView(
             ) {
                 rememberBackPreview(previous)
                 visibleAnchor()?.let {
-                    scrollPositions[previous] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout)
+                    scrollPositions[previous] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout, libraryLimit)
                 }
                 if (scrollPositions.size > 24) scrollPositions.remove(scrollPositions.keys.first())
                 retainedListings.put(previous, listing)
@@ -476,6 +484,9 @@ internal class WorkspaceView(
             taskPanel().render(taskTab, data.records, data.localTransfers, data.loading, data.error, data.showThumbnails)
             return
         }
+        if (locationChanged) libraryLimit = scrollPositions[location]?.libraryLimit ?: 60
+        else if (libraryResultsChanged) libraryLimit = 60
+        moreLibraryRows = false
         val items = items(data)
         val keepRestoredRows = awaitingRestoredRows == location && data.loading && data.error == null &&
             if (location.page == Page.Library) data.library == null else data.entries.isEmpty()
@@ -773,7 +784,7 @@ internal class WorkspaceView(
         val origin = model.location
         if (origin.search == null && initialQuery.isEmpty()) {
             visibleAnchor()?.let {
-                scrollPositions[origin] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout)
+                scrollPositions[origin] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout, libraryLimit)
             }
         }
         var acceptingEdits = false
@@ -948,7 +959,6 @@ internal class WorkspaceView(
         retainedListings.evictAll()
         previewListing = null
         observe.cancel()
-        tmdbChanges.cancel()
         drawerGroups.dispose()
         drawerAccount.dispose()
         tasks?.dispose()
@@ -1116,10 +1126,14 @@ internal class WorkspaceView(
                 }
             }
             Page.Tasks -> Unit
-            Page.Library -> addAll(actions.library.rows(data.library, data.libraryFilter, data.loading, data.error,
+            Page.Library -> if (data.library == null && data.firstPage != null && data.error == null &&
+                data.location.libraryBrowse == null && data.libraryTerm.isEmpty()) {
+                addAll(data.firstPage.rows(model))
+            } else addAll(actions.library.rows(data.library, data.libraryFilter, data.loading, data.error,
                 data.showThumbnails, data.libraryRandomSeed, data.libraryTerm, data.location.libraryBrowse, data.libraryBrowseSort,
                 data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization,
-                scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files))
+                scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files,
+                limit = libraryLimit, more = { moreLibraryRows = true }))
             Page.Shares -> {
                 if (data.records.isEmpty() && !data.loading && data.error == null) {
                     add(WorkspaceRow(appString(R.string.ui_no_shares), appString(R.string.ui_create_share_hint), Symbol.Share))
@@ -1249,7 +1263,7 @@ private data class RowAnchor(
     val position: Int, val offset: Int, val fileId: String? = null, val groupKey: String? = null,
     val shelfKey: String? = null,
 )
-private data class WorkspaceScroll(val anchor: RowAnchor, val toolbarExpanded: Boolean, val grid: Boolean)
+private data class WorkspaceScroll(val anchor: RowAnchor, val toolbarExpanded: Boolean, val grid: Boolean, val libraryLimit: Int)
 
 private data class ScreenData(
     val location: WorkspaceLocation,
@@ -1281,6 +1295,7 @@ private data class ScreenData(
     val watchRecords: List<WatchRecord>,
     val cachedWatchRecords: Boolean,
     val nextWatchPage: String?,
+    val firstPage: LibraryHomePage?,
     val library: LibraryPresentation?,
     val libraryScanProgress: LibraryScanProgress?,
     val libraryFilter: Pair<LibraryCategory, MediaLabel?>,

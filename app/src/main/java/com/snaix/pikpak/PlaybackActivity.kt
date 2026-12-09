@@ -2707,7 +2707,12 @@ class PlaybackActivity : PrivacyActivity() {
                 }
                 files
             },
-            readCachedFolder = { parent -> cacheOwner?.let { cache.read(it, parent) } },
+            readCachedFolder = { parent -> cacheOwner?.let { owner ->
+                cache.readAfterIndex(owner,parent) ?: runCatching {
+                    if (subtitleApi.supportsCachedDriveListing && owner == history.verifiedAccountScope())
+                        subtitleApi.cachedDriveListing(parent) else null
+                }.getOrNull() ?: cache.read(owner,parent)
+            } },
             isCurrentAccount = {
                 episode == episodeGeneration.value && sessionOwner != null && sessionOwner == history.currentAccountScope()
             },

@@ -42,6 +42,7 @@ internal interface Gateway {
     val supportsFolderIndex: Boolean get() = false
     val supportsDriveSearch: Boolean get() = false
     val supportsFilteredDriveSearch: Boolean get() = false
+    val supportsMediaIndex: Boolean get() = false
     val supportsCachedDriveListing: Boolean get() = false
     val supportsDriveSpace: Boolean get() = false
     val supportsDriveDuplicates: Boolean get() = false
@@ -86,6 +87,7 @@ internal class CloudApi(
     override val supportsFolderIndex: Boolean get() = "folder_index" in capabilities
     override val supportsDriveSearch: Boolean get() = "drive_search_cached" in capabilities
     override val supportsFilteredDriveSearch: Boolean get() = "drive_search_filtered" in capabilities
+    override val supportsMediaIndex: Boolean get() = "drive_media_index" in capabilities
     override val supportsCachedDriveListing: Boolean get() = "drive_list_cached" in capabilities
     override val supportsDriveSpace: Boolean get() = "drive_space" in capabilities
     override val supportsDriveDuplicates: Boolean get() = "drive_duplicates" in capabilities

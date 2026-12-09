@@ -156,7 +156,17 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
+    private fun PreferenceGroup.sourceLanguage() {
+        addPreference(Preference(context).apply {
+            setTitle(R.string.metadata_source_language)
+            setSummary(R.string.metadata_source_original)
+            isSelectable = false
+            isIconSpaceReserved = false
+        })
+    }
+
     private fun PreferenceGroup.addMetaTubeSettings() {
+        sourceLanguage()
         metadataAction(METATUBE_SETUP, R.string.metadata_metatube_setup, ::editConnection)
         metadataAction(METATUBE_TEST, R.string.metadata_test_connection, ::testConnection)
         addPreference(ListPreference(context).apply {
@@ -175,6 +185,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     }
 
     private fun PreferenceGroup.addThePornDbSettings() {
+        sourceLanguage()
         metadataAction(THEPORNDB_SETUP, R.string.metadata_theporndb_token, ::editThePornDbToken)
         metadataAction(THEPORNDB_TEST, R.string.metadata_test_connection, ::testThePornDbConnection)
         metadataAction(THEPORNDB_DISCONNECT, R.string.metadata_theporndb_disconnect, ::confirmThePornDbDisconnect)
