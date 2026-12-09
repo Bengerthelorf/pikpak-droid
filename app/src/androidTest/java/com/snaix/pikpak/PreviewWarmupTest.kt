@@ -51,7 +51,6 @@ class PreviewWarmupTest {
         val listed = mutableListOf<String>()
         val api = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "files" -> {
                     val parent = args.toMap()["parent"] as String
                     listed += parent
@@ -100,7 +99,6 @@ class PreviewWarmupTest {
         val listed = mutableListOf<String>()
         val api = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "files" -> {
                     val parent = args.toMap()["parent"] as String
                     listed += parent
@@ -136,7 +134,6 @@ class PreviewWarmupTest {
         val api = object : Gateway {
             override val supportsCachedDriveListing = true
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "folder_stats_begin", "folder_stats_cancel" -> null
                 "folder_index_sync" -> { committed = true; null }
                 "drive_list_cached" -> {
@@ -329,7 +326,6 @@ class PreviewWarmupTest {
         }
         val api = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "files" -> files
                 else -> error("Unexpected operation: $operation")
             }
@@ -358,7 +354,6 @@ class PreviewWarmupTest {
         }
         val api = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "files" -> {
                     prefs.edit().putBoolean(PreviewCacheLimits.COUNT_ENABLED_KEY, false).apply()
                     files
@@ -380,7 +375,6 @@ class PreviewWarmupTest {
         val api = object : Gateway {
             override val supportsCachedDriveListing = true
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "folder_index_sync" -> disk.clear().let { null }
                 "folder_stats_begin", "folder_stats_cancel" -> null
                 "drive_list_cached" -> JSONArray()
@@ -400,7 +394,6 @@ class PreviewWarmupTest {
         var owner = "initial"
         val api = object : Gateway {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? = when (operation) {
-                "init" -> true
                 "files" -> {
                     owner = "next"
                     JSONArray().put(JSONObject().put("id", "file").put("name", "image.jpg").put("kind", "file")
@@ -427,7 +420,6 @@ class PreviewWarmupTest {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
                 calls += operation
                 return when (operation) {
-                    "init" -> true
                     "folder_stats_begin", "folder_stats_cancel" -> null
                     "folder_index_sync" -> throw CloudError("timeout", "fixture timeout")
                     else -> error("Unexpected operation after failed sync: $operation")
@@ -439,7 +431,7 @@ class PreviewWarmupTest {
         }
         assertTrue(outcome, outcome.contains(appString(R.string.model_cache_directory_incomplete)))
         assertTrue(outcome, outcome.contains("fixture timeout"))
-        assertEquals(listOf("init", "folder_stats_begin", "folder_index_sync", "folder_stats_cancel"), calls)
+        assertEquals(listOf("folder_stats_begin", "folder_index_sync", "folder_stats_cancel"), calls)
     }
 
     @Test
@@ -453,7 +445,6 @@ class PreviewWarmupTest {
             override fun call(operation: String, vararg args: Pair<String, Any?>): Any? {
                 val values = args.toMap()
                 return when (operation) {
-                    "init" -> true
                     "folder_stats_begin" -> {
                         assertEquals(false, values["fresh"])
                         scan = values["scan"] as String
@@ -461,7 +452,7 @@ class PreviewWarmupTest {
                     }
                     "folder_index_sync" -> {
                         assertEquals(scan, values["scan"])
-                        assertEquals(false, values["force_full"])
+                        assertEquals(false, values["force_full"] ?: false)
                         entered.countDown()
                         assertTrue(stopped.await(5, TimeUnit.SECONDS))
                         null

@@ -88,7 +88,7 @@ internal class PreviewWarmup(
 
     suspend fun run(target: CacheWarmupTarget, progress: suspend (CacheWarmupState) -> Unit): String = withContext(Dispatchers.IO) {
         checkpoint()
-        check(api.call("init") == true) { appString(R.string.model_sign_in_first) }
+        // The service binds the gateway to an already initialized account session.
         check(owner == listingOwner()) { appString(R.string.model_cache_identify_account) }
         try {
             cacheDirectory(progress)

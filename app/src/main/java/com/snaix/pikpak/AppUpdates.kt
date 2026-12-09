@@ -16,6 +16,15 @@ internal const val AUTO_APP_UPDATE_DEFAULT = true
 internal const val DROID_RELEASE_PACKAGE = "com.snaix.pikpak"
 internal const val MAX_UPDATE_APK_BYTES = 256L * 1024 * 1024
 
+private val droidFixNumber = Regex("[1-9][0-9]*")
+
+internal fun droidReleaseVersionParts(version: String): List<String>? {
+    val base = version.substringBefore(".fix.")
+    val parts = stableReleaseVersionParts(base) ?: return null
+    val fix = if (base == version) "0" else version.substringAfter(".fix.").takeIf(droidFixNumber::matches) ?: return null
+    return parts + fix
+}
+
 internal data class InstalledAppVersion(val name: String, val build: Long)
 
 @Suppress("DEPRECATION")
@@ -31,9 +40,9 @@ internal data class DroidRelease(val tag: String, val apkSize: Long, val apkSha2
     val apkUrl get() = "${DroidReleases.REPOSITORY_URL}/releases/download/$tag/$apkName"
 
     fun isNewerThan(installed: String): Boolean {
-        val candidate = stableReleaseVersionParts(tag) ?: return false
+        val candidate = droidReleaseVersionParts(tag) ?: return false
         // The independently signed QA package uses the same base version with a -test suffix.
-        val current = stableReleaseVersionParts(installed.removeSuffix("-test")) ?: return false
+        val current = droidReleaseVersionParts(installed.removeSuffix("-test")) ?: return false
         return isNewerRelease(candidate, current)
     }
 }
@@ -52,7 +61,7 @@ internal object DroidReleases {
     internal fun parse(metadata: JSONObject): DroidRelease {
         require(metadata.opt("draft") == false && metadata.opt("prerelease") == false)
         val tag = metadata.getString("tag_name")
-        require(stableReleaseVersionParts(tag) != null)
+        require(droidReleaseVersionParts(tag) != null)
         val assets = metadata.getJSONArray("assets")
         val name = "PikPak-Droid-${tag.removePrefix("v")}-arm64.apk"
         val apk = requireNotNull((0 until assets.length()).mapNotNull(assets::optJSONObject)

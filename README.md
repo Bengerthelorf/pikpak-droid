@@ -6,7 +6,7 @@
 
 采用原生 One UI 界面的第三方 PikPak 安卓客户端。浏览云盘、播放视频，也能从其他应用接收磁力链接。
 
-**[下载 0.1.7 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.7/PikPak-Droid-0.1.7-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.7) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
+**[下载 0.1.7.fix.1 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.7.fix.1/PikPak-Droid-0.1.7.fix.1-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.7.fix.1) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
 
 | 云盘 | 侧边栏 | 播放器 |
 | :---: | :---: | :---: |

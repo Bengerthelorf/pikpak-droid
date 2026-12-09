@@ -72,6 +72,28 @@ class AppUpdatesTest {
         rejects(metadata.put("assets", JSONArray().put(apk.put("name", "pikpaktui-android-arm64-v8a-api1.so"))))
     }
 
+    @Test fun recognizesDroidHotfixesWithoutChangingCoreReleaseVersions() {
+        fun releaseMetadata(tag: String): JSONObject {
+            val name = "PikPak-Droid-${tag.removePrefix("v")}-arm64.apk"
+            val asset = JSONObject().put("name", name).put("state", "uploaded").put("size", 123)
+                .put("browser_download_url", "${DroidReleases.REPOSITORY_URL}/releases/download/$tag/$name")
+            return JSONObject().put("tag_name", tag).put("draft", false).put("prerelease", false)
+                .put("assets", JSONArray().put(asset))
+        }
+        val fix = DroidReleases.parse(releaseMetadata("v0.1.7.fix.1"))
+        assertEquals("0.1.7.fix.1", fix.version)
+        assertEquals("PikPak-Droid-0.1.7.fix.1-arm64.apk", fix.apkName)
+        assertTrue(fix.isNewerThan("0.1.7"))
+        assertFalse(fix.isNewerThan("0.1.7.fix.1-test"))
+        assertFalse(fix.isNewerThan("0.1.7.fix.2"))
+        assertTrue(DroidReleases.parse(releaseMetadata("v0.1.7.fix.10")).isNewerThan("0.1.7.fix.2"))
+        assertTrue(DroidReleases.parse(releaseMetadata("v0.1.8")).isNewerThan(fix.version))
+        assertNull(stableReleaseVersionParts(fix.tag))
+        for (tag in listOf("v0.1.7.fix.0", "v0.1.7.fix.01", "v0.1.7.fix.1.2", "v0.1.7-rc1")) {
+            assertTrue("Accepted invalid tag $tag", runCatching { DroidReleases.parse(releaseMetadata(tag)) }.isFailure)
+        }
+    }
+
     @Test fun automaticChecksRespectTheSwitchAndIntervalWhileManualChecksRemainAvailable() = runBlocking {
         val name = "app-updates-fixture-${UUID.randomUUID()}"
         val prefs = context.getSharedPreferences(name, 0)
@@ -188,7 +210,7 @@ class AppUpdatesTest {
                 }
                 if (result != null) {
                     assertTrue("Expected a GitHub release version, received: $result",
-                        Regex("""[0-9]+\.[0-9]+\.[0-9]+$""").containsMatchIn(result))
+                        droidReleaseVersionParts(result.substringAfterLast(' ')) != null)
                     assertEquals(entryTop, about.onActivity { it.findViewById<View>(R.id.about_core).windowTop() })
                     return
                 }

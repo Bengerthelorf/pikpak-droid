@@ -34,7 +34,7 @@ internal object DroidUpdateApk {
     suspend fun download(context: Context, release: DroidRelease, progress: (Int) -> Unit): File =
         downloads.withLock {
             withContext(Dispatchers.IO) {
-                require(stableReleaseVersionParts(release.tag) != null && release.apkSize in 1..MAX_UPDATE_APK_BYTES)
+                require(droidReleaseVersionParts(release.tag) != null && release.apkSize in 1..MAX_UPDATE_APK_BYTES)
                 val work = currentCoroutineContext()
                 val directory = File(context.cacheDir, UPDATE_FOLDER)
                 check(directory.isDirectory || directory.mkdirs())
