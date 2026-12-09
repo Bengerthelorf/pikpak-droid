@@ -44,7 +44,7 @@
 
         <TextView
             android:id="@+id/widget_meta"
-            android:text="@string/widget_sample_episode"
+            android:text="@string/widget_sample_info"
             style="@style/WorkspaceWidgetDetail"
             android:layout_marginTop="2dp" />
 

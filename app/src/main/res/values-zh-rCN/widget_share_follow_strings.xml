@@ -1,8 +1,8 @@
 <resources>
     <string name="widget_sections_title">桌面「继续观看」</string>
     <string name="widget_sections_summary">在桌面接着播放。从 4×2 拉高到 4×4，可显示更多观看记录。</string>
-    <string name="widget_sample_title">湖畔星夜</string>
-    <string name="widget_sample_episode">示例 · 第 1 季第 3 集</string>
+    <string name="widget_sample_title">异形：夺命舰</string>
+    <string name="widget_sample_info">2024 · 科幻</string>
     <string name="widget_no_resume">暂无可继续观看的作品</string>
     <string name="widget_resume_title">继续播放 %1$s</string>
     <string name="widget_open_app">打开 PikPak Droid</string>

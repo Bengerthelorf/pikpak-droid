@@ -31,3 +31,5 @@ GitHub Actions 发布构建要求仓库 Secret `TMDB_API_READ_TOKEN`。本地可
 推送到 `master`、推送 `v*` 标签或在 [Android APK](https://github.com/Bengerthelorf/pikpak-droid/actions/workflows/android.yml) 手动运行即可打包。下载名称含 **arm64-signed** 的产物，内含可安装的 APK 和 SHA-256 校验文件，保留 14 天。流程不会自动发布 GitHub Release。公开仓库的构建产物也可被下载。
 
 构建读取仓库 Secrets 中的 `DANDANPLAY_APP_ID`、`DANDANPLAY_APP_SECRET` 和 `TMDB_API_READ_TOKEN`，缺失时停止。One UI 依赖默认使用本次运行的只读 GitHub Packages 权限。独立的签名任务使用 `android-signing` 环境中的 `ANDROID_KEYSTORE_BASE64`（PKCS12，别名 `pikpak`）和 `ANDROID_KEYSTORE_PASSWORD`。仅允许主分支和版本标签使用此环境。打包检查内置 Core、应用凭据、APK 对齐和签名证书与 0.1.0 的一致性。
+
+小组件预览使用《异形：夺命舰》（2024）的[无字海报](https://image.tmdb.org/t/p/original/f5asi2R1GykmSbY8dH08F7u8fHw.jpg)，图片来自 [TMDB](https://www.themoviedb.org/movie/945961)，版权归原权利人。示例播放时间为固定值。

@@ -1,4 +1,4 @@
-<!-- Some launchers inflate initialLayout even for the pin confirmation. Use a labelled,
+<!-- Some launchers inflate initialLayout even for the pin confirmation. Use an
      account-independent example until the provider supplies the actual widget. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"

@@ -67,12 +67,12 @@
         <item name="android:textStyle">bold</item>
     </style>
     <style name="WorkspaceWidgetPreview" parent="WorkspaceWidgetTheme">
-        <item name="colorSurfaceContainer">#20243A</item>
+        <item name="colorSurfaceContainer">#251D20</item>
         <item name="colorOnSurface">#FFFFFF</item>
-        <item name="colorOnSurfaceVariant">#D7DCF4</item>
-        <item name="colorOutlineVariant">#4D5471</item>
-        <item name="colorPrimary">#B6C5FF</item>
-        <item name="colorOnPrimary">#172852</item>
+        <item name="colorOnSurfaceVariant">#EADBDC</item>
+        <item name="colorOutlineVariant">#5D464A</item>
+        <item name="colorPrimary">#FFADA5</item>
+        <item name="colorOnPrimary">#511710</item>
     </style>
-    <string name="widget_sample_time" translatable="false">18:42 / 46:30</string>
+    <string name="widget_sample_time" translatable="false">47:50 / 1:59:00</string>
 </resources>
