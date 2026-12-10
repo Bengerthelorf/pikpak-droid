@@ -5,7 +5,7 @@
     <string name="duplicate_scan">Scan</string>
     <string name="duplicate_reading_index">Checking the drive index…</string>
     <string name="duplicate_scanning">Checking files · %1$d of %2$d</string>
-    <string name="duplicate_core_required">This feature requires a Core version with duplicate scanning.</string>
+    <string name="duplicate_core_required">The active PikPak Core does not support duplicate file scanning.</string>
     <string name="duplicate_loading">Loading results…</string>
     <string name="duplicate_snapshot_unavailable">The drive index is unavailable or has changed. Start the scan again.</string>
     <string name="duplicate_group_count">Duplicate groups · %1$d</string>

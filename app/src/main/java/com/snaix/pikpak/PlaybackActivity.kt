@@ -3,7 +3,6 @@ package com.snaix.pikpak
 import android.app.PictureInPictureUiState
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -18,7 +17,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.OpenableColumns
-import android.util.AttributeSet
 import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
@@ -45,7 +43,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
@@ -55,7 +52,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -67,11 +63,29 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
+import com.snaix.pikpak.account.AccountSession
+import com.snaix.pikpak.account.PrivacyActivity
+import com.snaix.pikpak.cloud.*
+import com.snaix.pikpak.drive.DriveListingCache
+import com.snaix.pikpak.drive.showCloudSubtitlePicker
+import com.snaix.pikpak.library.*
+import com.snaix.pikpak.player.*
+import com.snaix.pikpak.player.danmaku.createVideoLayer
+import com.snaix.pikpak.player.video.*
+import com.snaix.pikpak.settings.DeveloperOptions
+import com.snaix.pikpak.settings.appearancePreferences
+import com.snaix.pikpak.settings.applySavedTheme
+import com.snaix.pikpak.transfer.TransferHistory
+import com.snaix.pikpak.transfer.TransferSession
+import com.snaix.pikpak.ui.*
+import com.snaix.pikpak.workspace.ViewState
+import java.lang.ref.WeakReference
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,55 +95,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
-import java.lang.ref.WeakReference
-import java.util.UUID
-
-internal data class PlaybackSource(
-    val label: String, val uri: Uri, val sourceLabel: String = label, val mediaId: String? = null,
-    val isOriginal: Boolean? = null, val width: Int? = null, val height: Int? = null,
-) {
-    fun uniqueLabelIn(options: List<PlaybackSource>) = sourceLabel.takeIf { name -> options.count { it.sourceLabel == name } == 1 }
-
-    companion object {
-        fun from(data: JSONObject): List<PlaybackSource> = data.optJSONArray("play").objects().mapNotNull { source ->
-            val uri = httpsUri(source.stringOrNull("url"))
-            if (!source.optBoolean("available") || uri == null) null
-            else {
-                val sourceLabel = source.optString("label")
-                val label = sourceLabel.replace("Original", appString(R.string.ui_original_quality))
-                    .replace("Unknown", appString(R.string.ui_other_quality))
-                PlaybackSource(label, uri, sourceLabel, source.stringOrNull("media_id")?.takeIf(String::isNotBlank),
-                    source.opt("is_original") as? Boolean, source.optInt("width").takeIf { it > 0 },
-                    source.optInt("height").takeIf { it > 0 })
-            }
-        }.distinctBy(PlaybackSource::uri)
-    }
-}
-
-internal fun List<PlaybackSource>.matchingQuality(
-    mediaId: String?, isOriginal: Boolean?, uniqueLabel: String?, uri: Uri? = null,
-): PlaybackSource? {
-    if (mediaId != null) singleOrNull { it.mediaId == mediaId }?.let { return it }
-    val compatible = filter { (mediaId == null || it.mediaId == null) &&
-        (isOriginal == null || it.isOriginal == null || it.isOriginal == isOriginal) }
-    if (uri != null) compatible.singleOrNull { it.uri == uri }?.let { return it }
-    if (isOriginal == true) compatible.singleOrNull { it.isOriginal == true }?.let { return it }
-    return uniqueLabel?.let { name -> compatible.singleOrNull { it.sourceLabel == name || it.label == name } }
-}
 
 private val sourceResolutionPattern = Regex("""\d+p\b|\b[248]k\b|\d+\s*[×x]\s*\d+""", RegexOption.IGNORE_CASE)
-
-internal fun mediaMime(audio: Boolean, data: JSONObject) = data.stringOrNull("mime")
-    ?.takeIf { it.startsWith(if (audio) "audio/" else "video/") }
-    ?: if (audio) "audio/*" else "video/*"
-
-internal fun subtitleMime(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
-    "srt" -> MimeTypes.APPLICATION_SUBRIP
-    "ass", "ssa" -> MimeTypes.TEXT_SSA
-    "vtt" -> MimeTypes.TEXT_VTT
-    "ttml", "dfxp" -> MimeTypes.APPLICATION_TTML
-    else -> null
-}
 
 private data class CloudSubtitle(val id: String, val name: String)
 
@@ -147,13 +114,6 @@ private class DecoderRecreation : ViewModel() {
 
 @OptIn(UnstableApi::class)
 class PlaybackActivity : PrivacyActivity() {
-    internal data class Fixture(val storage: Context, val gateway: Gateway)
-
-    internal var fixturePlayback: Fixture? = null
-    private val playbackFixture get() = fixturePlayback?.takeIf {
-        applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-    }
-    private val playbackStorage get() = playbackFixture?.storage ?: applicationContext
     private val state = ViewState()
     private lateinit var player: ExoPlayer
     private var session: MediaSession? = null
@@ -192,7 +152,7 @@ class PlaybackActivity : PrivacyActivity() {
     private var controllerVisible = true
     private var transportPopupOpen = false
     private lateinit var qualityAction: MenuItem
-    private val qualitySettings by lazy { VideoQualitySettings(playbackStorage.appearancePreferences()) }
+    private val qualitySettings by lazy { VideoQualitySettings(applicationContext.appearancePreferences()) }
     private var pendingRoute: Pair<PlaybackSource, VideoTarget>? = null
     private var routeOnNewSource = false
     private var skipSavedRoute = false
@@ -275,7 +235,7 @@ class PlaybackActivity : PrivacyActivity() {
     private var subtitleJob: Job? = null
     private var cloudSubtitle: CloudSubtitle? = null
     private var preferSidecar = false
-    private val subtitleMemory by lazy { SubtitleMemory(playbackStorage) }
+    private val subtitleMemory by lazy { SubtitleMemory(applicationContext) }
     private var subtitleOptions = SubtitleOptions()
     @Volatile private var subtitleDelayMs = 0
     private var secondSubtitle: SecondSubtitleOverlay? = null
@@ -303,7 +263,7 @@ class PlaybackActivity : PrivacyActivity() {
     private var rebindProgressAfterLock = false
     private val subtitleApi: Gateway by lazy {
         val app = application as DroidApplication
-        playbackFixture?.gateway ?: CloudApi(app, app.accounts).boundTo(playbackAccountSession)
+        CloudApi(app, app.accounts).boundTo(playbackAccountSession)
     }
     private var resumeOnStart = false
     private val wantsPlayback: Boolean get() = player.playWhenReady || resumeOnStart
@@ -318,7 +278,6 @@ class PlaybackActivity : PrivacyActivity() {
     private var cacheVersion = ""
     private var openedAt: Long? = null
     private val networkMetrics by lazy { PlaybackNetworkMetrics(this) }
-    internal fun playbackNetworkSamples() = networkMetrics.snapshot()
     private var networkFailure: StreamFailure? = null
     private var defaultNetwork: Network? = null
     private var observingNetwork = false
@@ -357,9 +316,9 @@ class PlaybackActivity : PrivacyActivity() {
     }
     internal var episodeWork: PlaybackWork? = null
         private set
-    private val episodeSkips by lazy { EpisodeSkips(playbackStorage) }
-    private val playbackMarks by lazy { PlaybackMarkStore(playbackStorage) }
-    private val markAccount by lazy { TransferHistory(playbackStorage) }
+    private val episodeSkips by lazy { EpisodeSkips(applicationContext) }
+    private val playbackMarks by lazy { PlaybackMarkStore(applicationContext) }
+    private val markAccount by lazy { TransferHistory(applicationContext) }
     private val playbackLoop = PlaybackLoop()
     private val localVideoTools by lazy { PlaybackExportActions(this) }
     private val skipState = EpisodeSkipState()
@@ -423,7 +382,7 @@ class PlaybackActivity : PrivacyActivity() {
 
     private var watchSession: WatchReporter? = null
     private var olderCoreScope: String? = null
-    private val watchHistory by lazy { WatchHistory(playbackStorage) }
+    private val watchHistory by lazy { WatchHistory(applicationContext) }
     private var watchTimer: Job? = null
     private var hasPlayed = false
     private val pipSupported get() = !audio && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -466,7 +425,7 @@ class PlaybackActivity : PrivacyActivity() {
             .getOrNull().objects().map { Folder(it.getString("id"), it.getString("name")) }
         val data = runCatching { JSONObject(intent.getStringExtra("sources").orEmpty()) }.getOrNull()
         val local = intent.data?.takeIf { it.scheme in setOf("content", "android.resource") }
-        val currentAccount = TransferHistory(playbackStorage).verifiedAccountScope()
+        val currentAccount = TransferHistory(applicationContext).verifiedAccountScope()
         playbackAccount = intent.getStringExtra("playbackAccountScope") ?: currentAccount
         if (intent.getBooleanExtra("offlineDownload", false)) {
             if (local?.scheme != "content" || mediaId.isBlank() || currentAccount == null ||
@@ -474,7 +433,7 @@ class PlaybackActivity : PrivacyActivity() {
                 finish()
                 return
             }
-            offlinePositions = OfflinePositions(playbackStorage, currentAccount)
+            offlinePositions = OfflinePositions(applicationContext, currentAccount)
         }
         val retained = decoderRecreation.playback.also { decoderRecreation.playback = null }?.takeIf {
             it.fileId == mediaId && it.localUri == local
@@ -508,13 +467,13 @@ class PlaybackActivity : PrivacyActivity() {
         val owner = intent.getStringExtra("watchOwner")
         if (local == null && mediaId.isNotBlank() && owner != null) {
             val verified = intent.getBooleanExtra("reportWatchProgress", false) &&
-                intent.getStringExtra("watchProcess") == WATCH_PROCESS
+                intent.getStringExtra("watchProcess") == PlaybackIntents.WATCH_PROCESS
             val start = WatchStart(restored?.getLong("position") ?: intent.getLongExtra("watchPosition", 0L),
                 verified, owner = owner, baselineMs = intent.getLongExtra("watchBaseline", -1L).takeIf { it >= 0 },
                 lookupTicket = intent.getStringExtra("watchLookup"))
-            watchSession = WatchReporter(playbackStorage, subtitleApi, owner, mediaId, start)
+            watchSession = WatchReporter(applicationContext, subtitleApi, owner, mediaId, start)
         } else if (local == null && mediaId.isNotBlank()) {
-            olderCoreScope = intent.getStringExtra("watchLegacyScope")?.takeIf { it == TransferHistory(playbackStorage).verifiedAccountScope() }
+            olderCoreScope = intent.getStringExtra("watchLegacyScope")?.takeIf { it == TransferHistory(applicationContext).verifiedAccountScope() }
         }
         miniCorner = MiniCorner.entries.firstOrNull { it.name == restored?.getString("miniCorner") }
             ?: MiniCorner.BOTTOM_LEFT
@@ -526,7 +485,7 @@ class PlaybackActivity : PrivacyActivity() {
             ?: listOfNotNull(restored?.getParcelable<ComponentName>("miniHost"))
         miniHosts.addAll(priorHosts.filter { it.packageName == packageName })
         @Suppress("DEPRECATION")
-        val callingHost = intent.getParcelableExtra<ComponentName>(CALLING_MINI_HOST)
+        val callingHost = intent.getParcelableExtra<ComponentName>(PlaybackIntents.CALLING_MINI_HOST)
         if (miniHosts.isEmpty() && callingHost?.packageName == packageName) miniHosts.add(callingHost)
         intent.removeExtra(InAppPlayback.EXTRA_RECOVER)
         intent.removeExtra(InAppPlayback.EXTRA_HOST)
@@ -781,14 +740,14 @@ class PlaybackActivity : PrivacyActivity() {
         mime = mediaMime(false, next.links)
         hasPlayed = false
         videoQueue = updated
-        setIntent(intent(playbackStorage, next.video.file(), next.links, next.captions, next.folderPath, next.start, queueId,
+        setIntent(PlaybackIntents.intent(applicationContext, next.video.file(), next.links, next.captions, next.folderPath, next.start, queueId,
             cacheVersion = cacheVersion).putExtra("accountGeneration", playbackAccountSession?.generation))
         readSubtitleOptions()
         restoreLocalSubtitle()
         configureSubtitleTracks(reset = true)
         view?.let(::applyCaptionAppearance)
         val start = next.start
-        watchSession = start.owner?.let { WatchReporter(playbackStorage, subtitleApi, it, mediaId, start) }
+        watchSession = start.owner?.let { WatchReporter(applicationContext, subtitleApi, it, mediaId, start) }
         olderCoreScope = start.legacyScope?.takeIf { it == playbackAccount }
         source = null
         sources = playable
@@ -803,15 +762,11 @@ class PlaybackActivity : PrivacyActivity() {
 
     private fun showQueue() {
         val entries = videoQueue ?: return
-        AlertDialog.Builder(this).setTitle(R.string.queue_title)
-            .setSingleChoiceItems(entries.videos.map(QueueVideo::title).toTypedArray(), entries.currentIndex) { dialog, i ->
-                dialog.dismiss()
-                showQueueItem(entries.videos[i])
-            }
+        entries.dialog(this, ::showQueueItem)
             .setNeutralButton(if (entries.autoplay) R.string.queue_disable_auto else R.string.queue_enable_auto) { _, _ ->
                 if (editQueue { it.copy(autoplay = !it.autoplay) } != null) showQueue()
             }
-            .setNegativeButton(R.string.ui_close, null).show()
+            .show()
     }
 
     private fun showQueueItem(video: QueueVideo) {
@@ -1617,7 +1572,7 @@ class PlaybackActivity : PrivacyActivity() {
                     }
                     val app = application as DroidApplication
                     val scope = verifiedPlaybackOwner()
-                    if (playbackStorage === app && scope != null &&
+                    if (applicationContext === app && scope != null &&
                         watchHistory.checkpointDevice(scope, QueueVideo(mediaId, mediaName, null), accepted, duration, ended)) {
                         WorkspaceWidget.refresh(app)
                     }
@@ -2247,7 +2202,7 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     private fun verifiedPlaybackOwner() = playbackAccount?.takeIf {
-        !appLocked && it == TransferHistory(playbackStorage).verifiedAccountScope()
+        !appLocked && it == TransferHistory(applicationContext).verifiedAccountScope()
     }
 
     internal fun ownsPlaybackData() = InAppPlayback.isCurrent(this) && !isFinishing && !appLocked &&
@@ -2258,7 +2213,7 @@ class PlaybackActivity : PrivacyActivity() {
         val owner = verifiedPlaybackOwner()
         val file = mediaId.takeIf(String::isNotEmpty)?.let { CloudFile(it, mediaName, false, parentId = parent) }
         episodeWork = if (owner != null && file != null) {
-            val confirmed = runCatching { ScreenBindings(playbackStorage).read(owner)[file.id] }.getOrNull()
+            val confirmed = runCatching { ScreenBindings(applicationContext).read(owner)[file.id] }.getOrNull()
             playbackWork(file, confirmed)
         } else null
         skipRules = episodeWork?.let { episodeSkips.read(checkNotNull(owner), it) } ?: EpisodeSkipRules()
@@ -2288,55 +2243,16 @@ class PlaybackActivity : PrivacyActivity() {
         val marks = playbackMarks.read(key)
         val revision = sourceRevision
         fun current() = ownsMarks() && revision == sourceRevision && playbackIsVisible() && !controlsLocked
-        fun clock(position: Long) = elapsedPlaybackTime(position)
-        fun save(value: PlaybackMarks) {
-            playbackMarks.save(key, value)
-            markOptions()
+        showPlaybackMarks(player, marks, playbackLoop, ::current,
+            persist = { playbackMarks.save(key, it) },
+            reopen = ::markOptions,
+            seek = { cancelSeekPreview(); player.seekTo(it) },
+        ) { range ->
+            skipMessage?.dismiss()
+            cancelSeekPreview()
+            playbackLoop.start(range, player.currentPosition)?.let(player::seekTo)
+            scheduleEpisodeSkipping(player.isPlaying)
         }
-        fun setPoint(start: Boolean) {
-            val position = player.currentPosition
-            val next = if (start) marks.copy(a = position) else marks.copy(b = position)
-            if (position !in 0..player.duration || (next.a != null && next.b != null && next.range(player.duration) == null)) {
-                Toast.makeText(this, R.string.playback_loop_invalid, Toast.LENGTH_LONG).show()
-                return
-            }
-            playbackLoop.stop()
-            save(next)
-        }
-        val entries = buildList<Pair<String, () -> Unit>> {
-            add(getString(R.string.playback_bookmark_add, clock(player.currentPosition)) to {
-                if (player.currentPosition in 0..player.duration) save(marks.add(player.currentPosition))
-            })
-            add(getString(R.string.playback_loop_a, marks.a?.let(::clock) ?: getString(R.string.playback_loop_none)) to { setPoint(true) })
-            add(getString(R.string.playback_loop_b, marks.b?.let(::clock) ?: getString(R.string.playback_loop_none)) to { setPoint(false) })
-            if (playbackLoop.range != null) add(getString(R.string.playback_loop_off) to { playbackLoop.stop(); markOptions() })
-            else marks.range(player.duration)?.let { range ->
-                add(getString(R.string.playback_loop_on, clock(range.start), clock(range.end)) to {
-                    skipMessage?.dismiss()
-                    cancelSeekPreview()
-                    playbackLoop.start(range, player.currentPosition)?.let(player::seekTo)
-                    scheduleEpisodeSkipping(player.isPlaying)
-                })
-            }
-            if (marks.a != null || marks.b != null) add(getString(R.string.playback_loop_clear) to {
-                playbackLoop.stop()
-                save(marks.copy(a = null, b = null))
-            })
-            marks.bookmarks.forEach { point ->
-                add(getString(R.string.playback_bookmark_at, clock(point)) to {
-                    AlertDialog.Builder(this@PlaybackActivity).setTitle(clock(point))
-                        .setPositiveButton(R.string.playback_bookmark_jump) { _, _ ->
-                            if (current() && point < player.duration) { cancelSeekPreview(); player.seekTo(point) }
-                        }
-                        .setNeutralButton(R.string.playback_bookmark_remove) { _, _ ->
-                            if (current()) save(marks.copy(bookmarks = marks.bookmarks - point))
-                        }.setNegativeButton(R.string.ui_cancel, null).show()
-                })
-            }
-        }
-        AlertDialog.Builder(this).setTitle(R.string.playback_marks)
-            .setItems(entries.map { it.first }.toTypedArray()) { _, index -> if (current()) entries[index].second() }
-            .setNegativeButton(R.string.ui_close, null).show()
     }
 
     private fun exportVideo() {
@@ -2362,51 +2278,14 @@ class PlaybackActivity : PrivacyActivity() {
             return
         }
         val current = episodeGeneration.value
-        val fields = listOf(
-            R.string.skip_intro_start to skipRules.intro?.start, R.string.skip_intro_end to skipRules.intro?.end,
-            R.string.skip_outro_start to skipRules.outro?.start, R.string.skip_outro_end to skipRules.outro?.end,
-        ).map { (label, value) ->
-            val entry = androidx.appcompat.widget.AppCompatEditText(this).apply {
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                hint = getString(label)
-                setText(value?.div(1000L)?.toString().orEmpty())
-            }
-            entry
-        }
-        val form = column().apply {
-            setPaddingRelative(dp(20), dp(4), dp(20), 0)
-            fields.forEach { addFullWidth(it) }
-        }
-        fun stillCurrent() = current == episodeGeneration.value && owner == verifiedPlaybackOwner() && ownsPlaybackData()
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.skip_title)
-            .setView(android.widget.ScrollView(this).apply { addView(form) })
-            .setPositiveButton(R.string.ui_save, null)
-            .setNeutralButton(R.string.skip_once) { _, _ -> if (stillCurrent()) skipState.cancel() }
-            .setNegativeButton(R.string.ui_cancel, null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (!stillCurrent()) { dialog.dismiss(); return@setOnClickListener }
-                val values = fields.map { it.text.toString().trim() }
-                val parsed = runCatching {
-                    fun read(index: Int): SkipInterval? {
-                        if (values[index].isEmpty() && values[index + 1].isEmpty()) return null
-                        val start = values[index].toLong()
-                        val end = values[index + 1].toLong()
-                        require(start in 0L..86_400L && end in 0L..86_400L)
-                        return SkipInterval(start * 1_000, end * 1_000)
-                    }
-                    EpisodeSkipRules(read(0), read(2))
-                }.getOrNull()
-                if (parsed == null) {
-                    Toast.makeText(this, R.string.skip_invalid, Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                episodeSkips.save(owner, work, parsed)
-                applyEpisodeSkipRules(parsed)
-                dialog.dismiss()
-            }
-        }
-        dialog.show()
+        showSkipEditor(skipRules,
+            stillCurrent = { current == episodeGeneration.value && owner == verifiedPlaybackOwner() && ownsPlaybackData() },
+            skipOnce = { skipState.cancel() },
+            save = { rules ->
+                episodeSkips.save(owner, work, rules)
+                applyEpisodeSkipRules(rules)
+            },
+        )
     }
 
     private fun backgroundAudioActive() = backgroundAudio != null && BackgroundAudio.current === backgroundAudio &&
@@ -2692,10 +2571,10 @@ class PlaybackActivity : PrivacyActivity() {
 
     private fun browseSubtitleFolder() {
         val episode = episodeGeneration.value
-        val history = TransferHistory(playbackStorage)
+        val history = TransferHistory(applicationContext)
         val sessionOwner = history.currentAccountScope()
         val cacheOwner = history.verifiedAccountScope()
-        val cache = DriveListingCache(playbackStorage)
+        val cache = DriveListingCache(applicationContext)
         showCloudSubtitlePicker(this, subtitleFolderPath,
             readFolder = { parent ->
                 val ticket = cache.beginRead()
@@ -2728,7 +2607,7 @@ class PlaybackActivity : PrivacyActivity() {
         return when {
             operation == "links" && owner != null -> subtitleApi.call(operation, argument, "owner" to owner)
             operation == "links" && deviceScope != null ->
-                subtitleApi.deviceScopedPlaybackLinks(TransferHistory(playbackStorage), deviceScope, argument.second)
+                subtitleApi.deviceScopedPlaybackLinks(TransferHistory(applicationContext), deviceScope, argument.second)
             else -> subtitleApi.call(operation, argument)
         }
     }
@@ -2843,111 +2722,7 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     companion object {
-        private val WATCH_PROCESS = UUID.randomUUID().toString()
         private const val VIDEO_CONTROLS_TIMEOUT_MS = 3_500
         private const val SIDECAR_ID = "pikpak-sidecar"
-        private const val CALLING_MINI_HOST = "calling_mini_host"
-
-        internal fun localIntent(context: Context, uri: Uri, title: String) =
-            Intent(context, PlaybackActivity::class.java)
-                .setData(uri).putExtra("name", title).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-        internal fun offlineIntent(context: Context, download: OfflineDownload, access: PlaybackAccess) =
-            localIntent(context, download.uri, download.name)
-                .putExtra("offlineDownload", true)
-                .putExtra("id", download.fileId)
-                .putExtra("audio", download.audio)
-                .putExtra("playbackAccountScope", access.owner)
-                .putExtra("accountGeneration", access.stamp?.generation)
-
-        internal fun intent(
-            context: Context, file: CloudFile, response: JSONObject,
-            subtitles: List<CloudFile>, folderPath: List<Folder> = emptyList(),
-            watchStart: WatchStart = WatchStart(0, false),
-            queueId: String? = null,
-            openedAt: Long? = null,
-            cacheVersion: String = file.modified,
-        ) =
-            Intent(context, PlaybackActivity::class.java)
-                .apply { if (context is LibraryDetailActivity) putExtra(CALLING_MINI_HOST, context.componentName) }
-                .putExtra("id", file.id)
-                .putExtra("videoQueue", queueId)
-                .putExtra("playbackOpenedAt", openedAt ?: android.os.SystemClock.elapsedRealtime())
-                .putExtra("playbackCacheVersion", cacheVersion)
-                .putExtra("accountGeneration", (context.applicationContext as? DroidApplication)?.accounts?.current?.value?.generation)
-                .putExtra("watchOwner", watchStart.owner)
-                .putExtra("watchBaseline", watchStart.baselineMs ?: -1L)
-                .putExtra("watchLookup", watchStart.lookupTicket)
-                .putExtra("watchLegacyScope", watchStart.legacyScope)
-                .putExtra("watchDeviceScope", watchStart.deviceScope)
-                .putExtra("watchProcess", WATCH_PROCESS)
-                .putExtra("playbackAccountScope", TransferHistory(context).verifiedAccountScope())
-                .putExtra("reportWatchProgress", watchStart.verified)
-                .putExtra("watchPosition", watchStart.position)
-                .putExtra("watchWarning", watchStart.warning)
-                .putExtra("name", file.name)
-                .putExtra("playbackParent", file.parentId ?: folderPath.lastOrNull()?.id)
-                .putExtra("audio", file.category == FileCategory.Audio)
-                .putExtra("sources", response.toString())
-                .putExtra("subtitles", JSONArray(subtitles.map {
-                    JSONObject().put("id", it.id).put("name", it.name)
-                }).toString())
-                .putExtra("subtitleFolderPath", JSONArray(folderPath.map {
-                    JSONObject().put("id", it.id).put("name", it.name)
-                }).toString())
-    }
-}
-
-internal class PlaybackControlRows(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
-    private lateinit var primaryControls: LinearLayout
-    private lateinit var secondaryControls: LinearLayout
-    private lateinit var spacer: View
-
-    override fun onFinishInflate() {
-        super.onFinishInflate()
-        primaryControls = findViewById(R.id.playback_primary_controls)
-        secondaryControls = findViewById(R.id.playback_secondary_controls)
-        spacer = findViewById(R.id.playback_controls_spacer)
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val buttons = primaryControls.children + secondaryControls.children
-        val buttonsWidth = buttons.filter { it.visibility != GONE }.sumOf { it.layoutParams.width }
-        val availableWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        val stacked = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && availableWidth < buttonsWidth
-        val nextOrientation = if (stacked) VERTICAL else HORIZONTAL
-        if (orientation != nextOrientation) {
-            orientation = nextOrientation
-            gravity = if (stacked) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
-            spacer.showWhen(!stacked)
-        }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-}
-
-internal class PlaybackTimeline(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
-    private lateinit var clocks: List<TextView>
-    private val longestClock = elapsedPlaybackTime(35_999_999_000L) // 9999:59:59
-
-    override fun onFinishInflate() {
-        super.onFinishInflate()
-        clocks = listOf(
-            findViewById(androidx.media3.ui.R.id.exo_position),
-            findViewById(androidx.media3.ui.R.id.exo_duration),
-            findViewById(R.id.playback_unknown_duration),
-        )
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val availableWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-        // Leave at least half of a narrow timeline for seeking even at large text sizes.
-        val limit = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE
-            else availableWidth / 4
-        // Use font metrics and a multi-day clock, so an episode or source never determines the slot width.
-        val width = clocks.maxOf { clock ->
-            kotlin.math.ceil(clock.paint.measureText(longestClock)).toInt() + clock.compoundPaddingLeft + clock.compoundPaddingRight
-        }.coerceAtMost(limit)
-        clocks.forEach { it.layoutParams.width = width }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }

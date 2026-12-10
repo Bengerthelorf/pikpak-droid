@@ -13,7 +13,6 @@
     <string name="ui_automatic">Automatic</string>
     <string name="ui_back_to_files">Back to files</string>
     <string name="ui_browse_shared_files">Browse shared files</string>
-    <string name="ui_bundled_core_version">Bundled core %1$s</string>
     <string name="ui_directory_cache">Directory cache</string>
     <string name="ui_cache_directory_now">Update directory cache</string>
     <string name="ui_library_cache">Media library cache</string>
@@ -73,7 +72,6 @@
     <string name="ui_core_is_current">Your core is up to date.</string>
     <string name="ui_core_next_start">Next launch: %1$s</string>
     <string name="ui_core_updates_description">Get the Android core from Bengerthelorf/pikpaktui</string>
-    <string name="ui_core_verification_failed">Core verification failed. The current version is still available.</string>
     <string name="ui_core_verified">Core verified. It will be used the next time you open the app.</string>
     <string name="ui_cover_load_failed">Could not load cover options. Try again.</string>
     <string name="ui_cover_selected_descendants">Contains selected items</string>
@@ -149,10 +147,6 @@
     <string name="ui_group_by">Group by</string>
     <string name="ui_icon_view">Icons</string>
     <string name="ui_id_detail">ID: %1$s</string>
-    <string name="ui_import_core_description">Use a locally built Android ARM64 library</string>
-    <string name="ui_import_development_core">Import a development core file</string>
-    <string name="ui_import_local_core">Import local build</string>
-    <string name="ui_import_local_core_description">Enter the SHA-256 of your own .so build. The core runs within the app and can access the current account.</string>
     <string name="ui_import_local_subtitles">Import local subtitles</string>
     <string name="ui_item_actions">Actions for %1$s</string>
     <string name="ui_items_count">Items: %1$d</string>
@@ -255,7 +249,6 @@
     <string name="ui_rename">Rename</string>
     <string name="ui_renaming">Renaming</string>
     <string name="ui_restore">Restore</string>
-    <string name="ui_restore_bundled_core">Restore bundled core</string>
     <string name="ui_restore_to_drive">Save to cloud drive</string>
     <string name="ui_restored">Restored</string>
     <string name="ui_restoring">Restoring</string>
@@ -314,7 +307,6 @@
     <string name="ui_size_group_small">Under 1 MiB</string>
     <string name="ui_sort_by">Sort by</string>
     <string name="ui_sort_order">Sort order</string>
-    <string name="ui_standalone_core_version">Standalone core %1$s</string>
     <string name="ui_start_download">Start download</string>
     <string name="ui_stop_cache">Stop caching</string>
     <string name="ui_subtitle_file_types">Choose an SRT, ASS, SSA, VTT or TTML subtitle file.</string>
@@ -362,4 +354,14 @@
     <string name="ui_waiting">Waiting</string>
     <string name="ui_waiting_for_status">Waiting for status</string>
     <string name="ui_yesterday">Yesterday</string>
+    <string name="drive_more">More</string>
+    <string name="drive_edit">Edit</string>
+    <string name="drive_playback">Playback</string>
+    <string name="drive_queue_empty">The playback queue is empty</string>
+    <string name="core_setup_needed">Set up PikPak Core</string>
+    <string name="core_setup_description">The app downloads Core from GitHub once and keeps it on this device.</string>
+    <string name="core_checking">Checking GitHub releases…</string>
+    <string name="core_downloading">Downloading %1$s · %2$d%%</string>
+    <string name="core_verifying">Verifying Core…</string>
+    <string name="core_restore_version">Use version %1$s</string>
 </resources>

@@ -4,39 +4,48 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.text.InputType
-import android.text.TextUtils
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
-import android.view.autofill.AutofillManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.app.AlertDialog
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
-import dev.oneuiproject.oneui.layout.ToolbarLayout
+import com.snaix.pikpak.account.LoginView
+import com.snaix.pikpak.cloud.CloudFile
+import com.snaix.pikpak.cloud.containsPikPakShare
+import com.snaix.pikpak.cloud.readableBytes
+import com.snaix.pikpak.cloud.safeFileName
+import com.snaix.pikpak.drive.Choice
+import com.snaix.pikpak.drive.CloudActions
+import com.snaix.pikpak.library.ui.CornerStatusBadge
+import com.snaix.pikpak.library.ui.libraryDetailSafeInsets
+import com.snaix.pikpak.player.InAppPlayback
+import com.snaix.pikpak.player.MiniPlayerHostActivity
+import com.snaix.pikpak.player.PlaybackAccess
+import com.snaix.pikpak.player.PlaybackIntents
+import com.snaix.pikpak.settings.appearancePreferences
+import com.snaix.pikpak.share.IncomingLinks
+import com.snaix.pikpak.transfer.*
+import com.snaix.pikpak.ui.PreviewBackCallback
+import com.snaix.pikpak.ui.Symbol
+import com.snaix.pikpak.ui.dp
+import com.snaix.pikpak.update.AUTO_APP_UPDATE_CHECK
+import com.snaix.pikpak.update.AUTO_APP_UPDATE_DEFAULT
+import com.snaix.pikpak.update.installedAppVersion
+import com.snaix.pikpak.workspace.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : MiniPlayerHostActivity() {
-    @androidx.annotation.VisibleForTesting
-    internal var fixtureCloudModel: CloudModel? = null
-    internal val model get() = fixtureCloudModel ?: (application as DroidApplication).cloudModel
+    internal val model get() = (application as DroidApplication).cloudModel
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private var pendingTransfer: Intent? = null
     private var pendingLauncher: String? = null
@@ -95,7 +104,7 @@ class MainActivity : MiniPlayerHostActivity() {
     }
 
     internal fun askLibraryNotifications() {
-        if (fixtureMode || fixtureCloudModel != null || android.os.Build.VERSION.SDK_INT < 33) return
+        if (android.os.Build.VERSION.SDK_INT < 33) return
         val permission = android.Manifest.permission.POST_NOTIFICATIONS
         if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(permission)
@@ -107,7 +116,6 @@ class MainActivity : MiniPlayerHostActivity() {
     private lateinit var transferPicker: TransferPickerState
     private var workspace: WorkspaceView? = null
     private var login: LoginView? = null
-    private var fixtureMode = false
     private var viewStage = -1
     private val pendingLinks = ArrayDeque<String>()
     private data class PendingFiles(val files: IncomingFiles.Selection, val owner: String, val session: TransferSession?)
@@ -179,13 +187,27 @@ class MainActivity : MiniPlayerHostActivity() {
         if (uri != null) afterAppUnlock {
             lifecycleScope.launch {
                 val title = withContext(Dispatchers.IO) { queryName(uri) } ?: getString(R.string.ui_local_video)
-                afterAppUnlock { startActivity(PlaybackActivity.localIntent(this@MainActivity, uri, title)) }
+                afterAppUnlock { startActivity(PlaybackIntents.localIntent(this@MainActivity, uri, title)) }
             }
         }
     }
 
+    private val installCore = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (CoreRuntime.active == null) finish()
+        else if (!::content.isInitialized) openWorkspace(null)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val installing = savedInstanceState?.getBoolean("installingCore") == true
+        if (CoreRuntime.active == null) {
+            if (!installing) installCore.launch(Intent(this, CoreSettingsActivity::class.java))
+            return
+        }
+        openWorkspace(savedInstanceState.takeUnless { installing })
+    }
+
+    private fun openWorkspace(savedInstanceState: Bundle?) {
         transferPicker = TransferPickerState(cacheDir, savedInstanceState)
         pickerGeneration = savedInstanceState?.getString("pickerGeneration")
         enableEdgeToEdge()
@@ -233,12 +255,12 @@ class MainActivity : MiniPlayerHostActivity() {
         val freshLauncherEntry = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
             intent.hasCategory(Intent.CATEGORY_LAUNCHER) && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
         afterAppUnlock {
-            if (freshLauncherEntry && !fixtureMode && model.signedIn && !model.starting && !model.addingAccount) {
+            if (freshLauncherEntry && model.signedIn && !model.starting && !model.addingAccount) {
                 model.open(model.startupPage)
             }
             startWorkspace()
         }
-        if (fixtureCloudModel == null) LauncherShortcuts.publish(this)
+        LauncherShortcuts.publish(this)
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             if (!acceptWidget(intent) && !acceptLauncher(intent)) acceptLinkIntent(intent)
         }
@@ -246,8 +268,7 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private var recoveryOverlay: FrameLayout? = null
 
-    @androidx.annotation.VisibleForTesting
-    internal fun showRecovery(failed: Boolean) {
+    private fun showRecovery(failed: Boolean) {
         recoveryOverlay?.let(content::removeView)
         if (failed && workspace?.hasContentForRecovery() != true) {
             recoveryOverlay = null
@@ -284,7 +305,7 @@ class MainActivity : MiniPlayerHostActivity() {
     }
 
     private fun startWorkspace() {
-        actions = productionActions()
+        actions = createActions()
         lifecycleScope.launch {
             var previous = model.accountSession()
             (application as DroidApplication).accounts.current.collect { current ->
@@ -315,7 +336,6 @@ class MainActivity : MiniPlayerHostActivity() {
                     else -> 1
                 }
             }.collect { stage ->
-                if (fixtureMode) return@collect
                 recoveryOverlay?.let(content::removeView)
                 recoveryOverlay = null
                 content.getChildAt(0)?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -338,10 +358,8 @@ class MainActivity : MiniPlayerHostActivity() {
         }
         lifecycleScope.launch {
             PreviewWarmupService.indexCommits.collect {
-                if (!fixtureMode) {
-                    if (model.page == Page.Library && !appLocked) model.refreshLibraryAfterIndexCommit()
-                    else model.reloadCachedFolderStats()
-                }
+                if (model.page == Page.Library && !appLocked) model.refreshLibraryAfterIndexCommit()
+                else model.reloadCachedFolderStats()
             }
         }
         lifecycleScope.launch {
@@ -373,6 +391,10 @@ class MainActivity : MiniPlayerHostActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (!::transferPicker.isInitialized) {
+            outState.putBoolean("installingCore", true)
+            return
+        }
         outState.putParcelable("pendingTransfer", pendingTransfer)
         outState.putString("pendingLauncher", pendingLauncher)
         outState.putString("pendingLauncherOwner", pendingLauncherOwner)
@@ -384,9 +406,10 @@ class MainActivity : MiniPlayerHostActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (!::content.isInitialized) return
         updateMiniBack()
         workspace?.openLibraryChildIfNeeded()
-        if (!appLocked && !fixtureMode && fixtureCloudModel == null && !isInPictureInPictureMode) lifecycleScope.launch {
+        if (!appLocked && !isInPictureInPictureMode) lifecycleScope.launch {
             val release = (application as DroidApplication).appUpdateChecks.automatic() ?: return@launch
             if (!appLocked && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isFinishing &&
                 !isInPictureInPictureMode && appearancePreferences().getBoolean(AUTO_APP_UPDATE_CHECK, AUTO_APP_UPDATE_DEFAULT) &&
@@ -426,13 +449,13 @@ class MainActivity : MiniPlayerHostActivity() {
         workspace?.dispose()
         incomingDialog?.setOnDismissListener(null)
         incomingDialog?.dismiss()
-        if (isFinishing) transferPicker.clear()
+        if (isFinishing && ::transferPicker.isInitialized) transferPicker.clear()
         zipSelection?.zip?.close()
         zipSelection = null
         super.onDestroy()
     }
 
-    private fun showStage(stage: Int, screenModel: CloudModel = model, screenActions: CloudActions = actions) {
+    private fun showStage(stage: Int) {
         if (viewStage == stage) return
         if (viewStage == 2 && stage == 1) {
             InAppPlayback.closeCloudPlayback()
@@ -452,29 +475,21 @@ class MainActivity : MiniPlayerHostActivity() {
                 }, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
             }
             1 -> {
-                login = LoginView(this, screenModel, screenActions)
+                login = LoginView(this, model, actions)
                 login!!.root
             }
             else -> {
-                workspace = WorkspaceView(this, screenModel, screenActions)
+                workspace = WorkspaceView(this, model, actions)
                 workspace!!.host
             }
         }
         content.addView(next)
-        if (!fixtureMode) {
-            if (stage == 2) { openPendingTransfer(); showPendingLink(); showPendingFiles() }
-            openPendingLauncher()
-            openPendingWidget()
-        }
+        if (stage == 2) { openPendingTransfer(); showPendingLink(); showPendingFiles() }
+        openPendingLauncher()
+        openPendingWidget()
     }
 
-    internal fun showFixture(fixture: CloudModel, signedIn: Boolean = true) {
-        fixtureMode = true
-        viewStage = -1
-        showStage(if (signedIn) 2 else 1, fixture, CloudActions(this, fixture))
-    }
-
-    private fun productionActions() = CloudActions(this, model).apply {
+    private fun createActions() = CloudActions(this, model).apply {
         chooseUpload = { folder -> launchTransferPicker {
             transferPicker.saveUpload(folder)
             upload.launch(arrayOf("*/*"))
@@ -571,6 +586,7 @@ class MainActivity : MiniPlayerHostActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!::content.isInitialized) return
         if (intent.action == TransferService.DETAIL) {
             pendingTransfer = intent
             openPendingTransfer()
@@ -728,133 +744,4 @@ class MainActivity : MiniPlayerHostActivity() {
             window.decorView.post { showPendingLink() }
         }
     }
-}
-
-private class LoginView(
-    activity: MainActivity,
-    private val model: CloudModel,
-    private val actions: CloudActions,
-) {
-    val root = ToolbarLayout(activity).apply {
-        setTitle(activity.getString(R.string.app_name))
-        showNavigationButton = false
-        isExpandable = true
-        setExpanded(true, false)
-    }
-    private val content = activity.column().apply { setPadding(activity.dp(24), activity.dp(16), activity.dp(24), activity.dp(22)) }
-    private val message = activity.label("", 14f).apply {
-        setTextColor(activity.themeColor(com.google.android.material.R.attr.colorError))
-        setLines(2)
-        ellipsize = TextUtils.TruncateAt.END
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        visibility = View.INVISIBLE
-        setOnClickListener {
-            AlertDialog.Builder(activity).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
-        }
-    }
-    private val email = field(activity, activity.getString(R.string.ui_email), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-    private val password = field(activity, activity.getString(R.string.ui_password), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, password = true)
-    private val remember = AppCompatCheckBox(activity).apply {
-        text = activity.getString(R.string.ui_remember_sign_in)
-    }
-    private val signIn = activity.button(activity.getString(R.string.ui_sign_in)) {
-        val emailValue = email.editText?.text?.toString().orEmpty()
-        val passwordValue = password.editText?.text?.toString().orEmpty()
-        if (emailValue.isNotBlank() && passwordValue.isNotEmpty()) {
-            WindowCompat.getInsetsController(activity.window, content).hide(androidx.core.view.WindowInsetsCompat.Type.ime())
-            model.login(emailValue, passwordValue, remember.isChecked) {
-                runCatching { activity.getSystemService(AutofillManager::class.java)?.commit() }
-                password.editText?.text?.clear()
-            }
-        } else {
-            showMessage(activity.getString(R.string.ui_missing_credentials))
-        }
-    }.apply {
-        isSingleLine = true
-        ellipsize = TextUtils.TruncateAt.END
-    }
-    private val verification = activity.button(activity.getString(R.string.ui_verify_in_browser)) { model.challenge?.let(actions::openVerification) }
-    private val retrySession = activity.button(activity.getString(R.string.ui_retry_session), model::restoreSession)
-    private val manualLogin = activity.button(activity.getString(R.string.ui_sign_in_password), model::useLoginForm)
-    private val job: Job
-
-    init {
-        val heading = activity.label("", 16f).apply {
-            setPadding(0, 0, 0, activity.dp(17))
-        }
-        content.addFullWidth(heading)
-        val accounts = activity.button(activity.getString(R.string.account_switch)) { activity.chooseAccount(model) }
-        val cancelAccount = activity.button(activity.getString(R.string.ui_cancel), model::cancelAccountLogin)
-        listOf(email, password, remember, message, retrySession, manualLogin, signIn,
-            accounts, cancelAccount).forEach { view ->
-            content.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).also { it.bottomMargin = activity.dp(10) })
-        }
-        val utility = activity.row()
-        utility.addView(activity.button(activity.getString(R.string.ui_local_gcid)) { actions.chooseHash() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        utility.addView(activity.button(activity.getString(R.string.ui_appearance), actions::theme),
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-                marginStart = activity.resources.getDimensionPixelSize(R.dimen.action_button_spacing)
-            })
-        content.addFullWidth(utility)
-        // A browser challenge is appended so it does not move the form's existing actions.
-        verification.visibility = View.GONE
-        content.addView(verification, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = activity.dp(10)
-        })
-        root.addView(ScrollView(activity).apply { addView(content) }, ToolbarLayout.ToolbarLayoutParams(MATCH_PARENT, MATCH_PARENT))
-        job = activity.lifecycleScope.launch {
-            model.observe { LoginState(model.busy, model.authError, model.challenge, model.canRetrySession,
-                model.accountProfiles.isNotEmpty(), model.accountEmail, model.addingAccount, model.signedIn) }.collect {
-                (busy, error, challenge, canRetrySession, hasAccounts, accountEmail, adding, signedIn) ->
-                accounts.showWhen(hasAccounts)
-                accounts.isEnabled = busy == null
-                cancelAccount.showWhen(adding && signedIn)
-                cancelAccount.isEnabled = busy == null
-                if (email.editText?.text.isNullOrBlank() && accountEmail != null && !adding) {
-                    email.editText?.setText(accountEmail)
-                }
-                heading.text = if (canRetrySession) activity.getString(R.string.ui_session_unavailable) else activity.getString(R.string.ui_sign_in_cloud_intro)
-                listOf(email, password, remember, signIn).forEach { it.showWhen(!canRetrySession) }
-                manualLogin.showWhen(canRetrySession)
-                manualLogin.isEnabled = busy == null
-                signIn.isEnabled = busy == null
-                signIn.text = busy ?: activity.getString(R.string.ui_sign_in)
-                email.isEnabled = busy == null
-                password.isEnabled = busy == null
-                remember.isEnabled = busy == null
-                showMessage(error)
-                verification.showWhen(challenge != null)
-                verification.isEnabled = busy == null
-                retrySession.showWhen(canRetrySession)
-                retrySession.isEnabled = busy == null
-            }
-        }
-    }
-
-    private fun showMessage(value: String?) {
-        message.text = value.orEmpty()
-        message.visibility = if (value.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
-    }
-
-    private data class LoginState(
-        val busy: String?, val error: String?, val challenge: String?, val canRetrySession: Boolean,
-        val hasAccounts: Boolean, val accountEmail: String?, val adding: Boolean, val signedIn: Boolean,
-    )
-
-    private fun field(activity: MainActivity, title: String, kind: Int, password: Boolean = false) =
-        TextInputLayout(activity).apply {
-            hint = title
-            if (password) endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
-            addView(TextInputEditText(context).apply {
-                id = if (password) R.id.login_password else R.id.login_email
-                inputType = kind
-                isSingleLine = true
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-                if (password) setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
-                else setAutofillHints(View.AUTOFILL_HINT_USERNAME, View.AUTOFILL_HINT_EMAIL_ADDRESS)
-                isSaveEnabled = !password
-            })
-        }
-
-    fun dispose() { job.cancel() }
 }

@@ -1,24 +1,24 @@
 package com.snaix.pikpak
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.repeatOnLifecycle
+import com.snaix.pikpak.update.CoreInstall
+import com.snaix.pikpak.update.InstallState
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.Process
-import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.AppCompatEditText
-import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import com.snaix.pikpak.cloud.readableBytes
+import com.snaix.pikpak.player.MiniPlayerHostActivity
+import com.snaix.pikpak.ui.showBackButton
 import dev.oneuiproject.oneui.layout.ToolbarLayout
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class CoreSettingsActivity : MiniPlayerHostActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,58 +34,34 @@ class CoreSettingsActivity : MiniPlayerHostActivity() {
 }
 
 class CorePreferences : PreferenceFragmentCompat() {
+    private val install by lazy { ViewModelProvider(this)[CoreInstall::class.java] }
     private lateinit var current: Preference
     private lateinit var checkUpdates: Preference
-    private lateinit var importCore: Preference
     private lateinit var restore: Preference
     private lateinit var close: Preference
-    private var busy = false
     private var expectedVersion: String? = null
     private var expectedHash: String? = null
-    private var pickerHash: String? = null
+    private var confirmation: AlertDialog? = null
 
     private val probe = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val versionExpected = expectedVersion
-        val hashExpected = expectedHash
-        expectedHash = null
-        expectedVersion = null
-        (requireActivity() as PrivacyActivity).afterAppUnlock { finishProbe(result, versionExpected, hashExpected) }
-    }
-
-    private fun finishProbe(result: androidx.activity.result.ActivityResult, versionExpected: String?, hashExpected: String?) {
         val data = result.data
         val version = data?.getStringExtra("version")
         val revision = data?.getStringExtra("revision")
         val hash = data?.getStringExtra("sha")
         if (result.resultCode == Activity.RESULT_OK && version != null && revision != null && hash != null &&
-            hash == hashExpected && (versionExpected == null || versionExpected == version)) {
-            CoreRuntime.select(requireContext(), CoreVersion(version, revision, hash))
-            message(getString(R.string.ui_core_verified))
-        } else message(data?.getStringExtra("error") ?: getString(R.string.ui_core_verification_failed))
-        refresh()
-    }
-
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val hash = pickerHash
-        pickerHash = null
-        if (uri != null && hash != null) {
-            (requireActivity() as PrivacyActivity).afterAppUnlock { importDevelopmentFile(uri, hash) }
+            hash == expectedHash && version == expectedVersion) {
+            install.verified(CoreVersion(version, revision, hash))
+        } else {
+            install.state.value = InstallState.Message(getString(R.string.model_core_probe_failed))
         }
-    }
-
-    internal fun importDevelopmentFile(uri: android.net.Uri, hash: String) {
-        val context = requireContext().applicationContext
-        runWork({
-            val input = context.contentResolver.openInputStream(uri) ?: error(appString(R.string.ui_file_read_failed))
-            CoreRuntime.importDevelopment(context, hash, input)
-        }) { testCore(it, null) }
+        expectedVersion = null
+        expectedHash = null
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val context = requireContext()
         expectedVersion = savedInstanceState?.getString("version")
         expectedHash = savedInstanceState?.getString("sha")
-        pickerHash = savedInstanceState?.getString("picker")
         preferenceScreen = preferenceManager.createPreferenceScreen(context)
         fun row(label: String, action: (() -> Unit)? = null) = Preference(context).apply {
             title = label
@@ -94,51 +70,14 @@ class CorePreferences : PreferenceFragmentCompat() {
             if (action != null) setOnPreferenceClickListener { action(); true }
             preferenceScreen.addPreference(this)
         }
-        current = row(getString(R.string.ui_core_in_use))
-        checkUpdates = row(getString(R.string.ui_check_core_updates)) {
-            runWork(CoreReleases::latest) { release ->
-                val selected = CoreRuntime.pending(context)
-                val sameOrOlder = !CoreReleases.newer(release.version, CoreRuntime.bundled(context).version) ||
-                    (selected.version.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) && !CoreReleases.newer(release.version, selected.version))
-                if (sameOrOlder) message(getString(R.string.ui_core_is_current))
-                else AlertDialog.Builder(context).setTitle(getString(R.string.ui_update_core_title, release.version))
-                    .setMessage(getString(R.string.ui_update_core_body, readableBytes(release.size)))
-                    .setNegativeButton(getString(R.string.ui_cancel), null)
-                    .setPositiveButton(getString(R.string.ui_download_and_verify)) { _, _ ->
-                        runWork({ CoreRuntime.stage(context, release.sha256) { CoreReleases.download(release, it) } }) {
-                            testCore(it, release.version)
-                        }
-                    }.show()
-            }
-        }
-        checkUpdates.summary = getString(R.string.ui_core_updates_description)
-        importCore = row(getString(R.string.ui_import_development_core)) {
-            val field = AppCompatEditText(context).apply {
-                isSingleLine = true
-                hint = "SHA-256"
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            }
-            val input = FrameLayout(context).apply {
-                setPaddingRelative(context.dp(24), 0, context.dp(24), 0)
-                addView(field, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-            }
-            val box = AlertDialog.Builder(context).setTitle(getString(R.string.ui_import_local_core))
-                .setMessage(getString(R.string.ui_import_local_core_description))
-                .setView(input).setNegativeButton(getString(R.string.ui_cancel), null)
-                .setPositiveButton(getString(R.string.ui_choose_file)) { _, _ ->
-                    pickerHash = field.text.toString().trim().lowercase()
-                    picker.launch(arrayOf("*/*"))
-                }.show()
-            val choose = box.getButton(AlertDialog.BUTTON_POSITIVE)
-            choose.isEnabled = false
-            val hexDigest = Regex("[a-fA-F0-9]{64}")
-            field.doAfterTextChanged { choose.isEnabled = hexDigest.matches(it.toString().trim()) }
-        }
-        importCore.isVisible = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        importCore.summary = getString(R.string.ui_import_core_description)
-        restore = row(getString(R.string.ui_restore_bundled_core)) {
-            CoreRuntime.select(context, CoreRuntime.bundled(context))
-            refresh()
+        current = row("")
+        checkUpdates = row(getString(R.string.ui_check_core_updates), install::check)
+        restore = row("") {
+            val target = if (CoreRuntime.pending(context) != CoreRuntime.active) CoreRuntime.active
+                else CoreRuntime.previous(context)
+            target?.let { CoreRuntime.select(context, it) }
+            install.state.value = InstallState.Idle
+            render(InstallState.Idle)
         }
         close = row(getString(R.string.ui_close_to_switch_core)) {
             AlertDialog.Builder(context).setTitle(getString(R.string.ui_close_app_title))
@@ -150,32 +89,65 @@ class CorePreferences : PreferenceFragmentCompat() {
                 }.show()
         }
         preferenceScreen.applySummaryColors()
-        refresh()
-    }
-
-    private fun testCore(hash: String, version: String?) {
-        expectedHash = hash
-        expectedVersion = version
-        refresh()
-        probe.launch(Intent(requireContext(), CoreProbeActivity::class.java).putExtra("sha", hash))
-    }
-
-    private fun <T> runWork(work: () -> T, done: (T) -> Unit) {
-        if (busy) return
-        busy = true
-        refresh()
+        if (expectedHash != null) install.state.value = InstallState.Verifying
+        if (!CoreRuntime.restartRequired && CoreRuntime.active == null && install.state.value == InstallState.Idle) install.check()
         lifecycleScope.launch {
-            try {
-                done(withContext(Dispatchers.IO) { work() })
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (isAdded) AlertDialog.Builder(requireContext()).setTitle("PikPak Core").setMessage(e.message ?: getString(R.string.ui_update_failed))
-                    .setPositiveButton(getString(R.string.ui_ok), null).show()
-            } finally {
-                busy = false
-                if (isAdded) refresh()
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { install.state.collect(::render) }
+        }
+    }
+
+    private fun render(state: InstallState) {
+        val context = requireContext()
+        val active = CoreRuntime.active
+        val selected = CoreRuntime.pending(context)
+        val switching = active != null && selected != null && selected != active
+        val fallback = if (switching) active else CoreRuntime.previous(context)?.takeIf { it != active }
+        current.title = getString(if (active == null) R.string.core_setup_needed else R.string.ui_core_in_use)
+        current.summary = listOfNotNull(
+            active?.description ?: getString(R.string.core_setup_description),
+            CoreRuntime.recovery,
+            if (switching) getString(R.string.ui_core_next_start, selected.description) else null
+        ).joinToString("\n")
+        checkUpdates.title = when (state) {
+            InstallState.Checking -> getString(R.string.core_checking)
+            is InstallState.Downloading -> getString(R.string.core_downloading, state.version, state.percent)
+            InstallState.Verifying, is InstallState.Probe -> getString(R.string.core_verifying)
+            else -> getString(if (active == null) R.string.ui_retry else R.string.ui_check_core_updates)
+        }
+        checkUpdates.summary = (state as? InstallState.Message)?.text ?: getString(R.string.ui_core_updates_description)
+        checkUpdates.isEnabled = state == InstallState.Idle || state is InstallState.Message
+        restore.isVisible = active != null && fallback != null && checkUpdates.isEnabled
+        restore.title = getString(R.string.core_restore_version, fallback?.version.orEmpty())
+        close.isVisible = switching && checkUpdates.isEnabled
+        if (CoreRuntime.restartRequired) {
+            checkUpdates.isVisible = false
+            close.isVisible = true
+            return
+        }
+        when (state) {
+            is InstallState.Available -> if (confirmation == null) {
+                val release = state.release
+                confirmation = AlertDialog.Builder(context)
+                    .setTitle(getString(R.string.ui_update_core_title, release.version))
+                    .setMessage(getString(R.string.ui_update_core_body, readableBytes(release.size)))
+                    .setNegativeButton(R.string.ui_cancel, null)
+                    .setPositiveButton(R.string.ui_download_and_verify) { _, _ -> install.install(release) }
+                    .setOnDismissListener {
+                        confirmation = null
+                        install.state.compareAndSet(state, InstallState.Idle)
+                    }.show()
             }
+            is InstallState.Probe -> {
+                expectedVersion = state.release.version
+                expectedHash = state.release.sha256
+                install.state.value = InstallState.Verifying
+                probe.launch(Intent(context, CoreProbeActivity::class.java).putExtra("sha", expectedHash))
+            }
+            InstallState.Installed -> {
+                requireActivity().setResult(Activity.RESULT_OK)
+                requireActivity().finish()
+            }
+            else -> Unit
         }
     }
 
@@ -183,26 +155,12 @@ class CorePreferences : PreferenceFragmentCompat() {
         super.onSaveInstanceState(outState)
         outState.putString("version", expectedVersion)
         outState.putString("sha", expectedHash)
-        outState.putString("picker", pickerHash)
     }
 
-    private fun refresh() {
-        val selected = CoreRuntime.pending(requireContext())
-        val active = CoreRuntime.active
-        current.summary = listOfNotNull(
-            getString(if (active.sha256.isEmpty()) R.string.ui_bundled_core_version else R.string.ui_standalone_core_version,
-                active.description),
-            CoreRuntime.recovery,
-            if (selected != active) getString(R.string.ui_core_next_start, selected.description) else null
-        ).joinToString("\n")
-        val ready = !busy && expectedHash == null
-        checkUpdates.isEnabled = ready
-        importCore.isEnabled = ready
-        restore.isVisible = selected.sha256.isNotEmpty()
-        restore.isEnabled = ready
-        close.isVisible = selected != active
-        close.isEnabled = ready
+    override fun onDestroyView() {
+        confirmation?.setOnDismissListener(null)
+        confirmation?.dismiss()
+        confirmation = null
+        super.onDestroyView()
     }
-
-    private fun message(text: String) = Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()
 }

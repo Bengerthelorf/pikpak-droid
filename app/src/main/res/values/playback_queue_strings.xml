@@ -4,6 +4,7 @@
     <item name="playback_queue_next" type="id" />
     <string name="queue_title">Playback queue</string>
     <string name="queue_add">Add to playback queue</string>
+    <string name="queue_already_added">Already in playback queue</string>
     <string name="queue_added">Added to playback queue</string>
     <string name="queue_no_available">No available video in this direction</string>
     <string name="queue_save_failed">Could not save the playback queue</string>

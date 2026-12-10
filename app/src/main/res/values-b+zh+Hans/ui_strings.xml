@@ -13,7 +13,6 @@
     <string name="ui_automatic">自动</string>
     <string name="ui_back_to_files">返回文件</string>
     <string name="ui_browse_shared_files">浏览分享</string>
-    <string name="ui_bundled_core_version">内置核心 %1$s</string>
     <string name="ui_directory_cache">目录缓存</string>
     <string name="ui_cache_directory_now">建立或更新目录缓存</string>
     <string name="ui_library_cache">影视库缓存</string>
@@ -73,7 +72,6 @@
     <string name="ui_core_is_current">当前核心已是最新版本。</string>
     <string name="ui_core_next_start">下次启动：%1$s</string>
     <string name="ui_core_updates_description">从 Bengerthelorf/pikpaktui 获取 Android 核心</string>
-    <string name="ui_core_verification_failed">核心校验失败，当前版本仍可使用。</string>
     <string name="ui_core_verified">核心已验证，将在下次启动时生效。</string>
     <string name="ui_cover_load_failed">无法加载封面项目，请重试。</string>
     <string name="ui_cover_selected_descendants">包含已选子项</string>
@@ -149,10 +147,6 @@
     <string name="ui_group_by">分组方式</string>
     <string name="ui_icon_view">图标</string>
     <string name="ui_id_detail">ID：%1$s</string>
-    <string name="ui_import_core_description">使用本地编译的 Android ARM64 动态库</string>
-    <string name="ui_import_development_core">从文件导入开发核心</string>
-    <string name="ui_import_local_core">导入本地构建</string>
-    <string name="ui_import_local_core_description">输入你自己编译的 .so 的 SHA-256。核心会在应用内运行并访问当前账号。</string>
     <string name="ui_import_local_subtitles">导入本地字幕</string>
     <string name="ui_item_actions">%1$s的操作</string>
     <string name="ui_items_count">%1$d 项</string>
@@ -255,7 +249,6 @@
     <string name="ui_rename">重命名</string>
     <string name="ui_renaming">正在重命名</string>
     <string name="ui_restore">恢复</string>
-    <string name="ui_restore_bundled_core">恢复内置核心</string>
     <string name="ui_restore_to_drive">转存到云盘</string>
     <string name="ui_restored">已恢复</string>
     <string name="ui_restoring">正在恢复</string>
@@ -314,7 +307,6 @@
     <string name="ui_size_group_small">小于 1 MiB</string>
     <string name="ui_sort_by">排序方式</string>
     <string name="ui_sort_order">排序顺序</string>
-    <string name="ui_standalone_core_version">独立核心 %1$s</string>
     <string name="ui_start_download">开始下载</string>
     <string name="ui_stop_cache">停止缓存</string>
     <string name="ui_subtitle_file_types">请选择 SRT、ASS、SSA、VTT 或 TTML 字幕。</string>
@@ -362,4 +354,14 @@
     <string name="ui_waiting">等待中</string>
     <string name="ui_waiting_for_status">等待状态</string>
     <string name="ui_yesterday">昨天</string>
+    <string name="drive_more">更多</string>
+    <string name="drive_edit">编辑</string>
+    <string name="drive_playback">播放选项</string>
+    <string name="drive_queue_empty">播放队列为空</string>
+    <string name="core_setup_needed">安装 PikPak Core</string>
+    <string name="core_setup_description">首次使用会从 GitHub 下载核心，之后直接使用本机保存的版本。</string>
+    <string name="core_checking">正在检查 GitHub 发布版本…</string>
+    <string name="core_downloading">正在下载 %1$s · %2$d%%</string>
+    <string name="core_verifying">正在验证核心…</string>
+    <string name="core_restore_version">使用版本 %1$s</string>
 </resources>

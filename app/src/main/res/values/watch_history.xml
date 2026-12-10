@@ -7,7 +7,7 @@
     <string name="watch_detail">%1$s · %2$s</string>
     <string name="watch_empty">No playback history in this PikPak account.</string>
     <string name="watch_more">Load older history</string>
-    <string name="watch_update_core">Select the bundled Core or update your selected Core to sync watch history.</string>
+    <string name="watch_update_core">Update PikPak Core to sync watch history.</string>
     <string name="watch_resume_unavailable">Checking cloud progress in the background.</string>
     <string name="watch_sync_failed">Waiting to sync playback progress. A retry is scheduled.</string>
     <string name="watch_owner_changed">The PikPak account changed or could not be verified. Reopen the file or refresh history.</string>

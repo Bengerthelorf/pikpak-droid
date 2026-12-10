@@ -19,6 +19,25 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
+import com.snaix.pikpak.cloud.Folder
+import com.snaix.pikpak.library.metadata.LibraryMetadataProvider
+import com.snaix.pikpak.library.tmdb.validTmdbToken
+import com.snaix.pikpak.player.MiniPlayerHostActivity
+import com.snaix.pikpak.player.PlaybackAccess
+import com.snaix.pikpak.player.danmaku.addDanmakuSettings
+import com.snaix.pikpak.player.danmaku.playbackSettingsSummary
+import com.snaix.pikpak.player.video.VideoQualitySettings
+import com.snaix.pikpak.player.video.frameInterpolationLabel
+import com.snaix.pikpak.player.video.showVideoProcessingDefaults
+import com.snaix.pikpak.settings.*
+import com.snaix.pikpak.ui.*
+import com.snaix.pikpak.update.AUTO_APP_UPDATE_CHECK
+import com.snaix.pikpak.update.AUTO_APP_UPDATE_DEFAULT
+import com.snaix.pikpak.update.installedAppVersion
+import com.snaix.pikpak.workspace.DrawerQuotaDensity
+import com.snaix.pikpak.workspace.DrawerQuotaKind
+import com.snaix.pikpak.workspace.DrawerQuotaPreferences
+import com.snaix.pikpak.workspace.Page
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 
 private const val SETTINGS_SECTION = "settings_section"
@@ -96,6 +115,11 @@ class SettingsActivity : MiniPlayerHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (CoreRuntime.active == null) {
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+            return
+        }
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).showBackButton(onBackPressedDispatcher::onBackPressed)
         afterAppUnlock {
@@ -278,9 +302,7 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         })
         addPreference(Preference(context).apply {
             title = "PikPak Core"
-            val core = CoreRuntime.active
-            summary = getString(if (core.sha256.isEmpty()) R.string.ui_bundled_core_version else R.string.ui_standalone_core_version,
-                core.description)
+            summary = CoreRuntime.active?.description ?: getString(R.string.core_setup_needed)
             isIconSpaceReserved = false
             setOnPreferenceClickListener {
                 startActivity(Intent(context, CoreSettingsActivity::class.java))

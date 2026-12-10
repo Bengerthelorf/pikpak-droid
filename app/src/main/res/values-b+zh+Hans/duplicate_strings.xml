@@ -5,7 +5,7 @@
     <string name="duplicate_scan">扫描</string>
     <string name="duplicate_reading_index">正在核对云盘索引…</string>
     <string name="duplicate_scanning">正在核对文件 · %1$d / %2$d</string>
-    <string name="duplicate_core_required">当前 Core 需要更新后才能查重。</string>
+    <string name="duplicate_core_required">当前使用的 PikPak Core 不支持查找重复文件。</string>
     <string name="duplicate_loading">正在读取结果…</string>
     <string name="duplicate_snapshot_unavailable">索引尚不可用或已发生变化。请重新扫描。</string>
     <string name="duplicate_group_count">精确重复组 · %1$d</string>

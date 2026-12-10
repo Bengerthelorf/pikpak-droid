@@ -5,7 +5,7 @@
     <string name="duplicate_scan">掃描</string>
     <string name="duplicate_reading_index">正在核對雲端硬碟索引…</string>
     <string name="duplicate_scanning">正在核對檔案 · %1$d / %2$d</string>
-    <string name="duplicate_core_required">目前 Core 需要更新後才能尋找重複檔案。</string>
+    <string name="duplicate_core_required">目前使用的 PikPak Core 不支援尋找重複檔案。</string>
     <string name="duplicate_loading">正在讀取結果…</string>
     <string name="duplicate_snapshot_unavailable">索引尚無法使用或已變更。請重新掃描。</string>
     <string name="duplicate_group_count">精確重複群組 · %1$d</string>

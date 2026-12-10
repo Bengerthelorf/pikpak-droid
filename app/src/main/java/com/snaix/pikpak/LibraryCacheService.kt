@@ -7,6 +7,11 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
+import com.snaix.pikpak.account.AccountSessions
+import com.snaix.pikpak.account.appPrivacy
+import com.snaix.pikpak.library.cache.LibraryScanNotification
+import com.snaix.pikpak.library.cache.LibraryScanProgress
+import com.snaix.pikpak.notification.finishCacheForeground
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

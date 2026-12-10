@@ -33,4 +33,6 @@
     <string name="danmaku_area_value">显示区域 %1$d%%</string>
     <string name="danmaku_scroll_duration">滚动时间</string>
     <string name="danmaku_scroll_duration_value">滚动时间 %1$d 秒</string>
+    <string name="danmaku_auto">自动加载弹幕</string>
+    <string name="danmaku_auto_summary">播放已配对的影视库作品时，向弹幕服务查询片名。跳过 NSFW 和未分类作品。</string>
 </resources>

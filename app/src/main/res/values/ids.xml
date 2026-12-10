@@ -13,4 +13,8 @@
     <item name="incoming_description" type="id" />
     <item name="drawer_group_chevron" type="id" />
     <item name="drawer_quota_host" type="id" />
+    <item name="selection_move" type="id" />
+    <item name="selection_copy" type="id" />
+    <item name="selection_share" type="id" />
+    <item name="selection_trash" type="id" />
 </resources>

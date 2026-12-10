@@ -1,7 +1,4 @@
 import groovy.json.JsonSlurper
-import java.io.OutputStream
-import java.security.DigestInputStream
-import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -11,40 +8,9 @@ providers.environmentVariable("PIKPAK_APP_BUILD_DIR").orNull?.let {
     layout.buildDirectory.set(file(it))
 }
 
-val bundle = rootProject.layout.projectDirectory.dir("core/bundled")
-val overridePath = providers.gradleProperty("pikpakCoreLibrary").orNull
-val coreFile = overridePath?.let { file(it) } ?: bundle.file("pikpaktui-android-arm64-v8a-api1.so").asFile
-val pin = if (overridePath == null) {
-    val manifest = bundle.file("manifest.json")
-    val fields = JsonSlurper().parseText(providers.fileContents(manifest).asText.get()) as Map<*, *>
-    require(fields["abi"] == "arm64-v8a" && (fields["source"] as? String).orEmpty().isNotBlank()) {
-        "Bundled core manifest must identify the upstream source and arm64-v8a ABI"
-    }
-    require(!fields.containsKey("api") || fields["api"] == 1) { "Expected Android JNI API 1" }
-    fields
-} else emptyMap<String, String>()
-
-fun coreField(key: String, property: String): String {
-    val value = if (overridePath == null) pin[key] as? String else providers.gradleProperty(property).orNull
-    return requireNotNull(value?.takeIf { it.isNotBlank() }) {
-        if (overridePath == null) "Bundled core manifest is missing $key" else "Set -P$property when overriding pikpakCoreLibrary"
-    }
-}
-
-val packagedCoreVersion = coreField("version", "pikpakCoreVersion").removePrefix("v")
-val packagedCoreRevision = coreField("revision", "pikpakCoreRevision")
-val expectedCoreSha = coreField("sha256", "pikpakCoreSha256").lowercase()
-require(Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)""").matches(packagedCoreVersion)) {
-    "Expected a three-part upstream core version"
-}
-require(Regex("[0-9a-f]{40}").matches(packagedCoreRevision)) { "Expected the full upstream Git revision" }
-require(Regex("[0-9a-f]{64}").matches(expectedCoreSha)) { "Expected the full SHA-256 of the core binary" }
-require(coreFile.isFile) { "Missing Android core binary: $coreFile" }
-
 val danmakuEnabled = providers.gradleProperty("DANMAKU_ENABLED").orElse("true").get().toBooleanStrict()
 val overlaySources = if (danmakuEnabled) "danmaku" else "noDanmaku"
 val shrinkRelease = providers.gradleProperty("pikpakShrinkRelease").orElse("true").get().toBooleanStrict()
-val qaRelease = providers.gradleProperty("pikpakQaRelease").orElse("false").get().toBooleanStrict()
 val tmdbReadToken = providers.environmentVariable("TMDB_API_READ_TOKEN").orNull.orEmpty().trim()
 require(tmdbReadToken.isEmpty() || Regex("[A-Za-z0-9._~+/=-]{32,4096}").matches(tmdbReadToken)) {
     "TMDB_API_READ_TOKEN must contain a TMDB read access token without the Bearer prefix"
@@ -73,9 +39,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 45
-        versionName = "0.1.11"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 46
+        versionName = "0.1.12"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {
             val (appId, secret) = danDanPlayCredentials()
@@ -83,8 +48,6 @@ android {
             resValue("string", "danmaku_app_id", appId)
             resValue("string", "danmaku_app_secret", secret)
         }
-        resValue("string", "builtin_core_version", packagedCoreVersion)
-        resValue("string", "builtin_core_revision", packagedCoreRevision)
         resValue("string", "tmdb_app_read_token", tmdbReadToken)
     }
 
@@ -99,20 +62,12 @@ android {
         isMinifyEnabled = shrinkRelease
         isShrinkResources = shrinkRelease
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-        if (qaRelease) {
-            applicationIdSuffix = ".qa.release"
-            signingConfig = signingConfigs.getByName("debug")
-            isDebuggable = true
-            proguardFile("proguard-qa.pro")
-        }
     }
-    if (qaRelease) testBuildType = "release"
 
     sourceSets.getByName("main") {
         kotlin.srcDir("src/$overlaySources/java")
         if (danmakuEnabled) res.srcDir("src/danmaku/res")
     }
-    sourceSets.getByName("androidTest").kotlin.srcDir("src/${overlaySources}Test/java")
 
     buildFeatures.resValues = true
     androidResources {
@@ -122,44 +77,12 @@ android {
             "zh", "zh-rCN", "zh-rTW", "zh-rHK", "b+zh+Hans", "b+zh+Hant",
         )
     }
-    // Preserve the upstream release bytes in the APK, including its published digest.
-    packaging.jniLibs.keepDebugSymbols.add("**/libpikpak_android.so")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
 }
-
-val jniOutput = layout.buildDirectory.dir("prebuilt-jni")
-val prepareCore = tasks.register<Sync>("stagePrebuiltCore") {
-    from(coreFile) {
-        into("arm64-v8a")
-        rename { "libpikpak_android.so" }
-    }
-    into(jniOutput)
-    inputs.file(coreFile)
-    inputs.property("expectedSha256", expectedCoreSha)
-    // Verify the actual packaging input on every build, including incremental ones.
-    outputs.upToDateWhen { false }
-    doLast {
-        val staged = jniOutput.get().file("arm64-v8a/libpikpak_android.so").asFile
-        val digest = MessageDigest.getInstance("SHA-256")
-        DigestInputStream(staged.inputStream().buffered(), digest).use { input ->
-            val elf = input.readNBytes(20)
-            require(elf.size == 20 && elf.copyOfRange(0, 6).contentEquals(byteArrayOf(127, 69, 76, 70, 2, 1)) &&
-                elf[16] == 3.toByte() && elf[17] == 0.toByte() && elf[18] == 183.toByte() && elf[19] == 0.toByte()) {
-                "Expected an ARM64 ELF shared library"
-            }
-            input.transferTo(OutputStream.nullOutputStream())
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        require(actual == expectedCoreSha) { "Core SHA-256 mismatch: expected $expectedCoreSha, got $actual" }
-    }
-}
-
-android.sourceSets.getByName("main").jniLibs.directories.add(jniOutput.get().asFile.absolutePath)
-tasks.named("preBuild") { dependsOn(prepareCore) }
 
 kotlin {
     compilerOptions {
@@ -207,6 +130,4 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-ui:$media3")
-    androidTestImplementation("androidx.test:runner:1.7.0")
-    androidTestImplementation("androidx.test:core:1.7.0")
 }

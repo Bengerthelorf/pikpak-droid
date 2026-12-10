@@ -33,4 +33,6 @@
     <string name="danmaku_area_value">Display area %1$d%%</string>
     <string name="danmaku_scroll_duration">Scroll duration</string>
     <string name="danmaku_scroll_duration_value">Scroll duration %1$d s</string>
+    <string name="danmaku_auto">Automatically load danmaku</string>
+    <string name="danmaku_auto_summary">When playing matched library titles, look up the title on your danmaku service. Excludes NSFW and unclassified titles.</string>
 </resources>

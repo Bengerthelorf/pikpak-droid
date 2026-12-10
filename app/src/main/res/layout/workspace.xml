@@ -41,7 +41,7 @@
                 android:layout_weight="1"
                 android:orientation="horizontal">
 
-                <com.snaix.pikpak.WideDrivePane
+                <com.snaix.pikpak.drive.WideDrivePane
                     android:id="@+id/workspace_folder_pane"
                     android:layout_width="244dp"
                     android:layout_height="match_parent"
@@ -53,12 +53,12 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1">
 
-                    <com.snaix.pikpak.FolderPageLayout
+                    <com.snaix.pikpak.drive.FolderPageLayout
                         android:id="@+id/workspace_folder_pages"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent">
                         <include layout="@layout/workspace_list" />
-                    </com.snaix.pikpak.FolderPageLayout>
+                    </com.snaix.pikpak.drive.FolderPageLayout>
                 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
             </LinearLayout>
         </LinearLayout>

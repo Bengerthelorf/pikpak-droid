@@ -22,7 +22,7 @@
         android:textColor="@android:color/white"
         android:visibility="gone" />
 
-    <com.snaix.pikpak.PlaybackTimeline
+    <com.snaix.pikpak.player.PlaybackTimeline
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -33,7 +33,7 @@
             android:id="@id/exo_position"
             style="@style/PlaybackTime" />
 
-        <com.snaix.pikpak.PlaybackSeekBar
+        <com.snaix.pikpak.player.PlaybackSeekBar
             android:id="@id/exo_progress"
             android:layout_width="0dp"
             android:layout_height="48dp"
@@ -53,9 +53,9 @@
             android:gravity="end|center_vertical"
             android:text="@string/playback_unknown_duration"
             android:visibility="gone" />
-    </com.snaix.pikpak.PlaybackTimeline>
+    </com.snaix.pikpak.player.PlaybackTimeline>
 
-    <com.snaix.pikpak.PlaybackControlRows
+    <com.snaix.pikpak.player.PlaybackControlRows
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -116,5 +116,5 @@
                 android:src="@drawable/ic_oui_expand"
                 android:visibility="gone" />
         </LinearLayout>
-    </com.snaix.pikpak.PlaybackControlRows>
+    </com.snaix.pikpak.player.PlaybackControlRows>
 </LinearLayout>

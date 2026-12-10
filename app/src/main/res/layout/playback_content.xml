@@ -48,7 +48,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <com.snaix.pikpak.LoadingIndicator
+        <com.snaix.pikpak.ui.LoadingIndicator
             android:id="@id/exo_buffering"
             android:layout_width="40dp"
             android:layout_height="40dp"

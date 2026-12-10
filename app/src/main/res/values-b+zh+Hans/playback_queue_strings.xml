@@ -1,6 +1,7 @@
 <resources>
     <string name="queue_title">播放队列</string>
     <string name="queue_add">添加到播放队列</string>
+    <string name="queue_already_added">已在播放队列中</string>
     <string name="queue_added">已添加到播放队列</string>
     <string name="queue_no_available">这个方向没有可播放的视频</string>
     <string name="queue_save_failed">无法保存播放队列</string>

@@ -7,7 +7,7 @@
     <string name="watch_detail">%1$s · %2$s</string>
     <string name="watch_empty">此 PikPak 帳號暫無雲端播放記錄。</string>
     <string name="watch_more">載入較早的記錄</string>
-    <string name="watch_update_core">請切換至內建 Core，或更新目前的 Core，以同步播放記錄。</string>
+    <string name="watch_update_core">請更新 PikPak Core 以同步播放記錄。</string>
     <string name="watch_resume_unavailable">正在背景核對雲端播放進度。</string>
     <string name="watch_sync_failed">播放進度尚未同步，將自動重試。</string>
     <string name="watch_owner_changed">目前的 PikPak 帳號已變更或無法確認，請重新開啟檔案或重新整理播放記錄。</string>

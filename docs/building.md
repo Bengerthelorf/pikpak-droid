@@ -8,7 +8,7 @@
 ./gradlew :app:assembleDebug
 ```
 
-默认 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。仓库内附带的 ARM64 核心版本和 SHA-256 记录在[核心清单](../core/bundled/manifest.json)中。当前内置 Core 基于 0.0.69，另含[影视库文件树批量读取与增量同步](library-index.md)。清单记录的是本次构建的本地提交。要从公开源码还原同一份 Android 核心代码，请检出 [pikpaktui 1be21d9](https://github.com/Bengerthelorf/pikpaktui/commit/1be21d94d0271bc211a3c50486488cd498f099aa)，在其根目录用 `git apply` 应用[源码差异](../core/bundled/media-index-source.patch)。该公开提交还包含额外的测试和文档，不影响核心编译。
+默认 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。构建无需下载或编译 Core。运行时由应用从 [pikpaktui 最新稳定版](https://github.com/Bengerthelorf/pikpaktui/releases/latest) 获取 `pikpaktui-android-arm64-v8a-api1.so`，核对发布文件的 SHA-256 和 JNI 接口后保存在应用私有目录。首次运行需要能访问 GitHub 的 Android ARM64 设备。
 
 主题、控件复用和交互约定见[界面规范](design.md)。
 
@@ -30,6 +30,6 @@ GitHub Actions 发布构建要求仓库 Secret `TMDB_API_READ_TOKEN`。本地可
 
 推送到 `master`、推送 `v*` 标签或在 [Android APK](https://github.com/Bengerthelorf/pikpak-droid/actions/workflows/android.yml) 手动运行即可打包。下载名称含 **arm64-signed** 的产物，内含可安装的 APK 和 SHA-256 校验文件，保留 14 天。流程不会自动发布 GitHub Release。公开仓库的构建产物也可被下载。
 
-构建读取仓库 Secrets 中的 `DANDANPLAY_APP_ID`、`DANDANPLAY_APP_SECRET` 和 `TMDB_API_READ_TOKEN`，缺失时停止。One UI 依赖默认使用本次运行的只读 GitHub Packages 权限。独立的签名任务使用 `android-signing` 环境中的 `ANDROID_KEYSTORE_BASE64`（PKCS12，别名 `pikpak`）和 `ANDROID_KEYSTORE_PASSWORD`。仅允许主分支和版本标签使用此环境。打包检查内置 Core、应用凭据、APK 对齐和签名证书与 0.1.0 的一致性。
+构建读取仓库 Secrets 中的 `DANDANPLAY_APP_ID`、`DANDANPLAY_APP_SECRET` 和 `TMDB_API_READ_TOKEN`，缺失时停止。One UI 依赖默认使用本次运行的只读 GitHub Packages 权限。独立的签名任务使用 `android-signing` 环境中的 `ANDROID_KEYSTORE_BASE64`（PKCS12，别名 `pikpak`）和 `ANDROID_KEYSTORE_PASSWORD`。仅允许主分支和版本标签使用此环境。打包时检查 APK 未包含 Core，并核对应用凭据、APK 对齐及签名证书。签名证书须与 0.1.0 一致。
 
 小组件预览使用《异形：夺命舰》（2024）的[无字海报](https://image.tmdb.org/t/p/original/f5asi2R1GykmSbY8dH08F7u8fHw.jpg)，图片来自 [TMDB](https://www.themoviedb.org/movie/945961)，版权归原权利人。示例播放时间为固定值。

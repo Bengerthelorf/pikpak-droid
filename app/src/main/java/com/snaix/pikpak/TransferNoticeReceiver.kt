@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.snaix.pikpak.transfer.*
 
 internal data class TransferNoticeCommand(
     val key: TransferKey, val session: TransferSession, val revision: Long, val action: TransferAction,

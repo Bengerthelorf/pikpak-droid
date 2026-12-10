@@ -23,22 +23,6 @@ Core 管理网盘文件树。Droid 用系统 SQLiteOpenHelper 打开 `noBackupFi
 5. 分组会检查输入及关联关系，复用未变化的作品。配对或手动绑定改变时，受影响的组可以合并或拆分。检查依赖和全局排序仍与库规模有关。
 6. 服务保存任务和逐项完成记录。进程中断后，下次打开并解锁同一账号时根据本地树重建队列。输入、来源或凭据变化、失败及未提交完成记录的工作可能重试。主动取消会丢弃本轮断点。
 
-## 真机核对
-
-在已登录、有完整本地目录索引的 Test 包运行下列显式测试。它会触发正常迁移及重复目录清理。测试逐目录比较批量快照、同版本复用和本地遍历，计时仅覆盖这些本地操作。页面首帧和网络耗时需单独测量。
-
-```sh
-adb shell am instrument -w -e liveLibrary yes \
-  -e class com.snaix.pikpak.LiveLibraryIndexTest \
-  com.snaix.pikpak.qa.test/androidx.test.runner.AndroidJUnitRunner
-adb logcat -d -s LibraryTiming:I
-```
-
-另可在 Test 包的已授权后台显示屏运行以下显式检查。使用同一 instrumentation runner，传入实际 displayId。
-
-- LiveLibraryFramesTest 传 liveFrames=yes、card=首页可见片名、runs=轮数。测量点击回调至含可操作目标的帧提交。immediate=yes 可在首屏出现时立即点入。badgePreview=yes 仅预览续登提示外观。
-- LiveLibraryResumeTest 要求启动页为云盘。传 liveResume=interrupt 启动真实配对，写入断点后测试会主动终止自身进程，预期 instrumentation 报中断。再传 liveResume=verify 打开云盘，核对 reusedFiles 日志、任务完成和断点清理。不要对正式包执行中断测试。
-
 ## 自动配对失败时
 
 每部作品独立尝试目录配置的来源。MetaTube 的本机站点和远端也分别处理。网络中断、HTTP 408、429 和服务端 5xx 最多额外重试三次。限流时，同一来源等待重试时间到达，队列中的作品仍保留。需要登录或网站验证时，当前作品继续尝试其他来源，下一部作品仍可查询该站。

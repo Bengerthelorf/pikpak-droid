@@ -24,11 +24,9 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Base64
 import android.webkit.MimeTypeMap
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
+import com.snaix.pikpak.account.AccountSession
+import com.snaix.pikpak.account.appPrivacy
+import com.snaix.pikpak.cloud.*
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.RandomAccessFile
@@ -40,6 +38,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal class DriveDocumentAccess(private val app: DroidApplication) {
     private val prefs = app.getSharedPreferences("drive_document_access", 0)

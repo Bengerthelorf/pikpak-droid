@@ -8,12 +8,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.IntentFilter
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import com.snaix.pikpak.account.appPrivacy
+import com.snaix.pikpak.notification.ProgressAppearance
+import com.snaix.pikpak.notification.buildLiveProgress
+import com.snaix.pikpak.transfer.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

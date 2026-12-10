@@ -28,7 +28,18 @@ import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.snaix.pikpak.about.AboutGlassPanel
+import com.snaix.pikpak.about.DriveActivityCard
+import com.snaix.pikpak.account.appPrivacy
+import com.snaix.pikpak.drive.DriveSearchCache
+import com.snaix.pikpak.player.MiniPlayerHostActivity
+import com.snaix.pikpak.settings.DeveloperOptions
+import com.snaix.pikpak.settings.appearancePreferences
+import com.snaix.pikpak.ui.*
+import com.snaix.pikpak.update.*
 import dev.oneuiproject.oneui.layout.ToolbarLayout
+import java.time.ZoneId
+import java.time.temporal.WeekFields
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -39,8 +50,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
-import java.time.ZoneId
-import java.time.temporal.WeekFields
 
 class AboutActivity : MiniPlayerHostActivity() {
     private lateinit var glassPanel: AboutGlassPanel
@@ -109,7 +118,7 @@ class AboutActivity : MiniPlayerHostActivity() {
             setOnClickListener { openGithub(DroidReleases.REPOSITORY_URL) }
         }
         findViewById<Button>(R.id.about_core).apply {
-            text = getString(R.string.about_core_version, CoreRuntime.active.description)
+            text = getString(R.string.about_core_version, CoreRuntime.active?.description ?: getString(R.string.core_setup_needed))
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, context.icon(Symbol.ChevronEnd, currentTextColor), null)
             setOnClickListener { startActivity(Intent(this@AboutActivity, CoreSettingsActivity::class.java)) }
         }

@@ -7,6 +7,18 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.snaix.pikpak.account.AccountSession
+import com.snaix.pikpak.account.appPrivacy
+import com.snaix.pikpak.cloud.CloudApi
+import com.snaix.pikpak.drive.DriveSearchCache
+import com.snaix.pikpak.drive.preview.*
+import com.snaix.pikpak.notification.CacheWarmupNotification
+import com.snaix.pikpak.notification.finishCacheForeground
+import com.snaix.pikpak.settings.appString
+import com.snaix.pikpak.transfer.TransferHistory
+import com.snaix.pikpak.transfer.TransferOwnerChanged
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -16,15 +28,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PreviewWarmupService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
