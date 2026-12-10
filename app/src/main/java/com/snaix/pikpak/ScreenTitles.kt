@@ -30,7 +30,7 @@ private const val NUMBER = "[0-9]{1,3}"
 private const val EAST_NUMBER = "[0-9零〇一二两兩三四五六七八九十百]{1,4}"
 private const val DELIMITER = """[\s\[\](){}_-]"""
 private const val YEAR = "(?:18|19|20|21)[0-9]{2}"
-private val mediaExtension = Regex("""(?i)\.(?:mp4|mkv|avi|mov|webm|wmv|m4v|ts|rmvb|flv|mpeg|mpg|m2ts)$""")
+internal val mediaExtension = Regex("""(?i)\.(?:mp4|mkv|avi|mov|webm|wmv|m4v|ts|rmvb|flv|mpeg|mpg|m2ts)$""")
 private val filenameDot = Regex("""(?<!\d)\.|\.(?!\d\b)|(?<=\d{3})\.""")
 private val leadingGroup = Regex("""^\s*\[([^\[\]]{1,80})]\s*(?=\S)""")
 private val releaseSuffix = Regex("""(?i)\s*-\s*([a-z][a-z0-9_-]{1,24})$""")

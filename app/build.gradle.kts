@@ -73,8 +73,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 44
-        versionName = "0.1.10"
+        versionCode = 45
+        versionName = "0.1.11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {
@@ -199,6 +199,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    implementation("org.jsoup:jsoup:1.24.1")
     val media3 = "1.11.1"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-effect:$media3")

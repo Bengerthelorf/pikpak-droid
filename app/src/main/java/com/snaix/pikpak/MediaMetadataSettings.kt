@@ -8,6 +8,11 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
+import android.widget.LinearLayout
+import androidx.appcompat.widget.AppCompatImageButton
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.ItemTouchHelper
+import androidx.recyclerview.widget.RecyclerView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatEditText
 import androidx.lifecycle.lifecycleScope
@@ -20,6 +25,7 @@ import androidx.preference.SeslSwitchPreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +55,11 @@ internal fun Context.metadataConnectionField(variation: Int, hint: Int) = AppCom
 private const val FOLLOW_APP = "app"
 private const val PROVIDER = "metadata_provider"
 private const val TMDB_TEST = "metadata_tmdb_test"
+private const val REMOTE_MODE = "metadata_remote_mode"
+private const val REMOTE_TOKEN = "metadata_remote_token"
+private const val DEVICE_TEST = "metadata_local_test"
+private const val PARALLEL_SITES = "metadata_parallel_sites"
+private const val DEVICE_MODE = "metadata_device_mode"
 private const val METATUBE_SETUP = "metadata_metatube_setup"
 private const val METATUBE_TEST = "metadata_metatube_test"
 private const val METATUBE_DISCONNECT = "metadata_metatube_disconnect"
@@ -73,6 +84,17 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     private var connection: MetaTubeConnection? = null
     private var connectionDialog: AlertDialog? = null
     private var running = false
+    private val localResults = mutableMapOf<DeviceSource, LookupStatus>()
+    private val siteSettings = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data ?: return@registerForActivityResult
+        val source = data.deviceSource
+        localResults.remove(source)
+        data.getStringExtra("status")?.let { localResults[source] = LookupStatus.valueOf(it) }
+        updateRows()
+    }
+    private var remoteResult: String? = null
+    private var localTest: Job? = null
+    private var remoteTest: Job? = null
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceManager.sharedPreferencesName = APPEARANCE_PREFERENCES
@@ -156,19 +178,42 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
-    private fun PreferenceGroup.sourceLanguage() {
-        addPreference(Preference(context).apply {
-            setTitle(R.string.metadata_source_language)
-            setSummary(R.string.metadata_source_original)
-            isSelectable = false
+    private fun PreferenceGroup.addMetaTubeSettings() {
+        category(R.string.metadata_local_section).apply {
+            modeSwitch(DEVICE_MODE, R.string.metadata_device, store::selectDevice)
+            preferenceManager.preferenceComparisonCallback = PreferenceManager.SimplePreferenceComparisonCallback()
+            modeSwitch(PARALLEL_SITES, R.string.metadata_parallel_sites) { store.parallelSites = it }
+            findPreference<Preference>(PARALLEL_SITES)?.setSummary(R.string.metadata_parallel_sites_hint)
+            addDeviceSources()
+            metadataAction(DEVICE_TEST, R.string.metadata_test_connection) { testConnection(true) }
+        }
+        category(R.string.metadata_remote_section).apply {
+            modeSwitch(REMOTE_MODE, R.string.metadata_remote, store::setRemote)
+            metadataAction(METATUBE_SETUP, R.string.metadata_metatube_server) { editConnection(false) }
+            metadataAction(REMOTE_TOKEN, R.string.metadata_metatube_token) { editConnection(true) }
+            metadataAction(METATUBE_TEST, R.string.metadata_test_connection) { testConnection(false) }
+            metadataAction(METATUBE_DISCONNECT, R.string.metadata_metatube_disconnect, ::confirmDisconnect)
+        }
+        category(R.string.metadata_common_section).addConcurrencySetting()
+    }
+
+    private fun PreferenceGroup.modeSwitch(id: String, label: Int, change: (Boolean) -> Unit) {
+        addPreference(SwitchPreferenceCompat(context).apply {
+            key = id
+            isPersistent = false
             isIconSpaceReserved = false
+            setTitle(label)
+            setOnPreferenceChangeListener { _, enabled ->
+                runAction(failure = { R.string.metadata_metatube_storage_error }) {
+                    if (id == REMOTE_MODE) resetRemoteTest() else resetLocalTest()
+                    withContext(Dispatchers.IO) { change(enabled == true) }
+                }
+                false
+            }
         })
     }
 
-    private fun PreferenceGroup.addMetaTubeSettings() {
-        sourceLanguage()
-        metadataAction(METATUBE_SETUP, R.string.metadata_metatube_setup, ::editConnection)
-        metadataAction(METATUBE_TEST, R.string.metadata_test_connection, ::testConnection)
+    private fun PreferenceGroup.addConcurrencySetting() {
         addPreference(ListPreference(context).apply {
             key = METATUBE_LIBRARY_CONCURRENCY
             setTitle(R.string.metadata_metatube_concurrency)
@@ -181,11 +226,9 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
             isIconSpaceReserved = false
         })
-        metadataAction(METATUBE_DISCONNECT, R.string.metadata_metatube_disconnect, ::confirmDisconnect)
     }
 
     private fun PreferenceGroup.addThePornDbSettings() {
-        sourceLanguage()
         metadataAction(THEPORNDB_SETUP, R.string.metadata_theporndb_token, ::editThePornDbToken)
         metadataAction(THEPORNDB_TEST, R.string.metadata_test_connection, ::testThePornDbConnection)
         metadataAction(THEPORNDB_DISCONNECT, R.string.metadata_theporndb_disconnect, ::confirmThePornDbDisconnect)
@@ -220,8 +263,11 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
         findPreference<MetadataProviderPreference>(SettingsSection.MetadataMetaTube.name)?.apply {
             render(adultEnabled && store.configured, adultEnabled && store.active, when {
+                store.active && store.device && store.remote && store.hasServer -> R.string.metadata_both
+                !store.configured && (store.hasServer || store.sources.isNotEmpty()) -> R.string.metadata_matching_paused
                 !store.configured -> R.string.metadata_metatube_setup_summary
                 !adultEnabled -> R.string.metadata_adult_off
+                store.active && store.device -> R.string.metadata_device
                 store.active -> R.string.metadata_metatube_configured
                 else -> R.string.metadata_matching_paused
             })
@@ -235,14 +281,43 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             })
         }
         findPreference<Preference>(TMDB_TEST)?.isEnabled = !running
-        findPreference<Preference>(METATUBE_SETUP)?.apply {
-            setSummary(if (connection == null) R.string.metadata_metatube_setup_summary else R.string.metadata_metatube_configured)
+        findPreference<SwitchPreferenceCompat>(DEVICE_MODE)?.apply {
+            isChecked = store.device
             isEnabled = !running
         }
-        findPreference<Preference>(METATUBE_TEST)?.isEnabled = connection != null && !running
-        findPreference<Preference>(METATUBE_DISCONNECT)?.apply {
-            isVisible = store.configured
+        findPreference<SwitchPreferenceCompat>(PARALLEL_SITES)?.apply {
+            isChecked = store.parallelSites
+            isEnabled = store.device && !running
+        }
+        DeviceSource.entries.forEach { source ->
+            findPreference<MetadataProviderPreference>(source.key)?.apply {
+                render(true, source in store.sources, source.description)
+                val host = DeviceSites.read(context).hosts.getValue(source)
+                summary = localResults[source]?.let { "$host · ${getString(it.label)}" } ?: host
+                isEnabled = store.device && !running && localTest?.isActive != true
+            }
+        }
+        findPreference<Preference>(DEVICE_TEST)?.isEnabled = store.device && !running && localTest?.isActive != true
+        findPreference<SwitchPreferenceCompat>(REMOTE_MODE)?.apply {
+            isChecked = store.remote
             isEnabled = !running
+            summary = if (store.device && store.remote) getString(R.string.metadata_remote_fallback) else null
+        }
+        findPreference<Preference>(METATUBE_SETUP)?.apply {
+            summary = connection?.endpoint?.host
+            isEnabled = store.remote && !running
+        }
+        findPreference<Preference>(REMOTE_TOKEN)?.apply {
+            summary = if (connection?.token.isNullOrEmpty()) null else "••••••••"
+            isEnabled = store.remote && !running
+        }
+        findPreference<Preference>(METATUBE_TEST)?.apply {
+            summary = remoteResult
+            isEnabled = store.remote && store.hasServer && !running && remoteTest?.isActive != true
+        }
+        findPreference<Preference>(METATUBE_DISCONNECT)?.apply {
+            isVisible = store.hasServer
+            isEnabled = store.remote && !running
         }
         findPreference<Preference>(THEPORNDB_SETUP)?.apply {
             setSummary(if (thePornDbStore.configured) R.string.metadata_theporndb_configured else R.string.metadata_theporndb_setup_summary)
@@ -255,7 +330,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
-    private fun editConnection() {
+    private fun editConnection(focusToken: Boolean) {
         val context = requireContext()
         val existing = connection
         val server = context.metadataConnectionField(InputType.TYPE_TEXT_VARIATION_URI, R.string.metadata_metatube_server).apply {
@@ -281,6 +356,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
         connectionDialog = dialog
         dialog.show()
+        (if (focusToken) token else server).requestFocus()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val endpoint = metaTubeEndpoint(server.text.toString().trim())
             if (endpoint == null) {
@@ -297,14 +373,125 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             dialog.dismiss()
             runAction(R.string.metadata_metatube_saved, failure = { R.string.metadata_metatube_storage_error }) {
                 withContext(Dispatchers.IO) { store.save(saved) }
+                resetRemoteTest()
                 connection = saved
             }
         }
     }
 
-    private fun testConnection() {
-        val configured = connection ?: return
-        runAction(R.string.metadata_metatube_connected) { MetaTubeClient(configured).check() }
+    private fun PreferenceGroup.addDeviceSources() {
+        siteOrder = store.sourceOrder
+        siteOrder.forEach { source ->
+            addPreference(MetadataProviderPreference(context, source).apply {
+                setOnPreferenceClickListener {
+                    siteSettings.launch(settingsIntent(context, SettingsSection.MetadataSite).putExtra("site", source.name))
+                    true
+                }
+                key = source.key
+                isPersistent = false
+                isIconSpaceReserved = false
+                title = source.label
+                setSummary(source.description)
+                setOnPreferenceChangeListener { _, value ->
+                    val enabled = value == true
+                    fun save() = runAction(failure = { R.string.metadata_metatube_storage_error }) {
+                        resetLocalTest()
+                        withContext(Dispatchers.IO) { store.setSource(source, enabled) }
+                    }
+                    if (enabled && source == DeviceSource.JavBus) {
+                        AlertDialog.Builder(requireContext()).setTitle(source.label)
+                            .setMessage(R.string.metadata_device_age)
+                            .setNegativeButton(R.string.ui_cancel, null)
+                            .setPositiveButton(R.string.ui_ok) { _, _ -> save() }.show()
+                    } else save()
+                    false
+                }
+            })
+        }
+    }
+
+    private fun resetLocalTest() {
+        localTest?.cancel()
+        localTest = null
+        localResults.clear()
+    }
+
+    private fun resetRemoteTest() {
+        remoteTest?.cancel()
+        remoteTest = null
+        remoteResult = null
+    }
+
+    override fun onDestroyView() {
+        drag?.attachToRecyclerView(null)
+        drag = null
+        resetLocalTest()
+        resetRemoteTest()
+        super.onDestroyView()
+    }
+
+    private fun testConnection(device: Boolean) {
+        if (device) {
+            val sources = store.sources
+            resetLocalTest()
+            sources.forEach { localResults[it] = LookupStatus.Waiting }
+            localTest = viewLifecycleOwner.lifecycleScope.launch {
+                for (source in sources) {
+                    localResults[source] = LookupStatus.Checking
+                    updateRows()
+                    localResults[source] = checkDeviceSource(source, DeviceSites.read(requireContext()))
+                }
+                for (source in sources) {
+                    if (localResults[source] == LookupStatus.Verification && isResumed &&
+                        requireActivity().verifySite(source) {
+                            if (view != null) {
+                                localTest = viewLifecycleOwner.lifecycleScope.launch {
+                                    localResults[source] = LookupStatus.Checking
+                                    updateRows()
+                                    localResults[source] = checkDeviceSource(source, DeviceSites.read(requireContext()))
+                                }
+                                finishTest(localTest!!)
+                            }
+                        }) break
+                }
+            }
+            finishTest(localTest!!)
+        } else {
+            val server = connection ?: return
+            resetRemoteTest()
+            remoteResult = getString(R.string.lookup_checking)
+            remoteTest = viewLifecycleOwner.lifecycleScope.launch {
+                val lines = linkedMapOf<String, String>()
+                val message = try {
+                    val report = MetaTubeClient(server).checkRemoteSources { name, status ->
+                        lines[name] = "$name · ${getString(status.label)}"
+                        remoteResult = lines.values.joinToString("\n")
+                        updateRows()
+                    }
+                    val summary = report.results.entries.groupBy({ it.value }, { it.key }).entries.joinToString("  ") {
+                        getString(it.key.label) + " " + it.value.joinToString("/")
+                    }.ifEmpty { getString(R.string.lookup_missing) }
+                    if (report.untested.isNotEmpty()) {
+                        lines[""] = getString(R.string.lookup_untested, report.untested.size)
+                    }
+                    remoteResult = lines.values.joinToString("\n").ifEmpty { summary }
+                    summary
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    getString(metaTubeFailureText(error)).also { remoteResult = it }
+                }
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+            }
+            finishTest(remoteTest!!)
+        }
+    }
+
+    private fun finishTest(job: Job) {
+        updateRows()
+        job.invokeOnCompletion {
+            if (isAdded && view != null && (job === localTest || job === remoteTest)) updateRows()
+        }
     }
 
     private fun confirmDisconnect() {
@@ -314,6 +501,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             .setPositiveButton(R.string.ui_ok) { _, _ ->
                 runAction(failure = { R.string.metadata_metatube_storage_error }) {
                     withContext(Dispatchers.IO) { store.clear() }
+                    resetRemoteTest()
                     connection = null
                 }
             }.show()
@@ -399,7 +587,48 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
-    private inner class MetadataProviderPreference(context: Context) : SeslSwitchPreferenceScreen(context) {
+    private var siteOrder = emptyList<DeviceSource>()
+    private var drag: ItemTouchHelper? = null
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (siteOrder.isEmpty()) return
+        drag = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
+            override fun isLongPressDragEnabled() = false
+            private fun site(holder: RecyclerView.ViewHolder) = holder.itemView.tag as? DeviceSource
+            override fun canDropOver(list: RecyclerView, current: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder) =
+                site(target) != null
+            override fun onMove(list: RecyclerView, source: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder) =
+                moveSite(site(source), siteOrder.indexOf(site(target)), save = false)
+            override fun onSwiped(holder: RecyclerView.ViewHolder, direction: Int) = Unit
+            override fun clearView(list: RecyclerView, holder: RecyclerView.ViewHolder) {
+                super.clearView(list, holder)
+                saveOrder()
+            }
+        }).also { it.attachToRecyclerView(listView) }
+    }
+
+    private fun moveSite(source: DeviceSource?, to: Int, save: Boolean): Boolean {
+        val from = siteOrder.indexOf(source)
+        if (from < 0 || to !in siteOrder.indices || from == to) return false
+        siteOrder = siteOrder.toMutableList().apply { add(to, removeAt(from)) }
+        // Keep the SESL preferences and their stable IDs, including the switch state.
+        val rows = siteOrder.map { requireNotNull(findPreference<Preference>(it.key)) }
+        val first = rows.minOf { it.order }
+        rows.forEachIndexed { i, row -> row.order = first + i }
+        if (save) saveOrder()
+        return true
+    }
+
+    private fun saveOrder() {
+        val order = siteOrder
+        if (order != store.sourceOrder) {
+            // SharedPreferences updates in memory synchronously, including for the next queued lookup.
+            store.setSourceOrder(order)
+        }
+    }
+
+    private inner class MetadataProviderPreference(context: Context, val site: DeviceSource? = null) : SeslSwitchPreferenceScreen(context) {
         private var toggleAvailable = false
 
         fun render(available: Boolean, active: Boolean, summary: Int) {
@@ -417,6 +646,33 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             // SESL uses different widgets for standard and large-font layouts.
             holder.findViewById(android.R.id.switch_widget)?.enableToggle()
             holder.findViewById(androidx.preference.R.id.switch_widget)?.enableToggle()
+            holder.itemView.tag = site
+            for (id in intArrayOf(androidx.preference.R.id.switch_divider_normal, androidx.preference.R.id.switch_divider_large)) {
+                val divider = holder.findViewById(id) ?: continue
+                val row = divider.parent as? LinearLayout ?: continue
+                val existing = row.findViewWithTag<AppCompatImageButton>("site-order")
+                if (existing == null && site == null) continue
+                val handle = existing ?: run {
+                    AppCompatImageButton(context).apply {
+                        tag = "site-order"
+                        setImageResource(R.drawable.ic_library_metadata_drag_handle)
+                        selectableBackground(borderless = true)
+                        row.addView(this, row.indexOfChild(divider), LinearLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize))
+                    }
+                }
+                handle.visibility = if (site != null && !store.parallelSites) View.VISIBLE else View.GONE
+                if (site == null) continue
+                handle.isEnabled = isEnabled
+                handle.contentDescription = context.getString(R.string.library_metadata_move_source, site.label)
+                handle.setOnLongClickListener {
+                    drag?.startDrag(holder)
+                    true
+                }
+                handle.setOnClickListener {
+                    val index = siteOrder.indexOf(site)
+                    it.offerSourceMove(index, siteOrder.size) { delta -> moveSite(site, index + delta, save = true) }
+                }
+            }
         }
 
         private fun View.enableToggle() {
@@ -427,6 +683,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
 }
 
 internal fun metaTubeFailureText(error: Exception): Int {
+    if (error is MetaTubeFailure && (error.site || error.region)) return lookupFailure(error).label
     if (error is SSLException) return R.string.metadata_metatube_tls_error
     return when ((error as? MetaTubeFailure)?.status) {
         401, 403 -> R.string.metadata_metatube_auth_error

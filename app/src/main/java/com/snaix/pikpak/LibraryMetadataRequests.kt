@@ -6,11 +6,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import android.os.SystemClock
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
 
 internal const val TMDB_LIBRARY_LOOKUPS = 6
@@ -29,62 +32,111 @@ internal class LibraryMetadataRequests(
 ) {
     private val tmdb = Semaphore(TMDB_LIBRARY_LOOKUPS)
     private val metaTube = Semaphore(metaTubeParallelism)
+    private val siteLimits = DeviceSource.entries.associateWith { Semaphore(metaTubeParallelism) }
     private val thePornDb = Semaphore(1)
-    private val unavailable = mutableSetOf<LibraryMetadataProvider>()
-    private var metaTubeFailures = 0
-    private var retryMetaTubeAt = 0L
-    private var hadTransientFailure = false
-    val hasUnavailableProvider get() = unavailable.isNotEmpty() || hadTransientFailure
-    fun isUnavailable(provider: LibraryMetadataProvider) = provider in unavailable ||
-        provider == LibraryMetadataProvider.MetaTube && android.os.SystemClock.elapsedRealtime() < retryMetaTubeAt
+    // Only rate-limit deadlines are shared. A failure belongs to this lookup alone.
+    private val notBefore = mutableMapOf<Pair<LibraryMetadataProvider, DeviceSource?>, Long>()
 
-    suspend fun <T> read(provider: LibraryMetadataProvider, request: suspend () -> T): T? {
-        val limit = when (provider) {
+    suspend fun <T> read(provider: LibraryMetadataProvider, request: suspend () -> T?): T? =
+        lookup(provider, request = request).value
+
+    suspend fun <T> lookup(provider: LibraryMetadataProvider, request: suspend () -> T?): LibraryLookup<T> =
+        firstMatch(provider, listOf(null), distribute = false) { request() }
+
+    // Workers run on the model dispatcher. Reserve one free lane before suspending for I/O.
+    // Wake waiters on any release so a slow site cannot own the queue for a faster one.
+    private val capacity = MutableStateFlow(0L)
+    private var lastSite: DeviceSource? = null
+
+    suspend fun <T> firstMatch(
+        provider: LibraryMetadataProvider, sites: List<DeviceSource?>, distribute: Boolean = false,
+        request: suspend (DeviceSource?) -> T?,
+    ): LibraryLookup<T> {
+        val shared = when (provider) {
             LibraryMetadataProvider.Tmdb -> tmdb
             LibraryMetadataProvider.MetaTube -> metaTube
             LibraryMetadataProvider.ThePornDb -> thePornDb
-            else -> return null
+            else -> return LibraryLookup(null)
         }
-        if (isUnavailable(provider)) return null
-        return limit.withPermit {
-            if (!current() || isUnavailable(provider)) return@withPermit null
+        fun lanes(site: DeviceSource?) = if (distribute && site != null) siteLimits.getValue(site) else shared
+        val pending = sites.associateWith { 0 }.toMutableMap()
+        val retryAt = mutableMapOf<DeviceSource?, Long>()
+        fun readyAt(site: DeviceSource?) = maxOf(retryAt[site] ?: 0L, notBefore[provider to site] ?: 0L)
+        var failed = false
+        while (current() && pending.isNotEmpty()) {
+            val now = SystemClock.elapsedRealtime()
+            val ready = pending.keys.filter { readyAt(it) <= now }
+            if (ready.isEmpty()) {
+                delay(pending.keys.minOf(::readyAt) - now)
+                continue
+            }
+            // Try unvisited sites before retries. A null site is the remote fallback.
+            val attempts = ready.minOf(pending::getValue)
+            val candidates = ready.filter { pending[it] == attempts }
+            val local = candidates.filterNotNull()
+            val version = capacity.value
+            val site = if (distribute && local.isNotEmpty()) {
+                val start = (sites.indexOf(lastSite) + 1) % sites.size
+                local.filter { lanes(it).availablePermits > 0 }
+                    .minByOrNull { (sites.indexOf(it) - start + sites.size) % sites.size }
+            } else candidates.first()
+            if ((distribute && local.isNotEmpty() && site == null) || !lanes(site).tryAcquire()) {
+                capacity.first { it != version }
+                continue
+            }
+            if (distribute && site != null) lastSite = site
             try {
-                request().also {
-                    if (provider == LibraryMetadataProvider.MetaTube) metaTubeFailures = 0
-                }
+                val match = request(site)
+                if (match != null) return LibraryLookup(match)
+                pending.remove(site)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                // A single upstream movie can fail while the rest of the self-hosted catalog works.
-                if (provider == LibraryMetadataProvider.MetaTube &&
-                    (error is IOException || error is MetaTubeFailure && error.status >= 500)) {
-                    hadTransientFailure = true
-                    if (++metaTubeFailures >= 3) {
-                        retryMetaTubeAt = android.os.SystemClock.elapsedRealtime() + 15_000L
-                        metaTubeFailures = 0
-                    }
-                } else if (providerUnavailable(error)) unavailable.add(provider)
-                null
+                val status = when (error) {
+                    is TmdbFailure -> error.status
+                    is MetaTubeFailure -> error.status
+                    is ThePornDbFailure -> error.status
+                    else -> null
+                }
+                if (status == 429) {
+                    val seconds = when (error) {
+                        is TmdbFailure -> error.retryAfterSeconds
+                        is ThePornDbFailure -> error.retryAfterSeconds
+                        is MetaTubeFailure -> error.retryAfterSeconds
+                        else -> null
+                    } ?: 60L
+                    val until = SystemClock.elapsedRealtime() + seconds.coerceIn(1L, 86400L) * 1000L
+                    notBefore[provider to site] = maxOf(notBefore[provider to site] ?: 0L, until)
+                }
+                val transient = if (status == null) error is IOException
+                    else status == 408 || status == 429 || status >= 500
+                if (transient && attempts < 3) {
+                    pending[site] = attempts + 1
+                    retryAt[site] = SystemClock.elapsedRealtime() + (400L shl attempts)
+                } else {
+                    pending.remove(site)
+                    if (status != 404) failed = true
+                }
+            } finally {
+                lanes(site).release()
+                capacity.value++
             }
         }
-    }
-
-    private fun providerUnavailable(error: Exception): Boolean {
-        val status = when (error) {
-            is TmdbFailure -> error.status
-            is MetaTubeFailure -> error.status
-            is ThePornDbFailure -> error.status
-            else -> return error is IOException
-        }
-        return status == 401 || status == 403 || status == 429 || status >= 500
+        return LibraryLookup(null, failed || pending.isNotEmpty())
     }
 }
+
+internal data class LibraryLookup<out T>(val value: T?, val failed: Boolean = false)
 
 internal class LibraryMetadataMemo<K, V>(private val scope: CoroutineScope) {
     private val lookups = mutableMapOf<K, Deferred<V>>()
 
-    suspend fun get(key: K, load: suspend () -> V): V =
-        lookups.getOrPut(key) { scope.async(start = CoroutineStart.LAZY) { load() } }.await()
+    suspend fun get(key: K, load: suspend () -> V): V {
+        val task = lookups.getOrPut(key) { scope.async(start = CoroutineStart.LAZY) { load() } }
+        val result = task.await()
+        if (result is LibraryLookup<*> && result.failed) lookups.remove(key, task)
+        return result
+    }
 }
 
 /** Bounded workers perform lookups. A single collector publishes completed results. */

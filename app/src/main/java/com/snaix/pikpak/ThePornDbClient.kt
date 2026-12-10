@@ -237,7 +237,7 @@ private fun names(rows: JSONArray?): List<String> = rows?.let { array ->
 
 private fun tooLarge() = IOException("ThePornDB response exceeds the size limit")
 
-private fun retryAfter(header: String?): Long? {
+internal fun retryAfter(header: String?): Long? {
     val value = header?.trim()?.takeIf(String::isNotEmpty) ?: return null
     value.toLongOrNull()?.takeIf { it >= 0L }?.let { return it }
     val date = runCatching { ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()

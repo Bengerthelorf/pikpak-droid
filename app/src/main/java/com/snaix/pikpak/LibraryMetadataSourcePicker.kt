@@ -119,16 +119,10 @@ internal class LibraryMetadataSourceRows(
         private fun offerMove(anchor: View, id: String) {
             val position = ids.indexOf(id)
             if (position < 0 || ids.size < 2) return
-            PopupMenu(anchor.context, anchor).apply {
-                if (position > 0) menu.add(0, MOVE_UP, 0, R.string.library_metadata_move_source_up)
-                if (position < ids.lastIndex) menu.add(0, MOVE_DOWN, 1, R.string.library_metadata_move_source_down)
-                setOnMenuItemClickListener { choice ->
-                    val active = ids.indexOf(id)
-                    active >= 0 && move(active, active + if (choice.itemId == MOVE_UP) -1 else 1).also { moved ->
-                        if (moved) onChanged(ids.toList())
-                    }
-                }
-            }.show()
+            anchor.offerSourceMove(position, ids.size) { offset ->
+                val active = ids.indexOf(id)
+                if (move(active, active + offset)) onChanged(ids.toList())
+            }
         }
 
         private fun move(from: Int, to: Int): Boolean {
@@ -163,10 +157,17 @@ internal class LibraryMetadataSourceRows(
         }
     }
 
-    private companion object {
-        const val MOVE_UP = 1
-        const val MOVE_DOWN = 2
-    }
+}
+
+internal fun View.offerSourceMove(position: Int, count: Int, move: (Int) -> Unit) {
+    PopupMenu(context, this).apply {
+        if (position > 0) menu.add(0, 1, 0, R.string.library_metadata_move_source_up)
+        if (position < count - 1) menu.add(0, 2, 1, R.string.library_metadata_move_source_down)
+        setOnMenuItemClickListener {
+            move(if (it.itemId == 1) -1 else 1)
+            true
+        }
+    }.show()
 }
 
 internal class LibraryMetadataSourceSheet : SemBottomSheetDialogFragment(R.layout.library_metadata_source_sheet) {

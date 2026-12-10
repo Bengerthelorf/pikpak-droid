@@ -15,16 +15,102 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryMetadataConcurrencyTest {
-    @Test fun oneBadMovieDoesNotDisableMetaTubeButCredentialsStillStopIt() = runBlocking {
+    @Test fun orderedFallbackRecoversOnNextItemAndStopsAtFirstMatch() = runBlocking {
         val requests = LibraryMetadataRequests { true }
-        val provider = LibraryMetadataProvider.MetaTube
-        assertNull(requests.read<String>(provider) { throw MetaTubeFailure(500) })
-        assertFalse(requests.isUnavailable(provider))
-        assertEquals("next", requests.read(provider) { "next" })
-        assertNull(requests.read<String>(provider) { throw MetaTubeFailure(401) })
-        assertTrue(requests.isUnavailable(provider))
-        assertNull(requests.read<String>(provider) { error("must not retry credentials") })
-        assertEquals("fallback", requests.read(LibraryMetadataProvider.ThePornDb) { "fallback" })
+        val sites = DeviceSource.entries
+        val calls = mutableListOf<DeviceSource?>()
+        repeat(2) { item ->
+            val result = requests.firstMatch(LibraryMetadataProvider.MetaTube, sites) { site ->
+                calls += site
+                if (item == 0 && site == DeviceSource.Jav321) throw MetaTubeFailure(503)
+                site
+            }
+            assertEquals(if (item == 0) DeviceSource.JavBus else DeviceSource.Jav321, result.value)
+        }
+        assertEquals(listOf(DeviceSource.Jav321, DeviceSource.JavBus, DeviceSource.Jav321), calls)
+    }
+
+    @Test fun rateLimitedSiteFallsBackAndAutomaticallyRejoins() = runBlocking {
+        val requests = LibraryMetadataRequests { true }
+        val sites = DeviceSource.entries
+        var probes = 0
+        suspend fun lookup() = requests.firstMatch(LibraryMetadataProvider.MetaTube, sites) { site ->
+            if (site == DeviceSource.Jav321 && ++probes == 1) throw MetaTubeFailure(429, retryAfterSeconds = 1)
+            site
+        }.value
+        assertEquals(DeviceSource.JavBus, lookup())
+        assertEquals(DeviceSource.JavBus, lookup())
+        assertEquals(1, probes)
+        delay(1100)
+        assertEquals(DeviceSource.Jav321, lookup())
+    }
+
+    @Test fun distributesSeparateMoviesAcrossThreeSixLaneSites() = runBlocking {
+        val requests = LibraryMetadataRequests(6) { true }
+        val active = mutableSetOf<Int>()
+        val counts = mutableMapOf<DeviceSource?, Int>()
+        val full = CompletableDeferred<Unit>()
+        val results = async {
+            (1..36).toList().metadataResults(24, { true }) { movie ->
+                requests.firstMatch(LibraryMetadataProvider.MetaTube, DeviceSource.entries, distribute = true) { site ->
+                    assertTrue(active.add(movie))
+                    counts[site] = counts.getOrDefault(site, 0) + 1
+                    assertTrue(counts.getValue(site) <= 6)
+                    if (active.size == 18) {
+                        assertEquals(DeviceSource.entries.associateWith { 6 }, counts)
+                        full.complete(Unit)
+                    }
+                    full.await()
+                    counts[site] = counts.getValue(site) - 1
+                    active.remove(movie)
+                    movie
+                }.value
+            }.toList()
+        }
+        assertEquals((1..36).toSet(), withTimeout(3000) { results.await() }.toSet())
+    }
+
+    @Test fun distributedFallbackIsSequentialAndRecoveredSiteGetsNewWork() = runBlocking {
+        val requests = LibraryMetadataRequests { true }
+        val calls = mutableListOf<DeviceSource?>()
+        repeat(3) {
+            val result = requests.firstMatch(LibraryMetadataProvider.MetaTube, DeviceSource.entries, distribute = true) { site ->
+                calls += site
+                if (calls.size == 1) throw MetaTubeFailure(403)
+                site
+            }
+            assertFalse(result.failed)
+        }
+        assertEquals(DeviceSource.entries + DeviceSource.Jav321, calls)
+    }
+
+    @Test fun aFailedItemNeverDisablesTheNextLookup() = runBlocking {
+        val requests = LibraryMetadataRequests { true }
+        for (provider in listOf(LibraryMetadataProvider.Tmdb, LibraryMetadataProvider.MetaTube, LibraryMetadataProvider.ThePornDb)) {
+            var attempts = 0
+            val result = requests.lookup<String>(provider) {
+                attempts++
+                throw java.io.IOException("temporary")
+            }
+            assertTrue(result.failed)
+            assertEquals(4, attempts)
+            assertNull(requests.read<String>(provider) { throw MetaTubeFailure(403, site = true) })
+            assertEquals("next", requests.read(provider) { "next" })
+        }
+    }
+
+    @Test fun retryCanRecoverAndEmptyResultsAreNotRetried() = runBlocking {
+        val requests = LibraryMetadataRequests { true }
+        var attempts = 0
+        val result = requests.lookup(LibraryMetadataProvider.Tmdb) {
+            if (++attempts == 1) throw TmdbFailure(503)
+            "found"
+        }
+        assertEquals("found", result.value)
+        assertFalse(result.failed)
+        var empty = 0
+        assertFalse(requests.lookup<String>(LibraryMetadataProvider.MetaTube) { empty++; null }.failed)
+        assertEquals(1, empty)
     }
 
     @Test fun cacheQueueRetainsFinishedItemsAndIgnoresReplacedRuns() = runBlocking(Dispatchers.Main.immediate) {
@@ -107,8 +193,12 @@ class LibraryMetadataConcurrencyTest {
         assertEquals(1, reads)
         assertEquals(mapOf("first" to "Title", "second" to "Title"), results.toMap())
 
-        assertNull(requests.read(LibraryMetadataProvider.Tmdb) { throw TmdbFailure(429) })
-        assertNull(requests.read(LibraryMetadataProvider.Tmdb) { throw AssertionError("Throttled provider still received a request") })
+        var attempts = 0
+        assertEquals("retried", requests.read(LibraryMetadataProvider.Tmdb) {
+            if (++attempts == 1) throw TmdbFailure(429, 1)
+            "retried"
+        })
+        assertEquals("next", requests.read(LibraryMetadataProvider.Tmdb) { "next" })
         assertEquals("available", requests.read(LibraryMetadataProvider.MetaTube) { "available" })
     }
 }

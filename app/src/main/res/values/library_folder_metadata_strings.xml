@@ -17,7 +17,7 @@
     <string name="library_metadata_automatic_on">Automatic matching on</string>
     <string name="library_metadata_automatic_off">Automatic matching off</string>
     <string name="library_metadata_adult_disabled">Enable adult metadata in Metadata sources to use MetaTube or ThePornDB.</string>
-    <string name="library_metadata_metatube_not_configured">Add a MetaTube server in Metadata sources before using it here.</string>
+    <string name="library_metadata_metatube_not_configured">Choose on-device lookup or a server in Metadata sources → MetaTube.</string>
     <string name="library_metadata_theporndb_not_configured">Add a ThePornDB API token in Metadata sources before using it here.</string>
     <string name="library_metadata_tmdb">TMDB</string>
     <string name="library_metadata_metatube">MetaTube</string>

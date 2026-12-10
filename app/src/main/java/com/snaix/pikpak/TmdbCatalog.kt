@@ -163,13 +163,18 @@ private class TmdbRequestLimits(private val startIntervalMillis: Long) {
     private val retryAt = AtomicLong()
     private var nextStart = 0L
 
+    private fun checkCooldown(now: Long) {
+        val remaining = retryAt.get() - now
+        if (remaining > 0) throw TmdbFailure(429, (remaining + 999L) / 1000L)
+    }
+
     suspend fun <T> read(request: suspend () -> T): T = active.withPermit {
         pacing.withLock {
-            if (SystemClock.elapsedRealtime() < retryAt.get()) throw TmdbFailure(429)
+            checkCooldown(SystemClock.elapsedRealtime())
             val wait = nextStart - SystemClock.elapsedRealtime()
             if (wait > 0) delay(wait)
             val now = SystemClock.elapsedRealtime()
-            if (now < retryAt.get()) throw TmdbFailure(429)
+            checkCooldown(now)
             nextStart = now + startIntervalMillis
         }
         try {

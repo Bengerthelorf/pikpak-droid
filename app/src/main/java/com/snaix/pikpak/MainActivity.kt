@@ -249,6 +249,12 @@ class MainActivity : MiniPlayerHostActivity() {
     @androidx.annotation.VisibleForTesting
     internal fun showRecovery(failed: Boolean) {
         recoveryOverlay?.let(content::removeView)
+        if (failed && workspace?.hasContentForRecovery() != true) {
+            recoveryOverlay = null
+            model.openRequiredSignIn()
+            showStage(1)
+            return
+        }
         val overlay = FrameLayout(this).apply {
             // The retained workspace is read-only until a fresh account stamp is available.
             isClickable = true
@@ -313,10 +319,14 @@ class MainActivity : MiniPlayerHostActivity() {
                 recoveryOverlay?.let(content::removeView)
                 recoveryOverlay = null
                 content.getChildAt(0)?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                if (stage <= 0) {
-                    if (viewStage != 2) showStage(0)
-                    showRecovery(stage == -2)
-                } else showStage(stage)
+                when {
+                    stage == -2 -> showRecovery(failed = true)
+                    stage <= 0 -> {
+                        if (viewStage != 2) showStage(0)
+                        showRecovery(failed = false)
+                    }
+                    else -> showStage(stage)
+                }
             }
         }
         lifecycleScope.launch {

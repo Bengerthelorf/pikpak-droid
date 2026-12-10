@@ -33,6 +33,7 @@ internal enum class SettingsSection(val title: Int, val summary: Int, val icon: 
     Metadata(R.string.metadata_settings, R.string.metadata_settings_summary, Symbol.Movie),
     MetadataTmdb(R.string.metadata_tmdb, R.string.metadata_tmdb_language, Symbol.Movie),
     MetadataMetaTube(R.string.metadata_metatube, R.string.metadata_metatube_setup_summary, Symbol.Link),
+    MetadataSite(R.string.site_address, R.string.site_help, Symbol.Link),
     MetadataThePornDb(R.string.metadata_theporndb, R.string.metadata_theporndb_setup_summary, Symbol.Link),
     LibraryFolders(R.string.library_metadata_folders, R.string.library_metadata_folders_summary, Symbol.Folder),
     LibraryFolderPolicy(R.string.library_metadata_folder_policy, R.string.library_metadata_folders_summary, Symbol.Folder),
@@ -120,7 +121,7 @@ class SettingsActivity : MiniPlayerHostActivity() {
 
     private fun updateTitle() {
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).setTitle(
-            getString(section?.title ?: R.string.workspace_settings_title),
+            if (section == SettingsSection.MetadataSite) intent.deviceSource.label else getString(section?.title ?: R.string.workspace_settings_title),
         )
     }
 
@@ -139,6 +140,7 @@ class SettingsActivity : MiniPlayerHostActivity() {
             SettingsSection.Metadata -> MediaMetadataSettingsFragment()
             SettingsSection.MetadataTmdb -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.Tmdb)
             SettingsSection.MetadataMetaTube -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.MetaTube)
+            SettingsSection.MetadataSite -> DeviceSiteFragment()
             SettingsSection.MetadataThePornDb -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.ThePornDb)
             SettingsSection.LibraryFolders -> LibraryFolderMetadataSettingsFragment()
             SettingsSection.LibraryFolderPolicy -> LibraryFolderMetadataSettingsFragment().apply {

@@ -674,14 +674,12 @@ internal class CloudModel(
         canRetrySession = false
         authError = null
         restoreJob = viewModelScope.launch {
-            var selected = false
             try {
                 val gateway = managedApi
                 val restored = if (gateway == null) readWithRetry("init") == true else {
                     val result = withContext(Dispatchers.IO) {
                         val sessions = gateway.accountSessions!!
                         val profile = sessions.selectedProfile()
-                        selected = profile != null
                         val restored = try {
                             sessions.restore(transferHistory, gateway::sessionCall)
                         } catch (error: CloudError) {
@@ -711,7 +709,8 @@ internal class CloudModel(
                 canRetrySession = challenge == null && (error as? CloudError)?.code != "auth"
                 if (managedApi != null) runCatching { readAccountProfiles() }
             } finally {
-                signInRequired = selected && !signedIn
+                // Only renewal of an already open workspace can retain a screen on failure.
+                signInRequired = false
                 starting = false
             }
         }
@@ -1463,9 +1462,9 @@ internal class CloudModel(
         return result ?: throw MetaTubeFailure(401)
     }
 
-    internal suspend fun searchMetaTube(scope: LibraryMetaTubeScope, number: String): List<MetaTubeCandidate> {
+    internal suspend fun searchMetaTube(scope: LibraryMetaTubeScope, query: String): List<MetaTubeCandidate> {
         val client = MetaTubeClient(metaTubeConnection(scope))
-        val results = client.search(number)
+        val results = client.search(query)
         if (!libraryMetaTubeCurrent(scope)) throw CancellationException()
         return results
     }
@@ -1978,9 +1977,11 @@ internal class CloudModel(
         val token = if (canSearchTmdb || canEnrichTmdb) metadataCredential(tmdbCatalog::token) else null
         val metaTube = if (canLoadMetaTube) metadataCredential(metaTubeConfig::readActive) else null
         val metaTubeClient = metaTube?.let(::MetaTubeClient)
+        val automaticClients = metaTube?.automaticClients().orEmpty()
         val thePornDbToken = if (canLoadThePornDb) metadataCredential(thePornDbConfig::readActive) else null
         val thePornDbClient = thePornDbToken?.let { ThePornDbClient(it) }
         val requests = LibraryMetadataRequests(metaTubeParallelism, ::current)
+        var incomplete = false
         var unpublished = 0
         var publishedAt = 0L
         fun shouldPublish() = activeFile != null || publishedAt == 0L ||
@@ -2032,6 +2033,7 @@ internal class CloudModel(
             return action().also {
                 if (current()) {
                     val result = outcome(it)
+                    if (result == LibraryCacheOutcome.Unavailable) incomplete = true
                     remember(receipt, result)
                     queue?.complete(key, result)
                 }
@@ -2104,9 +2106,9 @@ internal class CloudModel(
         if (resume != null && checkedVideos > 0) android.util.Log.d("LibraryResume", "reusedFiles=$checkedVideos")
         reportProgress(checkedVideos, immediate = true)
         coroutineScope {
-            val tmdbResults = LibraryMetadataMemo<Pair<TmdbQuery, String?>, TmdbWork?>(this)
-            val metaTubeResults = LibraryMetadataMemo<String, MetaTubeMatch?>(this)
-            val thePornDbResults = LibraryMetadataMemo<String, ThePornDbMatch?>(this)
+            val tmdbResults = LibraryMetadataMemo<Pair<TmdbQuery, String?>, LibraryLookup<TmdbWork>>(this)
+            val metaTubeResults = LibraryMetadataMemo<String, LibraryLookup<MetaTubeMatch>>(this)
+            val thePornDbResults = LibraryMetadataMemo<String, LibraryLookup<ThePornDbMatch>>(this)
             suspend fun matchWork(work: LibraryWork, key: String): LibraryMetadataProvider? {
                 val data = presentation() ?: return null
                 val files = work.media.map { it.file.id }
@@ -2117,6 +2119,7 @@ internal class CloudModel(
                     queue?.complete(key, LibraryCacheOutcome.Cached)
                     return null
                 }
+                var failed = false
                 for (provider in work.metadata.searchOrder) {
                     if (!current()) return null
                     val alreadyMatched = when (provider) {
@@ -2140,14 +2143,14 @@ internal class CloudModel(
                             val key = Triple(access.owner, language, lookup)
                             if ((libraryTmdbMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
                             val match = tmdbResults.get(lookup) {
-                                requests.read(provider) {
+                                requests.lookup(provider) {
                                     tmdbClient.match(token, query, language, movieFile?.let { file ->
                                         { readLibraryMovieDuration(access, file, ::current) }
                                     }).also {
                                         if (it == null && current()) libraryTmdbMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
                                     }
                                 }
-                            } ?: continue
+                            }.also { if (it.failed) failed = true }.value ?: continue
                             store { owner ->
                                 tmdbCatalog.bindAutomatic(owner, language, files.toSet(), match, tmdbEpoch,
                                     checkedSeries = query.seasonEpisodes.isNotEmpty())
@@ -2156,17 +2159,18 @@ internal class CloudModel(
                         LibraryMetadataProvider.MetaTube -> {
                             if (!work.metaTubeEligible || metaTube == null || metaTubeClient == null) continue
                             val number = work.metaTubeNumber() ?: continue
-                            val key = Triple(access.owner, metaTubeEpoch, number)
+                            val title = work.metaTubeTitleQuery()
+                            val lookupKey = digestKey(number, title.orEmpty())
+                            val key = Triple(access.owner, metaTubeEpoch, lookupKey)
                             if ((libraryMetaTubeMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
                             val allowed = store { owner -> metaTubeMatches.allowsAutomatic(owner, files, metaTube.endpoint, number) }
                             if (allowed != true) continue
-                            val match = metaTubeResults.get(number) {
-                                requests.read(provider) {
-                                    lookupMetaTubeMatch(metaTubeClient, number, ::current).also {
-                                        if (it == null && current()) libraryMetaTubeMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
-                                    }
+                            val match = metaTubeResults.get(lookupKey) {
+                                metaTubeConfig.lookupMetaTubeMatch(automaticClients, requests, number, title, ::current).also {
+                                    if (!it.failed && it.value == null && current())
+                                        libraryMetaTubeMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
                                 }
-                            } ?: continue
+                            }.also { if (it.failed) failed = true }.value ?: continue
                             store { owner -> metaTubeMatches.bindAutomatic(owner, files, metaTube.endpoint, match, metaTubeEpoch) } == true
                         }
                         LibraryMetadataProvider.ThePornDb -> {
@@ -2175,21 +2179,27 @@ internal class CloudModel(
                             val key = Triple(access.owner, thePornDbEpoch, number)
                             if ((libraryThePornDbMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) continue
                             val match = thePornDbResults.get(number) {
-                                requests.read(provider) {
+                                requests.lookup(provider) {
                                     thePornDbClient.match(number).also {
                                         if (it == null && current()) libraryThePornDbMisses.put(key, SystemClock.elapsedRealtime() + 30 * 60_000L)
                                     }
                                 }
-                            } ?: continue
+                            }.also { if (it.failed) failed = true }.value ?: continue
                             store { owner -> thePornDbMatches.bind(owner, files.first(), match, thePornDbEpoch) } == true
                         }
                         else -> continue
                     }
                     if (changed) return provider
                 }
+                if (failed) {
+                    incomplete = true
+                    queue?.complete(key, LibraryCacheOutcome.Unavailable)
+                }
                 return null
             }
-            val parallelism = TMDB_LIBRARY_LOOKUPS + metaTubeParallelism + if (thePornDbClient == null) 0 else 1
+            // Provision workers for every local site. The scheduler shares one limit in ordered mode.
+            val localCount = automaticClients.keys.count { it != null }.coerceAtLeast(1)
+            val parallelism = TMDB_LIBRARY_LOOKUPS + metaTubeParallelism * localCount + if (thePornDbClient == null) 0 else 1
             remaining.metadataResults(parallelism, ::current) { work ->
                 val key = taskKey("match", work)
                 queue?.running(key)
@@ -2200,11 +2210,10 @@ internal class CloudModel(
                     }
                     val outcome = when {
                         matched != null -> LibraryCacheOutcome.Matched
-                        work.metadata.searchOrder.any(requests::isUnavailable) -> LibraryCacheOutcome.Unavailable
                         else -> LibraryCacheOutcome.Checked
                     }
                     val result = queue?.outcome(key) ?: outcome
-                    if (matched != null || !requests.hasUnavailableProvider) remember(keys[key], result)
+                    remember(keys[key], result)
                     queue?.complete(key, result)
                 }
                 work.media.size to matched
@@ -2262,16 +2271,17 @@ internal class CloudModel(
         if (token != null) {
             planTasks("series", series.map(SeriesTask::work))
             series.metadataResults(TMDB_LIBRARY_LOOKUPS, ::current) { (work, identity, query, files) ->
+                var failed = false
                 detailTask("series", work, { check ->
                     when {
                         check is TmdbSeriesCheck.Replace -> LibraryCacheOutcome.Matched
-                        requests.isUnavailable(LibraryMetadataProvider.Tmdb) -> LibraryCacheOutcome.Unavailable
+                        failed -> LibraryCacheOutcome.Unavailable
                         else -> LibraryCacheOutcome.Checked
                     }
                 }) {
-                    val check = requests.read(LibraryMetadataProvider.Tmdb) {
+                    val check = requests.lookup(LibraryMetadataProvider.Tmdb) {
                         tmdbClient.correctTvMatch(token, query, language, identity)
-                    } ?: return@detailTask null
+                    }.also { failed = it.failed }.value ?: return@detailTask null
                     val changed = when (check) {
                         TmdbSeriesCheck.Confirmed -> store { owner ->
                             tmdbCatalog.markAutomaticSeriesChecked(owner, files, identity, tmdbEpoch)
@@ -2336,7 +2346,7 @@ internal class CloudModel(
             }
             publish()
         }
-        if (activeFile != null || token == null) return current() && !requests.hasUnavailableProvider
+        if (activeFile != null || token == null) return current() && !incomplete
         val pending = pendingTmdbDetails(presentation() ?: initial)
         // Correcting a series match can change which TMDB titles still need details.
         totalDetails = series.size + adultDetails.size + pending.size
@@ -2361,7 +2371,7 @@ internal class CloudModel(
         }
         publish()
         reportDetails(immediate = true)
-        return current() && !requests.hasUnavailableProvider
+        return current() && !incomplete
     }
 
     private suspend fun <T> metadataCredential(read: () -> T?): T? = try {
@@ -2387,29 +2397,6 @@ internal class CloudModel(
         }
         if (!current() || info?.stringOrNull("id") != file.id) return null
         return ScreenFileDetails.from(info)?.durationSeconds
-    }
-
-    private suspend fun lookupMetaTubeMatch(client: MetaTubeClient, number: String, current: () -> Boolean): MetaTubeMatch? {
-        var transient: Exception? = null
-        for (candidate in client.search(number)) {
-            if (!current()) return null
-            try {
-                return client.details(candidate)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: MetaTubeFailure) {
-                if (error.status >= 500) transient = error
-                else if (error.status != 404) throw error
-            } catch (error: java.io.IOException) {
-                transient = error
-            } catch (_: org.json.JSONException) {
-                // Missing metadata in this source should not mask another exact match.
-            } catch (_: IllegalStateException) {
-                // This source returned malformed or mismatched details. Try the next exact candidate.
-            }
-        }
-        transient?.let { throw it } // Do not cache a transport failure as a missing movie.
-        return null
     }
 
     private data class LibraryPresentationScope(

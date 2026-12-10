@@ -1,10 +1,12 @@
 <resources>
-    <string name="metatube_match">用 MetaTube 按番號配對</string>
-    <string name="metatube_number">番號</string>
+    <string name="metatube_match">用 MetaTube 配對</string>
+    <string name="metatube_number">番號、片名或關鍵字</string>
+    <string name="metatube_use_title">填入檔案中的片名</string>
+    <string name="metatube_use_number">填入番號</string>
+    <string name="metatube_no_match">找不到結果。請試著縮短片名、換一種語言或輸入其他番號。</string>
     <string name="metatube_searching">正在搜尋 MetaTube…</string>
     <string name="metatube_applying">正在更新影片資料…</string>
     <string name="library_adult_artwork_loading">正在載入封面…</string>
-    <string name="metatube_no_match">MetaTube 沒有找到這個番號的精確配對。</string>
     <string name="metatube_remove_match">移除 MetaTube 配對</string>
     <string name="metatube_remove_message">移除這部影片的 MetaTube 資料？影片檔案會保留在影視庫。</string>
     <string name="metatube_source">資料來源 · MetaTube / %1$s</string>

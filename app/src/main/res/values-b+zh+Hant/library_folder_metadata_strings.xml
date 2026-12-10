@@ -17,7 +17,7 @@
     <string name="library_metadata_automatic_on">自動配對已開啟</string>
     <string name="library_metadata_automatic_off">自動配對已關閉</string>
     <string name="library_metadata_adult_disabled">在「資料來源」中啟用成人影片資料後，即可使用 MetaTube 或 ThePornDB。</string>
-    <string name="library_metadata_metatube_not_configured">在「資料來源」中設定 MetaTube 服務後，即可在這裡使用。</string>
+    <string name="library_metadata_metatube_not_configured">在「影視資料來源 → MetaTube」中開啟本機查詢或設定伺服器。</string>
     <string name="library_metadata_theporndb_not_configured">在「資料來源」中加入 ThePornDB API 權杖後，即可在這裡使用。</string>
     <string name="library_metadata_tmdb">TMDB</string>
     <string name="library_metadata_metatube">MetaTube</string>

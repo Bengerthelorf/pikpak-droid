@@ -332,7 +332,10 @@ internal data class LibraryWork(
     val detectedNumber by lazy(LazyThreadSafetyMode.PUBLICATION) {
         media.mapNotNull { metaTubeNumberInFilename(it.file.name) }.distinct().singleOrNull()
     }
-    val metaTubeEligible get() = category != LibraryCategory.Series && category != LibraryCategory.Anime
+    // A date or episode-like phrase in a standalone catalogue title can look like a series.
+    // Only override that guess for a single numbered file in an explicitly adult-only folder.
+    val metaTubeEligible get() = (category != LibraryCategory.Series && category != LibraryCategory.Anime) ||
+        (metadata.isAdultOnly && media.size == 1 && detectedNumber != null)
 
     val seasons = media.groupBy { it.binding?.key?.part ?: it.parsed.part }.map { (part, versions) -> LibrarySlot(part, versions) }
         .sortedWith(compareBy({ it.part?.season ?: -1 }, { it.part?.episode ?: -1 }, { it.part?.kind?.ordinal ?: -1 }))

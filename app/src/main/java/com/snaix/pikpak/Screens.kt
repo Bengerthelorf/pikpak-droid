@@ -173,7 +173,7 @@ internal class WorkspaceView(
 
     private val libraryShelfPositions = LruCache<String, Parcelable>(24)
 
-    private inner class Listing(val view: RecyclerView) {
+    private inner class Listing(val view: WorkspaceList) {
         private val normalBottomPadding = view.paddingBottom
         val rows = WorkspaceAdapter(activity.lifecycleScope, model.previews, model.folderCovers, libraryShelfPositions)
         val linear = LinearLayoutManager(activity)
@@ -188,11 +188,8 @@ internal class WorkspaceView(
             view.itemAnimator = null
             view.isVerticalScrollBarEnabled = false
             view.seslSetFastScrollerEnabled(true)
-            view.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
-                if (view === list) {
-                    requestedAnchor = null
-                    if (view.layoutManager === grid) updateGridColumns(right - left)
-                }
+            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (view === list) requestedAnchor = null
             }
             view.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -304,6 +301,14 @@ internal class WorkspaceView(
                 model.observe { if (model.renewingSession || model.signInRequired) null else currentData() }.collect { data -> data?.let(::render) }
             }
         }
+    }
+
+    // Renewal clears the model before the request finishes. Inspect the retained list,
+    // including cached library shelves that can render before the full index is ready.
+    fun hasContentForRecovery(): Boolean = when (activeLocation?.page) {
+        null -> false
+        Page.Files, Page.Library -> list.isLaidOut && list.childCount > 0 && rows.hasWorkspaceContent()
+        else -> true
     }
 
     private fun currentData() = ScreenData(
@@ -439,9 +444,7 @@ internal class WorkspaceView(
             activeSearchView?.takeIf { it.query.toString() != data.query }?.setQuery(data.query, false)
         }
         val wantedLayout = if (wantsGrid) gridLayout else listing.linear
-        if (wantsGrid && (layout !== wantedLayout || locationChanged)) {
-            updateGridColumns(if (list.width > 0) list.width else pages.width)
-        }
+        if (wantsGrid) list.configureGrid(location)
         if (layout !== wantedLayout) {
             val side = if (wantsGrid) activity.dp(8) else 0
             list.setPaddingRelative(side, list.paddingTop, side, list.paddingBottom)
@@ -640,6 +643,7 @@ internal class WorkspaceView(
         val view = preview.view
         val saved = backPreviews.get(target)
         saved?.spans?.let {
+            view.configureGrid(target)
             preview.grid.spanCount = it
             view.layoutManager = preview.grid
             val side = activity.dp(8)
@@ -652,18 +656,7 @@ internal class WorkspaceView(
         return view
     }
 
-    private fun newListing() = Listing(activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as RecyclerView)
-
-    private fun updateGridColumns(width: Int) {
-        if (width <= 0) return
-        val minWidth = when (latestScreen?.location?.libraryBrowse) {
-            LibraryBrowsePage.Genres -> 162
-            null -> 135
-            else -> 112
-        }
-        val columns = ((width - activity.dp(16)) / activity.dp(minWidth)).coerceIn(1, 6)
-        if (gridLayout.spanCount != columns) gridLayout.spanCount = columns
-    }
+    private fun newListing() = Listing(activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as WorkspaceList)
 
     private fun configureToolbar(location: WorkspaceLocation) {
         root.setTitle(location.title)
@@ -1333,6 +1326,9 @@ internal data class WorkspaceRow(
     val groupKey: String? = null,
     val action: (() -> Unit)? = null,
 ) {
+    val isRecoveryContent: Boolean get() = fileId != null || tile != null || libraryHero != null ||
+        libraryGenre?.loading == false || libraryShelf?.cards?.any { !it.loading } == true
+
     fun displayDetail(): String? = detail ?: deferredDetail?.invoke()
 }
 
@@ -1397,6 +1393,8 @@ internal class WorkspaceAdapter(
     }
 
     override fun getItemCount() = rows.size
+
+    fun hasWorkspaceContent() = rows.any { it.isRecoveryContent }
 
     fun isTile(position: Int) = rows.getOrNull(position)?.let { it.tile != null || it.libraryGenre != null } == true
 

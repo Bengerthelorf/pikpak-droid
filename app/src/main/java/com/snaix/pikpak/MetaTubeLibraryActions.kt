@@ -5,6 +5,8 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatButton
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -16,19 +18,40 @@ internal class MetaTubeLibraryActions(
 ) {
     fun match() {
         val scope = model.libraryMetaTubeScope() ?: return
+        showSearch(scope)
+    }
+
+    private fun showSearch(scope: CloudModel.LibraryMetaTubeScope, previous: String? = null) {
         val work = scope.route.libraryFileId?.let { model.library?.workContaining(it) } ?: return
-        val suggested = work.metaTubeNumber()
-        val field = actions.textField(context.getString(R.string.metatube_number), suggested.orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        field.edit.filters = arrayOf(InputFilter.LengthFilter(28))
+        val number = work.metaTubeNumber()
+        val name = work.metaTubeTitleQuery()
+        val field = actions.textField(context.getString(R.string.metatube_number), (previous ?: number ?: name).orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        field.edit.filters = arrayOf(InputFilter.LengthFilter(META_QUERY_LIMIT))
         field.edit.imeOptions = field.edit.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         field.edit.isSaveEnabled = false
+        if (previous != null) {
+            field.layout.error = context.getString(R.string.metatube_no_match)
+            field.edit.doAfterTextChanged { field.layout.error = null }
+        }
         val title = context.getString(R.string.metatube_match)
-        actions.editDialog(title, listOf(field.layout), context.getString(R.string.ui_search), listOf(field),
-            valid = { metaTubeNumber(field.value) != null }) {
-            val number = metaTubeNumber(field.value) ?: return@editDialog
-            request(scope, R.string.metatube_searching, { model.searchMetaTube(scope, number) }) { results ->
-                if (results.isEmpty()) actions.result(title, context.getString(R.string.metatube_no_match))
+        val alternate = if (number != null && name != null && name != number) {
+            AppCompatButton(context, null, android.R.attr.borderlessButtonStyle).apply {
+                var useTitle = previous != name
+                setText(if (useTitle) R.string.metatube_use_title else R.string.metatube_use_number)
+                setOnClickListener {
+                    field.edit.setText(if (useTitle) name else number)
+                    field.edit.selectAll()
+                    useTitle = !useTitle
+                    setText(if (useTitle) R.string.metatube_use_title else R.string.metatube_use_number)
+                }
+            }
+        } else null
+        actions.editDialog(title, listOfNotNull(field.layout, alternate), context.getString(R.string.ui_search), listOf(field),
+            valid = { metaTubeQuery(field.value) != null }) {
+            val query = metaTubeQuery(field.value) ?: return@editDialog
+            request(scope, R.string.metatube_searching, { model.searchMetaTube(scope, query) }) { results ->
+                if (results.isEmpty()) showSearch(scope, query)
                 else actions.choices(title, results.map { candidate ->
                     Choice(candidate.title, Symbol.Movie, "${candidate.number} · ${candidate.provider}") {
                         request(scope, R.string.metatube_applying,
@@ -66,6 +89,9 @@ internal class MetaTubeLibraryActions(
                 throw cancel
             } catch (error: Exception) {
                 dialog.dismiss()
+                val site = (error as? MetaTubeFailure)?.challenge
+                if (site != null && model.libraryMetaTubeCurrent(scope) &&
+                    context.verifySite(site) { request(scope, label, action, complete) }) return@launch
                 if (!context.isDestroyed && model.libraryMetaTubeCurrent(scope)) actions.result(
                     context.getString(R.string.metatube_match), context.getString(metaTubeFailureText(error)))
             } finally {
