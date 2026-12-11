@@ -49,6 +49,7 @@ internal data class WorkspaceRow(
     val libraryHero: LibraryHero? = null,
     val libraryPlaceholder: Boolean = false,
     val libraryShelf: LibraryEpisodeShelf? = null,
+    val facets: Map<String, () -> Unit>? = null,
     val libraryGenre: LibraryGenreCard? = null,
     val groupKey: String? = null,
     val action: (() -> Unit)? = null,
@@ -130,6 +131,7 @@ internal class WorkspaceAdapter(
     fun shelfKey(position: Int) = rows.getOrNull(position)?.libraryShelf?.key
 
     override fun getItemViewType(position: Int) = when {
+        rows[position].facets != null -> 6
         rows[position].libraryGenre != null -> 5
         isTile(position) -> 1
         rows[position].libraryHero != null -> 2
@@ -144,6 +146,7 @@ internal class WorkspaceAdapter(
             2 -> LibraryWorkHeroHolder(parent.context, scope, onLibraryColors)
             3 -> LibraryEpisodeShelfHolder(parent.context, scope, previews, libraryShelfPositions)
             4 -> LibraryMetadataPlaceholderHolder(parent.context)
+            6 -> FacetHolder(parent.context)
             5 -> LibraryGenreHolder(parent.context, scope)
             else -> Holder(parent.context)
         }
@@ -152,6 +155,7 @@ internal class WorkspaceAdapter(
         val row = rows[position]
         holder.itemView.setTag(R.id.workspace_list, row.fileId)
         when (holder) {
+            is FacetHolder -> holder.bind(checkNotNull(row.facets))
             is DriveTileHolder -> holder.bind(row)
             is LibraryWorkHeroHolder -> holder.bind(checkNotNull(row.libraryHero))
             is LibraryEpisodeShelfHolder -> holder.bind(checkNotNull(row.libraryShelf))

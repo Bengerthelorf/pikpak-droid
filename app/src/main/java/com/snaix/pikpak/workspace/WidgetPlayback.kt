@@ -69,6 +69,7 @@ internal class WidgetLibrary(private val context: Context) {
     fun find(profile: AccountProfile, id: String): WidgetPlayback? {
         val owner = profile.dataScope
         val saved = readLibrary(owner)
+        if (ScreenBindings(context).read(owner)[id]?.local?.category == LibraryCategory.Nsfw) return null
         val candidate = candidates(profile, saved).firstOrNull { it.file.id == id } ?: return null
         val metaTube = MetaTubeMatchStore(context).nsfwBinding(owner, id)
         val thePornDb = ThePornDbMatchStore(context).nsfwBinding(owner, id)
@@ -88,7 +89,7 @@ internal class WidgetLibrary(private val context: Context) {
         val result = mutableListOf<WidgetPlayback>()
         for (candidate in candidates) {
             val file = candidate.file
-            if (presentation.isNsfw(file)) continue
+            if (bindings[file.id]?.local?.category == LibraryCategory.Nsfw || presentation.isNsfw(file)) continue
             val parsed = parseScreenTitle(file.name)
             val media = ScreenMedia(file, parsed, bindings[file.id])
             val work = presentation.workContaining(file.id)

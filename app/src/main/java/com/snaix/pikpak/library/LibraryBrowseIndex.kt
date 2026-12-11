@@ -56,12 +56,12 @@ private val previous = java.util.WeakHashMap<LibraryDatabase,IndexedLibrary>()
 }
 
 private fun LibraryPresentation.sameCatalog(other: LibraryPresentation) =
-    works === other.works && tmdb == other.tmdb && tmdbLinks == other.tmdbLinks &&
+    works === other.works && categoryOverrides == other.categoryOverrides && tmdb == other.tmdb && tmdbLinks == other.tmdbLinks &&
         metaTube == other.metaTube && thePornDb == other.thePornDb &&
         nsfwBindings == other.nsfwBindings && thePornDbNsfwBindings == other.thePornDbNsfwBindings
 
 private fun LibraryPresentation.unchanged(work: LibraryWork, old: LibraryPresentation) =
-    old.workContaining(work.media.first().file.id) == work && work.media.all { item ->
+    categoryOverrides == old.categoryOverrides && old.workContaining(work.media.first().file.id) == work && work.media.all { item ->
         val id = item.file.id
         tmdb[id] == old.tmdb[id] && tmdbLinks[id] == old.tmdbLinks[id] &&
             metaTube[id] == old.metaTube[id] && thePornDb[id] == old.thePornDb[id] &&
@@ -89,9 +89,9 @@ private fun LibraryDatabase.updateIndex(data: LibraryPresentation, term: String,
         if (id in old && last != null && credits == last.credits && data.unchanged(work,last.data)) continue
         val category = data.categoryOf(work)
         val adult = data.nsfwMetadata(work)
-        val genres = if (data.isNsfw(work)) emptyList() else data.tmdbMatch(work)?.genres.orEmpty()
+        val genres = if (data.isNsfw(work)) emptyList() else data.genres(work)
         val people = data.tmdbIdentity(work)?.let { credits[it.key] }.orEmpty()
-        val facets = mapOf("genre" to genres,"actor" to (adult?.cast ?: people),"tag" to adult?.genres.orEmpty())
+        val facets = mapOf("genre" to genres,"actor" to (adult?.cast ?: work.local?.cast ?: people),"tag" to adult?.genres.orEmpty())
         val title = data.displayTitle(work)
         val words = (listOfNotNull(title, work.title, data.tmdbMatch(work)?.originalTitle) + facets.values.flatten() + work.media.map { it.file.name })
             .distinct().joinToString("\n") { screenTitleKey(it) }
@@ -125,8 +125,8 @@ private fun LibraryDatabase.updateIndex(data: LibraryPresentation, term: String,
             val id = it.getString(2)
             when (it.getString(0)) {
                 "genre" -> genres.getOrPut(name) { mutableListOf() }.add(ids.getValue(id))
-                "actor" -> actors.getOrPut(name.lowercase(Locale.ROOT)) { mutableSetOf() }.add(id)
-                "tag" -> tags.getOrPut(name.lowercase(Locale.ROOT)) { mutableSetOf() }.add(id)
+                "actor" -> actors.getOrPut(name.trim().lowercase(Locale.ROOT)) { mutableSetOf() }.add(id)
+                "tag" -> tags.getOrPut(name.trim().lowercase(Locale.ROOT)) { mutableSetOf() }.add(id)
             }
         }
     }

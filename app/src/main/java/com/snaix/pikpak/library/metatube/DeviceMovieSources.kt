@@ -26,7 +26,7 @@ internal enum class DeviceSource(val key: String, val label: String, val descrip
 }
 
 // Background lookups never open a browser.
-// Only fetch metadata and the selected cover. Never forward the server credential.
+// Only fetch metadata and artwork. Never forward the server credential.
 internal class DeviceMovieSources(
     private val sources: Set<DeviceSource>,
     private val sites: DeviceSites = DeviceSites(),
@@ -214,8 +214,47 @@ internal class DeviceMovieSources(
         val movie = candidate("JAV321", id, value("品番"), panel.selectFirst("h3")?.ownText(), cover)
             ?: throw MetaTubeFailure(404)
         val summary = panel.select(".panel-body > .row > .col-md-12").firstOrNull { it.ownText().isNotBlank() }
+        val actors = info.select("a[href^=/star/]").associate { it.attr("href") to it.text().trim() }
+        val portraits = doc.select("a[href^=/star/] img[src]").mapNotNull { img ->
+            val name = actors[img.parent()?.attr("href")] ?: return@mapNotNull null
+            name to img.absUrl("src").replaceFirst("http://", "https://")
+        }.toMap()
         return MetaTubeMatch(movie, summary?.ownText().orEmpty().take(4000), value("配信開始日").take(10),
-            minutes(value("収録時間")), names("company").firstOrNull().orEmpty(), names("star"), names("genre"))
+            minutes(value("収録時間")), names("company").firstOrNull().orEmpty(), names("star"), names("genre"),
+            portraits = portraits)
+    }
+
+    fun portrait(match: MetaTubeMatch, name: String): ByteArray? {
+        val site = sources.firstOrNull { it.label == match.movie.provider } ?: return null
+        // Older matches contain names only. Reuse the normal detail parser for those.
+        val links = match.portraits ?: details(match.movie).portraits
+        val link = links?.get(name) ?: return null
+        return when (site) {
+            DeviceSource.JavBus -> {
+                if (!link.matches(Regex("/pics/actress/[a-zA-Z0-9_-]+[.](jpg|png|webp)"))) return null
+                image(BUS + link)
+            }
+            DeviceSource.Jav321 -> {
+                val uri = Uri.parse(link)
+                if (uri.host !in dmmImages || uri.path?.startsWith("/mono/actjpgs/") != true) return null
+                image(link)
+            }
+            DeviceSource.MissAv -> missPortrait(link, name)
+        }
+    }
+
+    // MissAV links to a person page. Its other thumbnails and social preview may be films.
+    private fun missPortrait(path: String, name: String): ByteArray? {
+        if (!path.matches(Regex("/(?:dm[0-9]+/)?ja/(?:actresses|actors)/[^/?#]+"))) return null
+        val profile = page(MISS + path)
+        val photo = profile.select("img").firstOrNull { img ->
+            img.attr("alt").trim() == name || img.attr("title").trim() == name ||
+                img.attr("itemprop") == "image" && img.closest("[itemtype$=/Person]") != null
+        } ?: return null
+        val url = photo.absUrl("data-src").ifBlank { photo.absUrl("src") }
+        val uri = Uri.parse(url)
+        if (uri.host !in setOf(Uri.parse(MISS).host, "d.surrit.com", "images.missav.com")) return null
+        return image(url)
     }
 
     private fun bus(id: String, doc: Document): MetaTubeMatch {
@@ -226,7 +265,13 @@ internal class DeviceMovieSources(
             ?: throw MetaTubeFailure(404)
         return MetaTubeMatch(movie, "", value("発売日").take(10), minutes(value("収録時間")), value("メーカー"),
             doc.select(".star-name a").names(),
-            doc.select("span.genre label a").names())
+            doc.select("span.genre label a").names(),
+            portraits = doc.select("a.avatar-box img[title][src]").mapNotNull { img ->
+                val url = Uri.parse(img.absUrl("src"))
+                val path = url.path ?: return@mapNotNull null
+                if (url.host != Uri.parse(BUS).host || !path.startsWith("/pics/actress/") ||
+                    path.endsWith("/nowprinting.gif")) null else img.attr("title").trim() to path
+            }.toMap())
     }
 
     private fun miss(id: String, doc: Document): MetaTubeMatch {
@@ -244,7 +289,12 @@ internal class DeviceMovieSources(
             info.selectFirst("time")?.attr("datetime").orEmpty().take(10),
             meta("video:duration").toIntOrNull()?.takeIf { it in 1..108000 }?.let { (it + 30) / 60 },
             names("a[href*=/makers/]").firstOrNull().orEmpty(),
-            names("a[href*=/actresses/], a[href*=/actors/]"), names("a[href*=/genres/]"))
+            names("a[href*=/actresses/], a[href*=/actors/]"), names("a[href*=/genres/]"),
+            portraits = info.select("a[href*=/actresses/], a[href*=/actors/]").mapNotNull { actor ->
+                val uri = Uri.parse(actor.absUrl("href"))
+                if (uri.host != Uri.parse(MISS).host) return@mapNotNull null
+                actor.text().trim() to (uri.encodedPath ?: return@mapNotNull null)
+            }.toMap())
     }
 
     private fun Elements.names() = eachText().map { it.trim().take(120) }.filter { it.isNotEmpty() }.distinct().take(24)

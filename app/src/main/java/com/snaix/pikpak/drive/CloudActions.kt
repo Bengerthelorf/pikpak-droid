@@ -986,11 +986,13 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         confirm: String,
         fields: List<DialogField>,
         valid: () -> Boolean,
+        neutral: Pair<Int, () -> Unit>? = null,
         action: () -> Unit,
     ): AlertDialog {
         val scroll = ScrollView(context).apply { addView(context.dialogForm(views)) }
         val box = AlertDialog.Builder(context).setTitle(title).setView(scroll)
             .setNegativeButton(context.getString(R.string.ui_cancel), null)
+            .apply { neutral?.let { (label, run) -> setNeutralButton(label) { _, _ -> run() } } }
             .setPositiveButton(confirm) { _, _ -> action() }.create()
         show(box)
         fun update() { box.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = valid() }

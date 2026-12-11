@@ -31,8 +31,12 @@
     <string name="library_category">Category</string>
     <string name="library_all">All titles</string>
     <string name="library_films">Films</string>
-    <string name="library_series">Series</string>
-    <string name="library_anime">Anime</string>
+    <string name="library_series">TV series</string>
+    <string name="library_anime">Animation</string>
+    <string name="library_variety">Variety shows</string>
+    <string name="library_concerts">Concerts</string>
+    <string name="library_documentaries">Documentaries</string>
+    <string name="library_change_category">Change category</string>
     <string name="library_unclassified">Unclassified</string>
     <string name="library_color">Color label</string>
     <string name="library_annotation">Label and note</string>

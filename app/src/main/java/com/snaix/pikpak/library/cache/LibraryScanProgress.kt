@@ -20,7 +20,8 @@ import com.snaix.pikpak.R
 import com.snaix.pikpak.ui.*
 
 internal enum class LibraryScanPhase(val title: Int) {
-    Files(R.string.library_scan_files), Metadata(R.string.library_scan_metadata), Details(R.string.library_scan_details);
+    Files(R.string.library_scan_files), Metadata(R.string.library_scan_metadata), Details(R.string.library_scan_details),
+    Portraits(R.string.library_scan_portraits);
 
     val isMetadata get() = this != Files
 }
@@ -36,6 +37,8 @@ internal data class LibraryScanProgress(
     fun details(resources: Resources): String {
         val metadata = phase.isMetadata
         val checked = when (phase) {
+            LibraryScanPhase.Portraits -> return resources.getString(R.string.library_scan_portrait_count,
+                filesProcessed, totalFiles ?: filesProcessed, resultsFound)
             LibraryScanPhase.Files -> count(resources, R.plurals.library_scan_files_checked, R.plurals.library_scan_files_total)
             LibraryScanPhase.Metadata -> count(resources, R.plurals.library_scan_metadata_files_checked,
                 R.plurals.library_scan_metadata_files_total)

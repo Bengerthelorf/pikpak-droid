@@ -28,8 +28,12 @@
     <string name="library_category">分类</string>
     <string name="library_all">全部作品</string>
     <string name="library_films">电影</string>
-    <string name="library_series">剧集</string>
-    <string name="library_anime">番剧</string>
+    <string name="library_series">电视剧</string>
+    <string name="library_anime">动漫</string>
+    <string name="library_variety">综艺</string>
+    <string name="library_concerts">演唱会</string>
+    <string name="library_documentaries">纪录片</string>
+    <string name="library_change_category">更改分类</string>
     <string name="library_unclassified">未分类</string>
     <string name="library_color">颜色标签</string>
     <string name="library_annotation">标签与备注</string>

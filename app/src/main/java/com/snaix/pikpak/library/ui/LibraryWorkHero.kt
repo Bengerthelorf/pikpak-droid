@@ -52,6 +52,7 @@ internal data class LibraryHero(
     val formats: List<String> = emptyList(),
     val selectedHero: TmdbPoster? = null,
     val adultCover: Bitmap? = null,
+    val expectsPoster: Boolean = false,
     val fileId: String? = null,
 ) {
     val artworkKey = LibraryHeroArtworkKey(fileId, poster, backdrop, selectedHero, adultCover)
@@ -221,7 +222,8 @@ internal class LibraryWorkHeroHolder(
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val primaryArt = info.primaryArtwork(landscape)
         val fallbackArt = listOfNotNull(info.poster, info.backdrop).firstOrNull { it != primaryArt }
-        val artworkType = if (info.adultCover != null) TmdbArt.Poster else primaryArt?.type
+        // Keep the header height stable while returning from an actor or tag and reloading the cover.
+        val artworkType = if (info.expectsPoster || info.adultCover != null) TmdbArt.Poster else primaryArt?.type
         if (headerArtworkType != artworkType) {
             headerArtworkType = artworkType
             frame.requestLayout()

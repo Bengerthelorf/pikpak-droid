@@ -50,9 +50,11 @@ internal class LibraryHomePage(val owner: String, private val shelves: JSONArray
     }
 
     companion object {
+        private const val PAGE_FORMAT = 4
+
         fun read(db: LibraryDatabase, owner: String, locale: String): LibraryHomePage? {
             val row = db.records(owner, "home") { emptyList() }.get("page", "first") ?: return null
-            if (row.optString("locale") != locale) return null
+            if (row.optInt("version") != PAGE_FORMAT || row.optString("locale") != locale) return null
             return LibraryHomePage(owner, row.getJSONArray("shelves"))
         }
 
@@ -94,7 +96,7 @@ internal class LibraryHomePage(val owner: String, private val shelves: JSONArray
                     .put("layout", shelf.layout.name).put("cards", cards))
             }
             val rows = db.records(data.owner, "home") { emptyList() }
-            val body = JSONObject().put("version", 2).put("locale", locale).put("shelves", page)
+            val body = JSONObject().put("version", PAGE_FORMAT).put("locale", locale).put("shelves", page)
             if (rows.get("page", "first")?.toString() == body.toString()) return
             val keys = versions.mapValues { (_, work) ->
                 JSONArray(work.media.map { digestKey(it.file.libraryRecord().toString()) })

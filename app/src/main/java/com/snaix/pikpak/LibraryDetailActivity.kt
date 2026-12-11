@@ -14,6 +14,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.snaix.pikpak.drive.CloudActions
+import com.snaix.pikpak.library.LibraryCategory
 import com.snaix.pikpak.library.LibraryFormatResult
 import com.snaix.pikpak.library.LibraryOriginalFormats
 import com.snaix.pikpak.library.LibraryPresentation
@@ -55,7 +56,7 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         val launch = LibraryWindow.from(intent)
-        if (launch == null || !launch.isCurrent()) {
+        if (launch == null || !launch.containsCurrentRoute()) {
             launch?.release()
             finish()
             return
@@ -94,15 +95,16 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
             model.libraryRichLoading || model.libraryMatchLoading, model.libraryAdultCover,
             model.libraryAdultArtworkLoading, model.showThumbnails, model.loading, model.busy, model.loadError)
         var displayed: Pair<Details, Int>? = null
+        var lastFormat: LibraryFormatResult? = null
         fun render(data: Details, formatRevision: Int) {
-            if (!launch.isCurrent()) {
-                finish()
-                return
-            }
+            if (!launch.isCurrent()) return
             val next = data to formatRevision
             if (displayed == next) return
             displayed = next
-            val items = actions.library.detailRows(data.library, fileId, data.season, data.episodes, data.format,
+            // The shared model clears its format when opening related results. Keep this
+            // window's labels until refreshed. detailRows checks the account, file and version.
+            data.format?.takeIf { it.target.route === launch.route }?.let { lastFormat = it }
+            val items = actions.library.detailRows(data.library, fileId, data.season, data.episodes, lastFormat,
                 data.tmdb, data.metadataLoading, data.loading, data.thumbnails, data.adultCover)
             val hero = items.firstOrNull()?.libraryHero
             val adultMatch = data.library?.let { library -> library.workContaining(fileId)?.let(library::adultMetadata) }
@@ -125,7 +127,7 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
         val formatChanges = LibraryOriginalFormats.changes
         render(snapshot(), formatChanges.value)
         lifecycleScope.launch {
-            model.observe { snapshot().takeIf { launch.isCurrent() } }
+            model.observe { snapshot().takeIf { launch.containsCurrentRoute() } }
                 .combine(formatChanges) { data, revision -> data to revision }
                 .collect { (state, revision) -> if (state == null) finish() else render(state, revision) }
         }
@@ -155,11 +157,19 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
                     }
                 }
             }
-            if (model.libraryTmdbScope() != null && model.libraryMetaTubeMatch?.automatic != false) {
+            val data = model.library
+            val work = launch.route.libraryFileId?.let { data?.workContaining(it) }
+            if (work != null && (work.local != null || data?.categoryOf(work) == LibraryCategory.Unclassified)) {
+                option(R.string.library_edit_local, Symbol.Rename, library::editLocal)
+            }
+            if (work != null && data?.tmdbIdentity(work) != null) {
+                option(R.string.library_change_category, Symbol.Tag, library::changeCategory)
+            }
+            if (work?.local == null && model.libraryTmdbScope() != null && model.libraryMetaTubeMatch?.automatic != false) {
                 option(R.string.tmdb_correct_match, Symbol.Rename, library::correctTmdbMatch)
                 if (library.canChangeTmdbArtwork()) option(R.string.tmdb_change_artwork, Symbol.Image, library::changeTmdbArtwork)
             }
-            if (model.libraryMetaTubeScope() != null) {
+            if (work?.local == null && model.libraryMetaTubeScope() != null) {
                 option(R.string.metatube_match, Symbol.Search, library.metaTube::match)
                 if (model.libraryMetaTubeMatch != null) {
                     option(R.string.metatube_remove_match, Symbol.Trash, library.metaTube::remove)

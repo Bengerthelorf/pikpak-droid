@@ -11,6 +11,8 @@ import com.snaix.pikpak.cloud.objects
 import com.snaix.pikpak.cloud.stringOrNull
 import com.snaix.pikpak.drive.preview.digestKey
 import com.snaix.pikpak.library.LibraryCategory
+import com.snaix.pikpak.library.classifyShelf
+import com.snaix.pikpak.library.concertKeyword
 import com.snaix.pikpak.library.LibraryWork
 import com.snaix.pikpak.library.cache.*
 import com.snaix.pikpak.workspace.isFractionTitle
@@ -68,6 +70,13 @@ internal sealed interface TmdbSeriesCheck {
     data object Unresolved : TmdbSeriesCheck
 }
 
+private fun JSONArray?.ids(): Set<Int> = if (this == null) emptySet() else buildSet {
+    for (i in 0 until length()) {
+        val id = optJSONObject(i)?.optInt("id") ?: optInt(i)
+        if (id > 0) add(id)
+    }
+}
+
 internal data class TmdbWork(
     val id: Int,
     val kind: TmdbKind,
@@ -83,7 +92,10 @@ internal data class TmdbWork(
     val artworkChecked: Boolean = false,
     val genres: List<String>? = null,
     val score: Double? = null,
+    val genreIds: Set<Int> = emptySet(),
+    val concert: Boolean = false,
 ) {
+    val shelfCategory = classifyShelf(genreIds, genres, title, originalTitle, concert)
     val identity get() = TmdbIdentity(kind, id)
     val needsDetails get() = System.currentTimeMillis() - savedAt > 30L * 86_400_000 || !detailsLoaded || genres == null || (!artworkChecked && (poster == null || backdrop == null))
 
@@ -92,6 +104,7 @@ internal data class TmdbWork(
         .put("backdrop", backdrop).put("runtime", runtimeMinutes).put("details", detailsLoaded)
         .put("originalTitle", originalTitle).put("artworkChecked", artworkChecked)
         .put("genres", genres?.let(::JSONArray)).put("score", score)
+        .put("genreIds", JSONArray(genreIds)).put("concert", concert)
 
     companion object {
         fun from(json: JSONObject) = TmdbWork(json.getInt("id"), TmdbKind.valueOf(json.getString("kind")),
@@ -100,7 +113,8 @@ internal data class TmdbWork(
             tmdbImagePath(json.stringOrNull("backdrop")), json.optInt("runtime").takeIf { it > 0 },
             json.optBoolean("details"), json.stringOrNull("originalTitle"), json.optBoolean("artworkChecked"),
             json.optJSONArray("genres")?.let { values -> List(values.length()) { values.getString(it) } },
-            json.optDouble("score").takeIf { it in 0.0..10.0 })
+            json.optDouble("score").takeIf { it in 0.0..10.0 },
+            json.optJSONArray("genreIds").ids(), json.optBoolean("concert"))
     }
 }
 
@@ -368,7 +382,7 @@ internal class TmdbClient private constructor(
     suspend fun details(token: String, identity: TmdbIdentity, language: String): TmdbWork? {
         require(identity.id > 0)
         val path = "${identity.kind.endpoint}/${identity.id}"
-        val result = get(path, token, listOf("language" to language))
+        val result = get(path, token, listOf("language" to language, "append_to_response" to "keywords"))
         val resolved = work(result, identity.kind)?.takeIf { it.identity == identity }
             ?.copy(detailsLoaded = true, genres = result.optJSONArray("genres")?.objects().orEmpty()
                 .mapNotNull { it.stringOrNull("name")?.trim()?.take(80)?.takeIf(String::isNotBlank) }.distinct())
@@ -433,11 +447,17 @@ internal class TmdbClient private constructor(
         val id = value.optInt("id").takeIf { it > 0 } ?: return null
         val title = value.optString(label).ifBlank { value.optString(original) }.trim().take(240)
         if (title.isEmpty() || value.optBoolean("adult")) return null
+        val genres = (value.optJSONArray("genres") ?: value.optJSONArray("genre_ids")).ids()
         return TmdbWork(id, kind, title, value.optString(date).take(4).toIntOrNull(),
             value.optString("overview").take(4000), tmdbImagePath(value.stringOrNull("poster_path")),
             backdrop = tmdbImagePath(value.stringOrNull("backdrop_path")),
             runtimeMinutes = value.optInt("runtime").takeIf { it > 0 },
             originalTitle = value.optString(original).trim().take(240).takeIf(String::isNotEmpty),
+            genreIds = genres,
+            concert = value.optJSONObject("keywords")?.let { keywords ->
+                (keywords.optJSONArray("keywords") ?: keywords.optJSONArray("results"))?.objects()
+                    ?.any { concertKeyword(it.optString("name"), 10402 in genres) }
+            } == true,
             score = value.optDouble("vote_average").takeIf { value.optInt("vote_count") > 0 && it in 0.0..10.0 })
     }
 
@@ -705,6 +725,7 @@ internal class TmdbCatalog(
         val other = if (preferred === work) previous else work
         val merged = preferred.copy(savedAt = now(), poster = preferred.poster ?: other?.poster,
             backdrop = preferred.backdrop ?: other?.backdrop, genres = preferred.genres ?: other?.genres,
+            genreIds = preferred.genreIds.ifEmpty { other?.genreIds.orEmpty() },
             score = preferred.score ?: other?.score)
         rows(owner).put(language,work.identity.key,merged.json())
     }

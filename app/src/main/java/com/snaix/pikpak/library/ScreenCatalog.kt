@@ -16,7 +16,8 @@ import org.json.JSONObject
 internal data class ScreenWorkKey(val title: String, val year: Int?, val partition: String)
 internal data class ScreenKey(val work: ScreenWorkKey, val part: ScreenPart)
 
-internal data class ScreenBinding(val title: String, val year: Int?, val part: ScreenPart, val partition: String) {
+internal data class ScreenBinding(val title: String, val year: Int?, val part: ScreenPart, val partition: String,
+    val local: LocalDescription? = null, val previous: ScreenBinding? = null) {
     val key get() = ScreenKey(ScreenWorkKey(screenTitleKey(title), year, partition), part)
 }
 
@@ -89,10 +90,26 @@ internal class ScreenBindings(context: Context) {
         listOf(file(owner).baseFile)
     }
 
+    private fun encode(binding: ScreenBinding): JSONObject = JSONObject().put("title",binding.title).put("year",binding.year)
+        .put("partition",binding.partition).put("kind",binding.part.kind.name)
+        .put("season",binding.part.season).put("episode",binding.part.episode)
+        .put("last",binding.part.lastEpisode).put("local",binding.local?.json()).put("previous", binding.previous?.let(::encode))
+
     private fun decode(value: JSONObject): ScreenBinding {
         val part = ScreenPart(ScreenKind.valueOf(value.getString("kind")),value.number("season"),
             value.number("episode"),value.number("last"))
-        return ScreenBinding(value.getString("title"),value.number("year"),part,value.getString("partition"))
+        return ScreenBinding(value.getString("title"),value.number("year"),part,value.getString("partition"),
+            value.optJSONObject("local")?.let(LocalDescription::read), value.optJSONObject("previous")?.let(::decode))
+    }
+
+    fun categories(owner: String) = synchronized(lock) {
+        rows(owner).cached("category") { LibraryCategory.valueOf(it.getString("value")) }
+    }
+
+    fun setCategory(owner: String, identity: String, category: LibraryCategory?) = synchronized(lock) {
+        require(category == null || category in LibraryCategory.publicShelves)
+        if (category == null) rows(owner).remove("category", identity)
+        else rows(owner).put("category", identity, JSONObject().put("value", category.name))
     }
 
     fun read(owner: String): Map<String,ScreenBinding> = synchronized(lock) {
@@ -107,10 +124,7 @@ internal class ScreenBindings(context: Context) {
                 val binding = edit.binding
                 if (binding == existing[id]) continue
                 if (binding == null) remove("manual",id)
-                else put("manual",id,JSONObject().put("title",binding.title).put("year",binding.year)
-                    .put("partition",binding.partition).put("kind",binding.part.kind.name)
-                    .put("season",binding.part.season).put("episode",binding.part.episode)
-                    .put("last",binding.part.lastEpisode))
+                else put("manual",id,encode(binding))
             }
         }
         true

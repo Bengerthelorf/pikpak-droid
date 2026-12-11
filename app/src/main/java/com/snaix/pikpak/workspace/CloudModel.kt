@@ -235,11 +235,12 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
         private set
     private var pendingHomeWork: WorkspaceLocation? = null
     private var homeWrite: Job? = null
-    private fun homeLocale() = AppLanguages.locale.toLanguageTag() + "/" + libraryLanguage()
+    private fun homePageKey() = AppLanguages.locale.toLanguageTag() + "/" + libraryLanguage() +
+        "/" + excludedCategories.sortedBy { it.name }.joinToString(",")
 
     internal fun saveHomePage(data: LibraryPresentation, shelves: List<LibraryEpisodeShelf>) {
         if (data !== library || data.contentRevision < 0 || location.libraryBrowse != null) return
-        val locale = homeLocale()
+        val locale = homePageKey()
         homeWrite?.cancel()
         homeWrite = viewModelScope.launch {
             delay(180)
@@ -272,7 +273,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                     LibraryPresentation(current, emptyList(), listOf(work), emptyMap(), history, false,
                         finishedLocally = finished, currentQueueFile = queue?.current, tmdb = tmdb.works,
                         tmdbLinks = tmdb.links, tmdbArtwork = tmdb.artwork, tmdbManualFiles = tmdb.manualFiles,
-                        metadataPolicyRevision = scope.policyRevision)
+                        metadataPolicyRevision = scope.policyRevision, categoryOverrides = screenBindings.categories(current))
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
@@ -282,6 +283,18 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     }
 
     private var displayedLibraryScope: LibraryPresentationScope? = null
+    var excludedCategories by state.property(LibraryCategory.entries.filterTo(mutableSetOf()) {
+        it.name in prefs.getStringSet("library_excluded_categories", emptySet()).orEmpty()
+    }.toSet())
+        private set
+
+    fun excludeCategories(value: Set<LibraryCategory>) {
+        firstLibraryPage = null
+        excludedCategories = value
+        if (libraryCategory in value) libraryCategory = LibraryCategory.All
+        prefs.edit().putStringSet("library_excluded_categories", value.map { it.name }.toSet()).apply()
+    }
+
     var libraryCategory by state.property(LibraryCategory.All)
     var libraryLabel by state.property<MediaLabel?>(null)
     var libraryRandomSeed by state.property<Long?>(null)
@@ -1578,14 +1591,26 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     }
 
     internal fun closeLibraryWindow(route: WorkspaceLocation) {
-        if (location === route && (route.libraryFileId != null || route.libraryBrowse != null)) route.parent?.let(::navigate)
+        if (location !== route) return
+        val parent = route.parent ?: return
+        navigate(parent)
+        val file = parent.libraryFileId ?: return
+        val data = library ?: return
+        val access = playbackAccess() ?: return
+        data.workContaining(file)?.let { prepareLibraryWork(access, data, it) }
     }
 
     fun openLibraryBrowse(browse: LibraryBrowsePage) {
         if (page != Page.Library || location.libraryFileId != null || location.libraryBrowse == browse ||
             playbackAccess() == null) return
-        if (browse.isNsfwBrowse) libraryNsfwFilter = LibraryNsfwFilter()
         navigate(location.copy(libraryBrowse = browse, parent = location))
+    }
+
+    fun browseRelated(filter: LibraryNsfwFilter): WorkspaceLocation {
+        val child = location.copy(libraryFileId = null, libraryBrowse = LibraryBrowsePage.Category(LibraryCategory.Nsfw),
+            parent = location).apply { facets = filter }
+        navigate(child)
+        return child
     }
 
     fun applyLibraryNsfwOrganization(options: LibraryBrowsePresentation) {
@@ -1797,7 +1822,8 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                 metaTube = metaTube, metaTubeConfiguration = scope.metaTubeRevision, tmdbManualFiles = tmdb.manualFiles,
                 metadataPolicyRevision = scope.policyRevision, nsfwBindings = nsfw, incompleteSourceIds = missing,
                 tmdbCheckedSeriesFiles = tmdb.checkedSeriesFiles, thePornDb = thePornDb.matches,
-                thePornDbConfiguration = scope.thePornDbRevision, thePornDbNsfwBindings = thePornDb.nsfwBindings).also {
+                thePornDbConfiguration = scope.thePornDbRevision, thePornDbNsfwBindings = thePornDb.nsfwBindings,
+                categoryOverrides = screenBindings.categories(owner)).also {
                 it.contentRevision = libraryDb.contentRevision.get()
                 it.shelves = libraryDb.index(it, term, tmdbCatalog.credits(owner, scope.language))
             }
@@ -1830,7 +1856,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             // Navigation owns only the snapshot read. The account service owns the queue and scan.
             if (userInitiated) updateLibraryCache(sourceId)
             if (library == null && requestedRoute.libraryBrowse == null) {
-                val locale = homeLocale()
+                val locale = homePageKey()
                 val first = try {
                     withVerifiedAccountData { owner ->
                         if (libraryCollections.read(owner).selected == LibraryCollection.All)
@@ -1838,7 +1864,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                     }
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null }
-                if (access == playbackAccess() && location === requestedRoute && library == null) firstLibraryPage = first
+                if (access == playbackAccess() && location === requestedRoute && library == null && locale == homePageKey()) firstLibraryPage = first
             }
             val snapshot = showLibrary(access) ?: return
             if (!userInitiated && snapshot.sources.isNotEmpty() &&
@@ -2208,6 +2234,14 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                 ScreenCatalog(listOf(current) + siblings.map { it.copy(parentId = it.parentId ?: parent) }, overrides)
             }
         }) { if (access == playbackAccess()) complete(it) }
+    }
+
+    fun changeLibraryCategory(access: PlaybackAccess, identity: TmdbIdentity, category: LibraryCategory?) {
+        if (access != playbackAccess()) return
+        work(appString(R.string.library_change_category), {
+            withVerifiedAccountData { screenBindings.setCategory(it, identity.key, category) }
+            showLibrary(access)
+        }) {}
     }
 
     fun saveScreenChanges(access: PlaybackAccess, edits: Map<String, ScreenChange>, complete: () -> Unit) {
@@ -3162,6 +3196,8 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             librarySeason = null
             libraryEpisodes = emptyMap()
         }
+        if (location.libraryBrowse.isNsfwBrowse) location.facets = libraryNsfwFilter
+        libraryNsfwFilter = target.facets
         if (page == Page.Library && target.page == Page.Library) {
             location = target
             return

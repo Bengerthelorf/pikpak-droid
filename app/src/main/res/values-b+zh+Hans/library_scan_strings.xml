@@ -11,4 +11,6 @@
     <plurals name="library_scan_metadata_files_checked"><item quantity="other">已检查 %d 个视频文件</item></plurals>
     <plurals name="library_scan_metadata_files_total"><item quantity="other">已检查 %1$d/%2$d 个视频文件</item></plurals>
     <plurals name="library_scan_titles_matched"><item quantity="other">新增配对 %d 部作品</item></plurals>
+    <string name="library_scan_portraits">正在缓存演员头像</string>
+    <string name="library_scan_portrait_count">已检查 %1$d/%2$d 位演员 · 已有 %3$d 张头像</string>
 </resources>

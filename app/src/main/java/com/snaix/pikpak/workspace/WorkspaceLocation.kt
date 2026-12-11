@@ -33,6 +33,9 @@ internal data class WorkspaceLocation(
     val libraryFileId: String? = null,
     val libraryBrowse: LibraryBrowsePage? = null,
 ) {
+    // Each window owns its selection so nested searches can return to the previous filters.
+    var facets = com.snaix.pikpak.library.LibraryNsfwFilter()
+
     val drivePath: List<WorkspaceLocation> get() {
         val path = generateSequence(this) { it.parent }.toList().asReversed()
         return path.takeIf { it.all { node -> node.page == Page.Files && node.search == null } }.orEmpty()

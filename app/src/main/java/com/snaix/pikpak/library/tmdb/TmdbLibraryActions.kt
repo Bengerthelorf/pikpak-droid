@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.snaix.pikpak.R
 import com.snaix.pikpak.drive.Choice
 import com.snaix.pikpak.drive.CloudActions
+import com.snaix.pikpak.library.LibraryCategory
 import com.snaix.pikpak.library.LibraryWork
 import com.snaix.pikpak.library.label
 import com.snaix.pikpak.library.ui.LibraryEpisodeCard
@@ -231,12 +232,12 @@ internal class TmdbLibraryActions(
         }))
     }
 
-    fun headline(details: TmdbDetails?, work: LibraryWork, match: TmdbWork?): String {
+    fun headline(details: TmdbDetails?, work: LibraryWork, match: TmdbWork?, category: LibraryCategory): String {
         val date = details?.date?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale()))
             ?: (work.year ?: match?.year)?.toString()
         val length = (details?.runtimeMinutes ?: match?.runtimeMinutes)
             ?.let { text(R.string.library_runtime_minutes, it) }
-        val genre = details?.genres.orEmpty().take(3).joinToString(" / ").ifBlank { text(work.category.label) }
+        val genre = (details?.genres ?: match?.genres).orEmpty().take(3).joinToString(" / ").ifBlank { text(category.label) }
         val score = details?.score?.let { text(R.string.tmdb_work_score, it) }
         val summary = listOfNotNull(score, date, length).joinToString(" · ")
         return listOf(summary, genre).filter(String::isNotBlank).joinToString(if (details == null) " · " else "\n")

@@ -11,6 +11,8 @@ import com.snaix.pikpak.workspace.*
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val GROUP_FORMAT = 3
+
 /** Persist the resolved editions and seasons. A parser or grouping rule change bumps the format. */
 internal class LibraryGrouping(private val db: LibraryDatabase) {
     private data class Inputs(val owner: String, val sources: List<LibrarySource>,
@@ -27,7 +29,7 @@ internal class LibraryGrouping(private val db: LibraryDatabase) {
         if (last?.owner != owner) { parsed.clear(); components = emptyMap() }
         val rows = db.records(owner,"groups") { emptyList() }
         val files = linkedMapOf<String,CloudFile>()
-        val signature = JSONArray().put(2)
+        val signature = JSONArray().put(GROUP_FORMAT)
         for (source in account.sources) {
             signature.put(source.folder.id).put(source.metadata.json()).put(JSONObject(source.folderParents.toSortedMap()))
             for (file in source.files.orEmpty()) {
@@ -56,7 +58,7 @@ internal class LibraryGrouping(private val db: LibraryDatabase) {
             }
             for (part in connected(media, links)) {
                 // Include effective policy and grandparent because sibling seasons can merge.
-                val fingerprint = digestKey(JSONArray(part.map { item ->
+                val fingerprint = digestKey(GROUP_FORMAT.toString(), JSONArray(part.map { item ->
                     val file = item.file
                     JSONArray().put(file.id).put(file.name).put(file.parentId).put(file.parentId?.let(parents::get))
                         .put(item.manual?.toString()).put(links[file.id]?.key).put(metadata.getValue(file.id).json())
@@ -112,6 +114,7 @@ internal class LibraryGrouping(private val db: LibraryDatabase) {
             }
             listOfNotNull(item.parsed.title, item.manual?.title, item.parsed.filmEditionTitle()?.title)
                 .forEach { join("title/" + screenTitleKey(it)) }
+            filmNumber(item.file.name)?.let { join("catalog/$it") }
             links[item.file.id]?.let { join("identity/" + it.key) }
         }
         return media.indices.groupBy({ root(it) }, { media[it] }).values

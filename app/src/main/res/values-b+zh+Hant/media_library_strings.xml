@@ -28,8 +28,12 @@
     <string name="library_category">分類</string>
     <string name="library_all">全部作品</string>
     <string name="library_films">電影</string>
-    <string name="library_series">劇集</string>
-    <string name="library_anime">番劇</string>
+    <string name="library_series">電視劇</string>
+    <string name="library_anime">動漫</string>
+    <string name="library_variety">綜藝</string>
+    <string name="library_concerts">演唱會</string>
+    <string name="library_documentaries">紀錄片</string>
+    <string name="library_change_category">更改分類</string>
     <string name="library_unclassified">未分類</string>
     <string name="library_color">顏色標籤</string>
     <string name="library_annotation">標籤與備註</string>

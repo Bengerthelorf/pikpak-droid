@@ -321,6 +321,7 @@ internal data class MetaTubeMatch(
     override val genres: List<String>,
     val automatic: Boolean = false,
     val needsDetails: Boolean = false,
+    val portraits: Map<String, String>? = null,
 ) : AdultLibraryMetadata {
     override val number get() = movie.number
     override val title get() = movie.title
@@ -330,6 +331,7 @@ internal data class MetaTubeMatch(
         .put("release_date", release).put("runtime", duration).put("maker", studio)
         .put("actors", JSONArray(cast)).put("genres", JSONArray(genres)).put("automatic", automatic)
         .apply { if (needsDetails) put("needsDetails", true) }
+        .apply { portraits?.let { put("portraits", JSONObject(it)) } }
 
     companion object {
         fun from(json: JSONObject): MetaTubeMatch? {
@@ -344,7 +346,10 @@ internal data class MetaTubeMatch(
                     it != "0001-01-01" && it.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))
                 }.orEmpty(),
                 json.optInt("runtime").takeIf { it in 1..1800 }, json.optString("maker").trim().take(120),
-                names("actors"), names("genres"), json.optBoolean("automatic"), json.optBoolean("needsDetails"))
+                names("actors"), names("genres"), json.optBoolean("automatic"), json.optBoolean("needsDetails"),
+                json.optJSONObject("portraits")?.let { photos ->
+                    names("actors").filter(photos::has).associateWith { photos.optString(it) }
+                })
         }
     }
 }
@@ -465,6 +470,19 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
         check(result.movie.provider.equals(movie.provider, ignoreCase = true) && result.movie.id == movie.id &&
             sameMetaTubeNumber(result.movie.number, movie.number))
         return result.copy(movie = if (movie.local || !connection.remote) result.movie else result.movie.copy(local = false, deviceCover = null), automatic = false)
+    }
+
+    fun portrait(match: MetaTubeMatch, name: String): ByteArray? {
+        if (match.movie.local) return local?.portrait(match, name)
+        if (!connection.remote) return null
+        val bytes = request(listOf("v1", "actors", "search"), mapOf("q" to name), 512 * 1024, "application/json")
+        val results = JSONObject(bytes.decodeToString()).optJSONArray("data") ?: return null
+        val actor = (0 until results.length()).mapNotNull(results::optJSONObject)
+            .singleOrNull { it.optString("name").trim().equals(name, true) } ?: return null
+        val provider = actor.getString("provider")
+        val id = actor.getString("id")
+        if (listOf(provider, id).any { it.isBlank() || it == "." || it == ".." }) return null
+        return request(listOf("v1", "images", "primary", provider, id), null, 3 * 1024 * 1024, "image/*")
     }
 
     fun coverBytes(movie: MetaTubeCandidate): ByteArray =

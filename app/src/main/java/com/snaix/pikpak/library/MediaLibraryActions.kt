@@ -21,6 +21,7 @@ import com.snaix.pikpak.cloud.cloudInstant
 import com.snaix.pikpak.cloud.readableBytes
 import com.snaix.pikpak.drive.*
 import com.snaix.pikpak.drive.preview.PreviewFile
+import com.snaix.pikpak.library.metadata.ActorPortraits
 import com.snaix.pikpak.library.metadata.AdultPoster
 import com.snaix.pikpak.library.metadata.LibraryMetadataProvider
 import com.snaix.pikpak.library.metatube.MetaTubeLibraryActions
@@ -63,6 +64,7 @@ internal class MediaLibraryActions(
         browse: LibraryBrowsePage?, sort: Pair<LibraryBrowseSort, Boolean>, nsfwExpanded: Boolean,
         nsfwInWatching: Boolean, nsfwFilter: LibraryNsfwFilter,
         nsfwOrganization: LibraryBrowsePresentation?, scanningFiles: Boolean,
+        indexSections: (List<LibraryBrowseSection>) -> Unit = {},
         limit: Int = Int.MAX_VALUE, more: () -> Unit = {}): List<WorkspaceRow> = buildList {
         if (data == null) {
             if (error == null && (loading || scanningFiles)) {
@@ -79,6 +81,7 @@ internal class MediaLibraryActions(
             add(WorkspaceRow(text(R.string.library_add), text(R.string.library_intro), Symbol.Folder, action = ::add))
             return@buildList
         }
+        val excluded = model.excludedCategories
         val (category, color) = filter
         val selection = data.collections
         val covered = data.sources.count { it.files != null && it.folder.id !in data.incompleteSourceIds }
@@ -97,7 +100,8 @@ internal class MediaLibraryActions(
             ).joinToString(" · ")
             add(WorkspaceRow(text(R.string.library_filter), description, Symbol.ViewOptions, action = ::filters))
         }
-        if (term.isNotBlank()) add(WorkspaceRow(text(R.string.library_search), term, Symbol.Search,
+        val related = browse.isNsfwBrowse && model.location.parent?.libraryFileId != null
+        if (!related && term.isNotBlank()) add(WorkspaceRow(text(R.string.library_search), term, Symbol.Search,
             action = ::searchWall))
         val home = browse == null && randomSeed == null && selection.selected == LibraryCollection.All &&
             category == LibraryCategory.All && color == null && term.isBlank()
@@ -148,7 +152,7 @@ internal class MediaLibraryActions(
                 data.history.keys.asSequence().mapNotNull(data::workContaining)
                     .distinctBy { it.media.first().file.id }
             } else works.asSequence()
-            val watching = candidates.filter { nsfwInWatching || !data.isNsfw(it) }
+            val watching = candidates.filter { (nsfwInWatching || !data.isNsfw(it)) && (excluded.isEmpty() || data.categoryOf(it) !in excluded) }
                 .mapNotNull { work -> data.resumeFor(work.media)?.let { work to it } }
                 .sortedWith(compareByDescending<Pair<LibraryWork, WatchRecord>> { it.second.updatedAt?.cloudInstant() }
                     .thenByDescending { it.second.fileId == data.currentQueueFile })
@@ -185,9 +189,9 @@ internal class MediaLibraryActions(
             }
         }
         if (home || browse == LibraryBrowsePage.Genres) {
-            val indexed = data.shelves.takeIf { term.isBlank() && selection.selected == LibraryCollection.All }
+            val indexed = data.shelves.takeIf { excluded.isEmpty() && term.isBlank() && selection.selected == LibraryCollection.All }
             val genres = indexed?.genres ?: works.asSequence().filterNot(data::isNsfw).flatMap { work ->
-                data.tmdbMatch(work)?.genres.orEmpty().distinct().asSequence().map { genre -> genre to work }
+                data.genres(work).distinct().asSequence().map { genre -> genre to work }
             }.groupBy({ it.first }, { it.second })
             val represented = mutableSetOf<String>()
             val cards = genres.entries.sortedWith(compareByDescending<Map.Entry<String, List<LibraryWork>>> { it.value.size }
@@ -225,8 +229,8 @@ internal class MediaLibraryActions(
         }
         if (home) {
             val categories = data.shelves?.categories ?: works.groupBy(data::categoryOf)
-            for (kind in listOf(LibraryCategory.Films, LibraryCategory.Series, LibraryCategory.Anime,
-                LibraryCategory.Unclassified, LibraryCategory.Nsfw)) {
+            for (kind in LibraryCategory.shelves) {
+                if (kind in excluded) continue
                 val section = categories[kind] ?: continue
                 val collapsible = kind == LibraryCategory.Nsfw
                 val expanded = !collapsible || nsfwExpanded
@@ -254,29 +258,46 @@ internal class MediaLibraryActions(
                 )))
             }
         } else {
-            val index = data.shelves.takeIf { term.isBlank() && selection.selected == LibraryCollection.All }
+            val index = data.shelves.takeIf { related || ((excluded.isEmpty() || browse is LibraryBrowsePage.Category) &&
+                term.isBlank() && selection.selected == LibraryCollection.All) }
             val filtered = when (browse) {
                 is LibraryBrowsePage.Category -> index?.let { shelves ->
                     val categoryWorks = shelves.categories[browse.value].orEmpty()
                     if (!browse.isNsfwBrowse) categoryWorks else categoryWorks.filter { item ->
                         val id = item.media.first().file.id
-                        nsfwFilter.actor?.let { id in shelves.actors[it.lowercase()].orEmpty() } != false &&
-                            nsfwFilter.tag?.let { id in shelves.tags[it.lowercase()].orEmpty() } != false
+                        nsfwFilter.matches(
+                            { id in shelves.actors[it.lowercase()].orEmpty() },
+                            { id in shelves.tags[it.lowercase()].orEmpty() },
+                        )
                     }
-                } ?: works.filter { work ->
+                } ?: (if (related) data.works else works).filter { work ->
                     data.categoryOf(work) == browse.value && (!browse.isNsfwBrowse || nsfwFilter.matches(data.nsfwMetadata(work)))
                 }
-                is LibraryBrowsePage.Genre -> index?.genres?.get(browse.title) ?: works.filter { !data.isNsfw(it) && browse.title in data.tmdbMatch(it)?.genres.orEmpty() }
+                is LibraryBrowsePage.Genre -> index?.genres?.get(browse.title) ?: works.filter { !data.isNsfw(it) && browse.title in data.genres(it) }
                 else -> works
             }
-            if (browse.isNsfwBrowse) {
-                nsfwFilter.actor?.let { add(WorkspaceRow(text(R.string.library_nsfw_actors), it, Symbol.Person, action = ::filterNsfwActors)) }
-                nsfwFilter.tag?.let { add(WorkspaceRow(text(R.string.library_nsfw_tags_title), it, Symbol.Tag, action = ::filterNsfwTags)) }
+            val showingMatches = browse.isNsfwBrowse && nsfwFilter.active
+            if (showingMatches) {
+                val count = countTitles(filtered.size)
+                nsfwFilter.actor?.let { name ->
+                    add(WorkspaceRow(name, count.takeIf { nsfwFilter.tags.isEmpty() }, section = true,
+                        action = ::filterNsfwActors))
+                }
+                if (nsfwFilter.tags.isNotEmpty()) {
+                    val tags = nsfwFilter.tags.joinToString(if (nsfwFilter.requireAll) " ∩ " else " ∪ ")
+                    add(WorkspaceRow(tags, count, section = true, action = ::filterNsfwTags))
+                }
             }
             if (filtered.size > limit) more()
-            if (nsfwOrganization != null) {
+            // Named groups expand each work into every matching cast or tag bucket.
+            // A filtered result is a single collection. Keep the saved grouping for browsing.
+            if (nsfwOrganization != null && !showingMatches) {
                 var remaining = limit
-                for (section in data.browseSections(filtered, nsfwOrganization)) {
+                val sections = data.browseSections(filtered, nsfwOrganization)
+                if (nsfwOrganization.grouping == LibraryBrowseGrouping.Actor || nsfwOrganization.grouping == LibraryBrowseGrouping.Tag)
+                    indexSections(sections)
+                if (sections.sumOf { it.works.size } > limit) more()
+                for (section in sections) {
                     if (remaining == 0) break
                     section.label?.let {
                         add(WorkspaceRow(it, countTitles(section.works.size), section = true, groupKey = section.key))
@@ -285,7 +306,8 @@ internal class MediaLibraryActions(
                     remaining = (remaining - section.works.size).coerceAtLeast(0)
                 }
             } else {
-                addAll((if (browse == null) filtered else data.sortedWorks(filtered, sort)).take(limit).map(::tile))
+                val order = nsfwOrganization?.let { it.sort to it.descending } ?: sort
+                addAll((if (browse == null) filtered else data.sortedWorks(filtered, order)).take(limit).map(::tile))
             }
             if (browse != null) {
                 if (filtered.isEmpty()) {
@@ -349,7 +371,7 @@ internal class MediaLibraryActions(
         val options = if (nsfw) model.libraryNsfwOrganization else LibraryBrowsePresentation(
             sort = model.libraryBrowseSort, descending = model.libraryBrowseDescending,
         )
-        actions.libraryOrganizationOptions(options, nsfw) {
+        actions.libraryOrganizationOptions(options, nsfw, allowGrouping = nsfw && !model.libraryNsfwFilter.active) {
             if (current()) {
                 if (nsfw) model.applyLibraryNsfwOrganization(it)
                 else {
@@ -360,38 +382,63 @@ internal class MediaLibraryActions(
         }
     }
 
-    fun filterNsfwActors() = filterNsfw(actors = true)
-    fun filterNsfwTags() = filterNsfw(actors = false)
+    fun changeCategory() {
+        val route = model.location
+        val access = model.playbackAccess() ?: return
+        val data = model.library ?: return
+        val work = data.workContaining(route.libraryFileId ?: return) ?: return
+        val identity = data.tmdbIdentity(work) ?: return
+        val selected = data.categoryOverrides[identity.key]
+        val automatic = data.automaticCategory(work, identity)
+        fun choose(category: LibraryCategory?) {
+            if (selected != category && currentDetail(access, route)) model.changeLibraryCategory(access, identity, category)
+        }
+        actions.choices(text(R.string.library_change_category), buildList {
+            add(Choice(text(R.string.ui_automatic), Symbol.ViewOptions, text(automatic.label), selected = selected == null) { choose(null) })
+            LibraryCategory.publicShelves.forEach { category ->
+                add(Choice(text(category.label), category.filterSymbol, selected = selected == category) { choose(category) })
+            }
+        })
+    }
+
+    fun editLocal() {
+        val route = model.location
+        val access = model.playbackAccess() ?: return
+        val work = model.library?.workContaining(route.libraryFileId ?: return) ?: return
+        editLocalDescription(context, actions, work) { changes ->
+            if (model.location === route && model.playbackAccess() == access && context.appPrivacy?.state?.value?.locked != true)
+                model.saveScreenChanges(access, changes) { com.snaix.pikpak.WorkspaceWidget.refresh(context) }
+        }
+    }
+
+    fun filterNsfwActors() = filterNsfw(true)
+    fun filterNsfwTags() = filterNsfw(false)
 
     private fun filterNsfw(actors: Boolean) {
         val route = model.location.takeIf { it.libraryBrowse.isNsfwBrowse && it.libraryFileId == null } ?: return
         val access = model.playbackAccess() ?: return
         val data = model.library?.takeIf { it.owner == access.owner } ?: return
-        val title = text(if (actors) R.string.library_nsfw_actors else R.string.library_nsfw_tags)
-        val collation = Collator.getInstance(AppLanguages.locale)
-        val values = data.works.asSequence().filter(data::isNsfw).mapNotNull(data::nsfwMetadata)
-            .flatMap { if (actors) it.cast.asSequence() else it.genres.asSequence() }
-            .distinctBy { it.lowercase(Locale.ROOT) }.toList().sortedWith(collation::compare)
-        val selected = if (actors) model.libraryNsfwFilter.actor else model.libraryNsfwFilter.tag
-        if (values.isEmpty() && selected == null) {
-            actions.result(title, text(if (actors) R.string.library_nsfw_no_actors else R.string.library_nsfw_no_tags))
-            return
+        val filter = model.libraryNsfwFilter
+        val labels = mutableMapOf<String, String>()
+        val portraits = if (actors) ActorPortraits(context, data) else null
+        val counts = data.works.asSequence().filter { data.categoryOf(it) == LibraryCategory.Nsfw }
+            .mapNotNull(data::nsfwMetadata).flatMap { metadata ->
+                portraits?.include(metadata)
+                (if (actors) metadata.cast else metadata.genres).map(String::trim).filter(String::isNotEmpty)
+                    .distinctBy { it.lowercase() }
+            }.groupingBy { name -> labels.getOrPut(name.lowercase()) { name } }.eachCount()
+        showFacetPicker(context, actions, actors, counts, filter, portraits) {
+            if (model.location === route && model.playbackAccess() == access &&
+                context.appPrivacy?.state?.value?.locked != true) model.libraryNsfwFilter = it
         }
-        fun choose(value: String?) {
-            if (model.location !== route || model.playbackAccess() != access ||
-                context.appPrivacy?.state?.value?.locked == true) return
-            val filter = model.libraryNsfwFilter
-            model.libraryNsfwFilter = if (actors) filter.copy(actor = value) else filter.copy(tag = value)
-        }
-        val all = text(if (actors) R.string.library_nsfw_all_actors else R.string.library_nsfw_all_tags)
-        actions.choices(title, listOf(Choice(all, Symbol.Check, selected = selected == null) { choose(null) }) +
-            values.map { value -> Choice(value, Symbol.Check, selected = value.equals(selected, ignoreCase = true)) { choose(value) } })
     }
 
     private fun matchingWorks(data: LibraryPresentation, category: LibraryCategory, color: MediaLabel?, term: String,
         randomSeed: Long? = null): List<LibraryWork> {
         val query = screenTitleKey(term)
-        val results = data.collectionWorks(category,color,randomSeed = randomSeed)
+        val found = data.collectionWorks(category,color,randomSeed = randomSeed)
+        val excluded = model.excludedCategories
+        val results = if (excluded.isEmpty()) found else found.filter { data.categoryOf(it) !in excluded }
         if (query.isEmpty()) return results
         val hits = data.shelves?.search?.takeIf { it.first == query }?.second
         return results.filter { work ->
@@ -500,7 +547,12 @@ internal class MediaLibraryActions(
         actions.choices(text(R.string.library_filter), buildList {
             add(Choice(text(R.string.library_category), model.libraryCategory.filterSymbol, text(model.libraryCategory.label),
                 submenu = {
-                    if (!current()) emptyList() else LibraryCategory.entries.map { category ->
+                    if (!current()) emptyList() else listOf(Choice(text(R.string.library_exclude_categories), Symbol.ViewOptions,
+                        model.excludedCategories.joinToString(" · ") { text(it.label) }, opensSubmenu = true) {
+                        if (current()) showCategoryExclusions(context, actions, model.excludedCategories) {
+                            if (current()) model.excludeCategories(it)
+                        }
+                    }) + LibraryCategory.entries.filterNot { it in model.excludedCategories }.map { category ->
                         Choice(text(category.label), category.filterSymbol, selected = model.libraryCategory == category) {
                             if (current()) {
                                 if (category == LibraryCategory.Nsfw) model.openLibraryBrowse(LibraryBrowsePage.Category(category))
@@ -682,8 +734,10 @@ internal class MediaLibraryActions(
         val title = data.displayTitle(work)
         val seasons = work.seasons
         val shownSeason = seasons.firstOrNull { (it.number ?: -1) == season } ?: seasons.first()
-        val series = seasons.any { it.number != null } || work.category in setOf(LibraryCategory.Series, LibraryCategory.Anime)
-        val slots = shownSeason.slots
+        // A shelf can contain both standalone films and seasons, including animation.
+        val series = seasons.any { it.number != null } || work.category == LibraryCategory.Series ||
+            work.category == LibraryCategory.Anime || work.local?.category == LibraryCategory.Series
+        val slots = if (series) shownSeason.slots else seasons.flatMap { it.slots }
         val first = slots.first().versions.first()
         val resume = data.resumeFor(work.media)
         val primary = work.media.firstOrNull { it.file.id == resume?.fileId } ?: first
@@ -698,14 +752,14 @@ internal class MediaLibraryActions(
             else -> text(R.string.library_continue_part, partName(primarySlot.part, work))
         }
         val subtitle = adultMatch?.let { entry ->
-            listOfNotNull(entry.number, entry.release.takeIf(String::isNotBlank),
+            listOfNotNull(entry.number.takeIf(String::isNotBlank), entry.release.takeIf(String::isNotBlank),
                 entry.duration?.let { context.getString(R.string.library_runtime_minutes, it) }).joinToString(" · ")
-        } ?: tmdb.headline(rich, work, match)
+        } ?: tmdb.headline(rich, work, match, data.categoryOf(work))
         add(WorkspaceRow(title, libraryHero = LibraryHero(
             match?.backdrop?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient, TmdbArt.Backdrop) },
             (art.poster?.path ?: match?.poster)?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient) }, title,
             subtitle, playLabel, resume, { if (current()) openPlayback(primary.file, resume, ::current) },
-            seasons.map { option ->
+            (if (series) seasons else emptyList()).map { option ->
                 val label = when (val number = option.number) {
                     null -> text(R.string.library_other_parts)
                     0 -> text(R.string.screen_special)
@@ -714,7 +768,9 @@ internal class MediaLibraryActions(
                 Choice(label,
                     Symbol.Movie, selected = option == shownSeason) { if (current()) model.selectLibrarySeason(option.number ?: -1) }
             }, formats, art.hero?.takeIf { showTmdbImages }?.poster(data.owner, model.tmdbClient),
-            adultCover.takeIf { adultMatch != null }, fileId = route.libraryFileId)))
+            adultCover.takeIf { adultMatch != null },
+            expectsPoster = data.metaTubePoster(work) != null || data.thePornDbPoster(work) != null,
+            fileId = route.libraryFileId)))
         if (!series) {
             val films = slots.flatMap { it.versions }
             val onlyFilm = films.singleOrNull()
@@ -724,14 +780,18 @@ internal class MediaLibraryActions(
                 add(WorkspaceRow(text(R.string.library_film_file), detail, Symbol.Document, fileId = file.id,
                     action = { if (current()) choicesForFile(access, file, resume) }))
             } else {
-                for ((numbered, parts) in slots.groupBy { it.part?.kind == ScreenKind.Film && it.part.episode != null }) {
-                    val label = if (numbered) R.string.library_film_parts else R.string.library_available_versions
-                    add(WorkspaceRow(text(label), section = true))
-                    addAll(parts.flatMap { it.versions }.map { version ->
-                        WorkspaceRow(version.file.name, versionDetail(version, data), Symbol.Play, fileId = version.file.id,
-                            overflow = { if (current()) choicesForFile(access, version.file, data.resumeFor(listOf(version))) },
-                            action = { if (current()) openPlayback(version.file, data.resumeFor(listOf(version)), ::current) })
-                    })
+                for (slot in slots) {
+                    val number = slot.part?.episode
+                    val label = number?.let { text(R.string.library_part_number, it) }
+                        ?: text(R.string.library_available_versions)
+                    add(WorkspaceRow(label, section = true))
+                    slot.versions.forEach { version ->
+                        val file = version.file
+                        val detail = listOfNotNull(file.name, versionDetail(version, data)).joinToString("\n")
+                        add(WorkspaceRow(editionLabel(file.name, version.parsed.height), detail, Symbol.Play, fileId = file.id,
+                            overflow = { if (current()) choicesForFile(access, file, data.resumeFor(listOf(version))) },
+                            action = { if (current()) openPlayback(file, data.resumeFor(listOf(version)), ::current) }))
+                    }
                 }
             }
         } else {
@@ -793,36 +853,63 @@ internal class MediaLibraryActions(
                 }) },
             )))
         }
-        val overview = (adultMatch?.summary ?: rich?.overview ?: match?.overview)?.takeIf(String::isNotBlank)
+        val overview = (work.local?.summary ?: adultMatch?.summary ?: rich?.overview ?: match?.overview)?.takeIf(String::isNotBlank)
         if (overview != null) {
             add(WorkspaceRow(text(R.string.library_synopsis), overview, Symbol.Info,
                 action = { if (current()) actions.result(title, overview) }))
-        } else if (metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && adultMatch == null) {
+        } else if (work.local == null && metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && adultMatch == null) {
             add(WorkspaceRow(text(R.string.library_synopsis), libraryPlaceholder = true))
         }
-        if (metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && rich == null && adultMatch == null) {
+        if (work.local == null && metadataLoading && showTmdbImages && work.metadata.allows(LibraryMetadataProvider.Tmdb) && rich == null && adultMatch == null) {
             add(WorkspaceRow(text(R.string.tmdb_crew), libraryPlaceholder = true))
             add(WorkspaceRow(text(R.string.tmdb_cast), libraryPlaceholder = true))
             add(WorkspaceRow(text(R.string.tmdb_backdrops), libraryPlaceholder = true))
         }
         if (adultMatch != null) {
-            if (adultMatch.cast.isNotEmpty()) add(WorkspaceRow(text(R.string.tmdb_cast), adultMatch.cast.joinToString(" · "), Symbol.Person))
-            if (adultMatch.genres.isNotEmpty()) {
-                val tags = text(R.string.library_nsfw_tags_title)
-                add(WorkspaceRow(tags, adultMatch.genres.joinToString(" · "), Symbol.Tag,
-                    action = { if (current()) actions.result(tags, adultMatch.genres.joinToString("\n")) }))
+            fun links(label: Int, names: List<String>, filter: (String) -> LibraryNsfwFilter) {
+                val values = names.map(String::trim).filter(String::isNotEmpty).distinctBy { it.lowercase() }
+                if (values.isEmpty()) return
+                add(WorkspaceRow(text(label), section = true))
+                add(WorkspaceRow(text(label), facets = values.associateWith { name ->
+                    { if (current()) com.snaix.pikpak.LibraryWindow.open(context, model, model.browseRelated(filter(name))) }
+                }))
             }
+            links(R.string.tmdb_cast, adultMatch.cast) { LibraryNsfwFilter(actor = it) }
+            links(R.string.library_nsfw_tags_title, adultMatch.genres) { LibraryNsfwFilter(tags = setOf(it)) }
             val source = when (adultMatch) {
                 is MetaTubeMatch -> text(R.string.metatube_source, adultMatch.movie.provider)
                 is ThePornDbMatch -> text(R.string.theporndb_source, text(R.string.metadata_theporndb))
                 else -> null
             }
             source?.let { add(WorkspaceRow(it, adultMatch.studio.takeIf(String::isNotBlank), Symbol.Info)) }
+        } else if (work.local != null) {
+            if (work.local.cast.isNotEmpty()) add(WorkspaceRow(text(R.string.tmdb_cast), work.local.cast.joinToString(" · "), Symbol.Person))
+            if (work.local.genres.isNotEmpty()) add(WorkspaceRow(text(R.string.library_nsfw_tags_title), work.local.genres.joinToString(" · "), Symbol.Tag))
         } else if (tmdbScope != null) addAll(tmdb.rows(tmdbScope, match, rich))
     }
 
     private fun currentDetail(access: PlaybackAccess, route: WorkspaceLocation) =
         model.playbackAccess() == access && model.location === route && context.appPrivacy?.state?.value?.locked != true
+
+    private fun editionLabel(name: String, height: Int?): String {
+        val flags = name.substringBeforeLast('.').uppercase(Locale.ROOT).split(Regex("[^A-Z0-9]+")).toSet()
+        return listOfNotNull(
+            when {
+                "4K" in flags || "2160P" in flags -> "4K"
+                height != null -> "${height}p"
+                else -> flags.firstOrNull { it.matches(Regex("[0-9]{3,4}P")) }?.lowercase()
+            },
+            listOf("DCPRip", "BluRay", "REMUX", "HEVC", "AV1", "HDR", "Dolby Vision")
+                .filter { it.uppercase(Locale.ROOT) in flags || name.contains("[$it]", true) }
+                .joinToString(" · ").takeIf(String::isNotBlank),
+            text(R.string.library_chinese_subs).takeIf {
+                flags.any { it in setOf("C", "UC", "CU", "CHS", "CHT") } || "中字" in name || "中文字幕" in name
+            },
+            text(R.string.library_uncensored).takeIf {
+                flags.any { it in setOf("U", "UC", "CU", "UNCENSORED") } || "无码" in name || "無碼" in name
+            },
+        ).joinToString(" · ").ifEmpty { name.substringAfterLast('.', "").uppercase(Locale.ROOT).ifEmpty { name } }
+    }
 
     private fun versionDetail(version: ScreenMedia, data: LibraryPresentation): String? {
         val file = version.file
@@ -897,6 +984,9 @@ internal val LibraryCategory.label: Int
         LibraryCategory.Films -> R.string.library_films
         LibraryCategory.Series -> R.string.library_series
         LibraryCategory.Anime -> R.string.library_anime
+        LibraryCategory.Variety -> R.string.library_variety
+        LibraryCategory.Concerts -> R.string.library_concerts
+        LibraryCategory.Documentaries -> R.string.library_documentaries
         LibraryCategory.Unclassified -> R.string.library_unclassified
         LibraryCategory.Nsfw -> R.string.library_nsfw
     }
@@ -907,6 +997,9 @@ private val LibraryCategory.filterSymbol: Symbol
         LibraryCategory.Films -> Symbol.Movie
         LibraryCategory.Series -> Symbol.Video
         LibraryCategory.Anime -> Symbol.Image
+        LibraryCategory.Variety -> Symbol.Star
+        LibraryCategory.Concerts -> Symbol.Audio
+        LibraryCategory.Documentaries -> Symbol.Link
         LibraryCategory.Unclassified -> Symbol.Folder
         LibraryCategory.Nsfw -> Symbol.Lock
     }

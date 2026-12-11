@@ -39,13 +39,14 @@ internal fun CloudActions.driveViewOptions(model: CloudModel) {
 internal fun CloudActions.libraryOrganizationOptions(
     presentation: LibraryBrowsePresentation,
     nsfw: Boolean,
+    allowGrouping: Boolean,
     apply: (LibraryBrowsePresentation) -> Unit,
 ) {
     val fields = LibraryBrowseSort.entries.filterNot {
         if (nsfw) it == LibraryBrowseSort.Rating else it == LibraryBrowseSort.Actor || it == LibraryBrowseSort.Tag
     }
     val options = buildList {
-        if (nsfw) add(viewOption(R.string.ui_group_by, Symbol.GroupBy, presentation.grouping,
+        if (allowGrouping) add(viewOption(R.string.ui_group_by, Symbol.GroupBy, presentation.grouping,
             { LibraryBrowseGrouping.entries }, LibraryBrowseGrouping::optionLabel, LibraryBrowseGrouping::optionIcon) { grouping ->
             apply(presentation.copy(grouping = grouping))
         })

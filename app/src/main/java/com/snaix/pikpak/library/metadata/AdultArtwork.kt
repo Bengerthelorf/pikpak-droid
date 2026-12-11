@@ -43,6 +43,9 @@ internal data class ThePornDbPoster(
     override val configuration: Int,
 ) : AdultPoster
 
+internal fun MetaTubePoster.cacheKey(endpoint: android.net.Uri) = "metatube/$endpoint/${movie.provider}/${movie.id}"
+internal val ThePornDbPoster.cacheKey get() = "theporndb/$id/$url"
+
 internal object AdultArtwork {
     private val network = Semaphore(2)
     private val images = object : LruCache<AdultPoster, Bitmap>(8 * 1024 * 1024) {
@@ -88,11 +91,11 @@ internal object AdultArtwork {
                         ?: return@withPermit null
                     if (!current()) return@withPermit null
                     val movie = poster.movie
-                    loadCover(context, poster, "metatube/${connection.endpoint}/${movie.provider}/${movie.id}") {
+                    loadCover(context, poster, poster.cacheKey(connection.endpoint)) {
                         MetaTubeClient(connection).coverBytes(movie)
                     }
                 }
-                is ThePornDbPoster -> loadCover(context, poster, "theporndb/${poster.id}/${poster.url}") {
+                is ThePornDbPoster -> loadCover(context, poster, poster.cacheKey) {
                     ThePornDbArtwork.download(poster)
                 }
             }
@@ -103,11 +106,13 @@ internal object AdultArtwork {
     }
 }
 
-internal fun decodeAdultPoster(bytes: ByteArray): Bitmap? {
+internal fun decodeAdultPoster(bytes: ByteArray): Bitmap? = decodeAdultPoster(bytes, 1000)
+
+internal fun decodeAdultPoster(bytes: ByteArray, target: Int): Bitmap? {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     if (options.outWidth !in 1..4096 || options.outHeight !in 1..6144) return null
-    val sample = Integer.highestOneBit(maxOf(options.outWidth, options.outHeight) / 1000).coerceAtLeast(1)
+    val sample = Integer.highestOneBit(maxOf(options.outWidth, options.outHeight) / target).coerceAtLeast(1)
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 

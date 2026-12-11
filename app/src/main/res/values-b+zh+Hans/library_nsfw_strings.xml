@@ -14,4 +14,14 @@
     <string name="library_group_unknown_tag">无标签</string>
     <string name="library_nsfw_in_watching">在影视库的继续观看中显示 NSFW</string>
     <string name="library_nsfw_expanded_default">默认展开 NSFW 栏</string>
+    <string name="library_actor_directory">演员表</string>
+    <string name="library_exclude_categories">排除分类</string>
+    <string name="library_match_any">符合任一标签</string>
+    <string name="library_match_all">符合全部标签</string>
+    <string name="library_part_number">第 %1$d 部分</string>
+    <string name="library_chinese_subs">中文字幕</string>
+    <string name="library_uncensored">无码</string>
+    <string name="library_edit_local">手动填写影视资料</string>
+    <string name="library_names_hint">多个演员或标签用逗号或顿号分隔。</string>
+    <string name="library_reset_local">恢复自动配对</string>
 </resources>

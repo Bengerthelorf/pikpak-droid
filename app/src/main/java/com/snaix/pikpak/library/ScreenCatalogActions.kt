@@ -138,7 +138,8 @@ internal class ScreenCatalogActions(
                 type != ScreenKind.Film && episode.value.isNotBlank() && episodeNumber == null ||
                 type == ScreenKind.Collection && last.value.isNotBlank() && lastNumber == null) return null
             val partition = existing?.partition ?: ScreenMedia.partition(item.file.parentId, item.file.id)
-            return ScreenBinding(name, release, part, partition)
+            return ScreenBinding(name, release, part, partition,
+                existing?.local?.copy(title = name, release = release?.toString().orEmpty()), existing?.previous)
         }
         val dialog = actions.editDialog(text(R.string.screen_edit), listOf(caption, title.layout, year.layout,
             context.label(text(R.string.screen_type), 15f), kind, season.layout, episode.layout, last.layout),

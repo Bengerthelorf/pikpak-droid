@@ -15,4 +15,14 @@
     <string name="library_group_unknown_tag">No tags</string>
     <string name="library_nsfw_in_watching">Show NSFW in the library’s Continue Watching</string>
     <string name="library_nsfw_expanded_default">Expand NSFW by default</string>
+    <string name="library_actor_directory">Actors</string>
+    <string name="library_exclude_categories">Hide categories</string>
+    <string name="library_match_any">Match any selected tag</string>
+    <string name="library_match_all">Match all selected tags</string>
+    <string name="library_part_number">Part %1$d</string>
+    <string name="library_chinese_subs">Chinese subtitles</string>
+    <string name="library_uncensored">Uncensored</string>
+    <string name="library_edit_local">Edit local metadata</string>
+    <string name="library_names_hint">Separate actors and tags with commas.</string>
+    <string name="library_reset_local">Restore automatic matching</string>
 </resources>

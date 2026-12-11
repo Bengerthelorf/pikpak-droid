@@ -58,6 +58,8 @@ import com.snaix.pikpak.library.cache.LibraryScanStatusView
 import com.snaix.pikpak.library.cache.bindLibraryScan
 import com.snaix.pikpak.library.ui.LibraryCacheDetailsSheet
 import com.snaix.pikpak.library.ui.LibraryHomePage
+import com.snaix.pikpak.library.ui.NameIndex
+import com.snaix.pikpak.library.ui.NameRail
 import com.snaix.pikpak.player.VideoQueue
 import com.snaix.pikpak.player.WatchHistory
 import com.snaix.pikpak.player.WatchRecord
@@ -103,6 +105,55 @@ internal class WorkspaceView(
     private var paneWidth = 0
     private var paneEpoch = 0
     private var libraryLimit = 60
+    private var indexedSections = emptyList<LibraryBrowseSection>()
+    private var nameRail: NameRail? = null
+    private val groupLabels = mutableMapOf<String?, String>()
+
+    private fun trackNameRail() {
+        if (groupLabels.isEmpty()) return
+        val first = layout.findFirstVisibleItemPosition()
+        val label = if (first > 0 && !moreLibraryRows && !list.canScrollVertically(1)) groupLabels.values.last()
+            else groupLabels[rows.groupKey(first)]
+        nameRail?.track(label)
+    }
+
+    private fun bindNameRail() {
+        if (indexedSections.isEmpty() && nameRail == null) return
+        val rail = nameRail ?: NameRail(activity).also {
+            nameRail = it
+            // SESL handles touches beyond the painted bar. Keep its hit area off the toolbar.
+            host.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
+                topMargin = activity.dp(108)
+                bottomMargin = activity.dp(56)
+            })
+        }
+        val positions = linkedMapOf<String, Int>()
+        val index = NameIndex.current()
+        groupLabels.clear()
+        indexedSections.forEachIndexed { i, section ->
+            val name = section.label ?: return@forEachIndexed
+            val label = if (section.key?.endsWith(":missing") == true) "#" else index.label(name)
+            groupLabels[section.key] = label
+            positions.putIfAbsent(label, i)
+        }
+        val indexed = positions.size > 1
+        list.seslSetFastScrollerEnabled(!indexed)
+        val end = list.paddingStart + if (indexed) activity.dp(26) else 0
+        if (list.paddingEnd != end) list.setPaddingRelative(list.paddingStart, list.paddingTop, end, list.paddingBottom)
+        rail.bind(positions) { i ->
+            val section = indexedSections.getOrNull(i) ?: return@bind
+            val before = indexedSections.take(i).sumOf { it.works.size }
+            if (before >= libraryLimit) {
+                libraryLimit = before + 60
+                latestScreen?.let(::render)
+            }
+            val position = (0 until rows.itemCount).firstOrNull { rows.groupKey(it) == section.key } ?: return@bind
+            pendingScroll = null
+            list.stopScroll()
+            layout.scrollToPositionWithOffset(position, 0)
+        }
+        if (indexed) list.post { trackNameRail() }
+    }
     private var moreLibraryRows = false
     private var latestScreen: ScreenData? = null
     private var paneMoveAllowed: (() -> Boolean)? = null
@@ -219,6 +270,7 @@ internal class WorkspaceView(
             }
             view.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (view === list) trackNameRail()
                     if (view !== list || !moreLibraryRows || dy < 0) return
                     val last = (view.layoutManager as? LinearLayoutManager)?.findLastVisibleItemPosition() ?: return
                     if (last < rows.itemCount - 15) return
@@ -357,6 +409,7 @@ internal class WorkspaceView(
         firstPage = model.firstLibraryPage?.takeIf { it.owner == model.driveActivityOwner() },
         library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
         libraryScanProgress = model.libraryScanProgress.takeIf { model.page == Page.Library },
+        excludedCategories = model.excludedCategories,
         libraryFilter = model.libraryCategory to model.libraryLabel,
         libraryRandomSeed = model.libraryRandomSeed.takeIf { model.page == Page.Library },
         libraryTerm = model.libraryTerm.takeIf { model.page == Page.Library }.orEmpty(),
@@ -414,7 +467,7 @@ internal class WorkspaceView(
         val locationChanged = ownerChanged || location != activeLocation
         val presentationChanged = activePresentation != null && activePresentation != model.presentation
         val libraryResultsChanged = !locationChanged && location.page == Page.Library &&
-            previousData != null && (previousData.libraryFilter != data.libraryFilter ||
+            previousData != null && (previousData.libraryFilter != data.libraryFilter || previousData.excludedCategories != data.excludedCategories ||
             previousData.libraryTerm != data.libraryTerm || previousData.libraryRandomSeed != data.libraryRandomSeed ||
             previousData.libraryBrowseSort != data.libraryBrowseSort ||
             previousData.libraryNsfwOrganization != data.libraryNsfwOrganization ||
@@ -520,12 +573,14 @@ internal class WorkspaceView(
         if (locationChanged) libraryLimit = scrollPositions[location]?.libraryLimit ?: 60
         else if (libraryResultsChanged) libraryLimit = 60
         moreLibraryRows = false
+        indexedSections = emptyList()
         val items = items(data)
         val keepRestoredRows = awaitingRestoredRows == location && data.loading && data.error == null &&
             if (location.page == Page.Library) data.library == null else data.entries.isEmpty()
         if (!keepRestoredRows) {
             awaitingRestoredRows = null
             rows.submit(items, incremental = location.page == Page.Library || rows.itemCount > 0)
+            bindNameRail()
         }
         if (lastReveal !== data.fileReveal) {
             lastReveal = data.fileReveal
@@ -769,7 +824,7 @@ internal class WorkspaceView(
                     menu.entry(appString(R.string.ui_sort_by), Symbol.Sort, icon = true, action = actions.library::sortBrowse)
                 }
                 if (browse.isNsfwBrowse) {
-                    menu.entry(appString(R.string.library_nsfw_actors), Symbol.Person, action = actions.library::filterNsfwActors)
+                    menu.entry(appString(R.string.library_actor_directory), Symbol.Person, icon = true, action = actions.library::filterNsfwActors)
                     menu.entry(appString(R.string.library_nsfw_tags), Symbol.Tag, action = actions.library::filterNsfwTags)
                 }
                 if (browse != null) return
@@ -1178,7 +1233,7 @@ internal class WorkspaceView(
                 data.showThumbnails, data.libraryRandomSeed, data.libraryTerm, data.location.libraryBrowse, data.libraryBrowseSort,
                 data.libraryNsfwExpanded, data.libraryNsfwInWatching, data.libraryNsfwFilter, data.libraryNsfwOrganization,
                 scanningFiles = data.libraryScanProgress?.phase == LibraryScanPhase.Files,
-                limit = libraryLimit, more = { moreLibraryRows = true }))
+                indexSections = { indexedSections = it }, limit = libraryLimit, more = { moreLibraryRows = true }))
             Page.Shares -> {
                 if (data.records.isEmpty() && !data.loading && data.error == null) {
                     add(WorkspaceRow(appString(R.string.ui_no_shares), appString(R.string.ui_create_share_hint), Symbol.Share))
@@ -1345,6 +1400,7 @@ private data class ScreenData(
     val firstPage: LibraryHomePage?,
     val library: LibraryPresentation?,
     val libraryScanProgress: LibraryScanProgress?,
+    val excludedCategories: Set<LibraryCategory>,
     val libraryFilter: Pair<LibraryCategory, MediaLabel?>,
     val libraryRandomSeed: Long?,
     val libraryTerm: String,

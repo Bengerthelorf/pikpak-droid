@@ -6,7 +6,7 @@
 
 采用原生 One UI 界面的第三方 PikPak 安卓客户端。浏览云盘、播放视频，也能从其他应用接收磁力链接。
 
-**[下载 0.1.8 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.8/PikPak-Droid-0.1.8-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.8) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
+**[下载 0.1.13 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.13/PikPak-Droid-0.1.13-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.13) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
 
 | 云盘 | 侧边栏 | 播放器 |
 | :---: | :---: | :---: |
@@ -17,7 +17,7 @@
 ## 功能
 
 - **浏览云盘**　切换列表与图标视图，自选文件夹封面，按类型、大小或时间分组。打开子目录后返回，会停在之前浏览的位置。
-- **影视库**　从云盘选取影视目录，用 TMDB 配对海报和影片资料。按电影、剧集与番剧浏览，查看主创、剧照、分集和文件版本。
+- **影视库**　从云盘选取影视目录，用 TMDB 配对海报和影片资料。按电影、剧集、动漫、综艺、演唱会和纪录片浏览，可隐藏不想显示的分类。同一作品的分段和不同片源可在详情页选择。
 - **继续观看**　从影视库或桌面小组件接着播放。可在设置中选择启动时打开云盘或影视库。
 - **查找文件**　搜索整个云盘或当前文件夹。已缓存的目录会先显示，后台刷新时仍可继续浏览。搜索结果中的文件夹可直接进入真实路径，文件菜单的「查看所在目录」会定位到对应文件。
 - **整理文件**　长按文件或文件夹可多选，直接移动、复制、创建分享或移到垃圾桶。单项菜单的「编辑」可以重命名、修改文件标签与备注，或选择文件夹封面。

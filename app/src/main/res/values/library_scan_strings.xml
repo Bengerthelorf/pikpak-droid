@@ -36,4 +36,6 @@
         <item quantity="one">%d new match</item>
         <item quantity="other">%d new matches</item>
     </plurals>
+    <string name="library_scan_portraits">Caching actor portraits</string>
+    <string name="library_scan_portrait_count">Checked %1$d/%2$d · %3$d portraits available</string>
 </resources>

@@ -39,8 +39,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 46
-        versionName = "0.1.12"
+        versionCode = 47
+        versionName = "0.1.13"
         ndk.abiFilters += "arm64-v8a"
         if (danmakuEnabled) {
             val (appId, secret) = danDanPlayCredentials()

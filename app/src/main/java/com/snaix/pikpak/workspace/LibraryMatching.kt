@@ -35,9 +35,10 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     onProgress: (LibraryScanProgress) -> Unit,
 ): Boolean {
     val activeFile = route?.libraryFileId
-    val works = if (activeFile == null) {
+    val candidates = if (activeFile == null) {
         initial.works.sortedBy { it.metadata.usesDefaults }
     } else listOfNotNull(initial.workContaining(activeFile))
+    val works = candidates.filter { it.local == null }
     val app = getApplication<Application>()
     val privacy = app.appPrivacy
     val privacyEpoch = privacy?.accessEpoch
@@ -66,13 +67,21 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     val canLoadThePornDb = adult && thePornDbConfig.active && works.any { work ->
         LibraryMetadataProvider.ThePornDb in work.metadata.searchOrder && work.metaTubeEligible && work.metaTubeNumber() != null
     }
-    if (!canSearchTmdb && !canLoadMetaTube && !canEnrichTmdb && !canLoadThePornDb) return current()
+    var working = initial
+    suspend fun finishBatch(complete: Boolean): Boolean {
+        if (route == null && adult && current()) {
+            val portraits = ActorPortraits(app, working)
+            working.works.asSequence().mapNotNull(working::nsfwMetadata).forEach(portraits::include)
+            portraits.refresh(queue, ::current, onProgress)
+        }
+        return current() && complete
+    }
+    if (!canSearchTmdb && !canLoadMetaTube && !canEnrichTmdb && !canLoadThePornDb) return finishBatch(true)
 
     val progress = MatchingProgress(works.sumOf { it.media.size }) {
         if (activeFile == null && current()) onProgress(it)
     }
     val metaTubeParallelism = metaTubeLibraryLookups(app)
-    var working = initial
     fun presentation() = if (route == null) working else library
     val token = if (canSearchTmdb || canEnrichTmdb) metadataCredential(tmdbCatalog::token) else null
     val metaTube = if (canLoadMetaTube) metadataCredential(metaTubeConfig::readActive) else null
@@ -418,7 +427,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
         }
         publish()
     }
-    if (activeFile != null || token == null) return current() && !incomplete
+    if (activeFile != null || token == null) return finishBatch(!incomplete)
     val pending = pendingTmdbDetails(presentation() ?: initial)
     // Correcting a series match can change which TMDB titles still need details.
     progress.publishDetails(series.size + adultDetails.size + pending.size)
@@ -441,7 +450,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     }
     publish()
     progress.publishDetails()
-    return current() && !incomplete
+    return finishBatch(!incomplete)
 }
 
 private suspend fun <T> metadataCredential(read: () -> T?): T? = try {
