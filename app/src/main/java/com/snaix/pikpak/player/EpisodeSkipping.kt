@@ -5,6 +5,7 @@ import com.snaix.pikpak.cloud.CloudFile
 import com.snaix.pikpak.drive.preview.digestKey
 import com.snaix.pikpak.library.ScreenBinding
 import com.snaix.pikpak.library.ScreenMedia
+import com.snaix.pikpak.sync.PersonalChanges
 import com.snaix.pikpak.workspace.ScreenKind
 import com.snaix.pikpak.workspace.parseScreenTitle
 import org.json.JSONObject
@@ -35,7 +36,7 @@ internal data class EpisodeSkipRules(val intro: SkipInterval? = null, val outro:
 
 internal class EpisodeSkips(private val context: Context) {
     private fun name(owner: String) = "episode-skips-${digestKey(owner)}"
-    private fun prefs(owner: String) = context.getSharedPreferences(name(owner), Context.MODE_PRIVATE)
+    fun prefs(owner: String) = context.getSharedPreferences(name(owner), Context.MODE_PRIVATE)
 
     fun read(owner: String, work: PlaybackWork): EpisodeSkipRules = prefs(owner).getString(work.storageKey, null)?.let {
         runCatching {
@@ -49,13 +50,17 @@ internal class EpisodeSkips(private val context: Context) {
 
     fun save(owner: String, work: PlaybackWork, rules: EpisodeSkipRules) {
         fun value(interval: SkipInterval?) = interval?.let { JSONObject().put("start", it.start).put("end", it.end) }
-        val edit = prefs(owner).edit()
-        if (rules.intervals.isEmpty()) edit.remove(work.storageKey)
-        else edit.putString(work.storageKey, JSONObject().put("intro", value(rules.intro)).put("outro", value(rules.outro)).toString())
-        edit.apply()
+        val prefs = prefs(owner)
+        synchronized(prefs) {
+            val edit = prefs.edit()
+            if (rules.intervals.isEmpty()) edit.remove(work.storageKey)
+            else edit.putString(work.storageKey, JSONObject().put("intro", value(rules.intro)).put("outro", value(rules.outro)).toString())
+            edit.apply()
+        }
+        PersonalChanges.notify(owner, "playback/skips")
     }
 
-    fun forget(owner: String) = context.deleteSharedPreferences(name(owner))
+    fun forget(owner: String) = prefs(owner).let { synchronized(it) { it.edit().clear().commit() } }
 }
 
 /** Decisions belong to an episode, so reloading a source or seeking back cannot re-arm a skip. */

@@ -5,11 +5,11 @@
     <string name="settings_library_display_category">影视库显示</string>
     <string name="settings_widget_pin_hint">请在桌面的小组件列表中添加「继续观看」。</string>
     <string name="settings_storage_backup_category">存储与备份</string>
-    <string name="settings_display">显示与语言</string>
-    <string name="settings_display_summary">主题、应用语言、缩略图和侧栏</string>
+    <string name="settings_display">外观与语言</string>
+    <string name="settings_display_summary">主题、语言、缩略图</string>
     <string name="settings_playback">播放器</string>
-    <string name="settings_playback_summary">画质增强、补帧和弹幕</string>
-    <string name="settings_cache">缓存</string>
+    <string name="settings_playback_summary">画质、字幕、弹幕</string>
+    <string name="settings_cache">缓存与清理</string>
     <string name="settings_cache_summary">目录、图片和影视库缓存</string>
     <string name="settings_cleanup">清理本机数据</string>
     <string name="settings_cleanup_summary">清除本机缓存或已保存的密码</string>
@@ -19,13 +19,11 @@
     <string name="settings_index_clearing">正在清除云盘搜索索引…</string>
     <string name="settings_forget_password_question">忘记已保存的密码？</string>
     <string name="settings_forget_password_confirm">忘记</string>
-    <string name="about_design_title">界面设计</string>
-    <string name="about_design_description">PikPak-Droid 的导航、弹窗和控件沿用 One UI。强调色跟随应用主题，关于页的玻璃图案和云盘活动图也使用这套配色。\n\n设置按用途分组。清理本机数据前会说明影响，并请你确认。</string>
     <string name="workspace_settings_title">设置</string>
     <string name="workspace_settings_back">返回</string>
     <string name="workspace_settings_appearance">外观</string>
     <string name="workspace_settings_thumbnails">文件缩略图</string>
-    <string name="workspace_settings_thumbnails_description">显示云盘和任务的缩略图，以及图标视图中的文件夹封面</string>
+    <string name="workspace_settings_thumbnails_description">包含文件夹封面</string>
     <string name="workspace_settings_folder_stats">自动统计文件夹</string>
     <string name="workspace_settings_folder_stats_description">保存文件夹总大小和内容修改时间。返回目录时优先显示已保存的统计。</string>
     <string name="workspace_settings_preview_cache">缓存缩略图和文件夹封面</string>
@@ -79,6 +77,7 @@
     <string name="app_update_category">关于与更新</string>
     <string name="app_update_check">检查更新</string>
     <string name="app_update_checking">正在检查更新…</string>
+    <string name="app_update_new_version">发现新版本 %1$s</string>
     <string name="app_update_current">已是最新版本 %1$s</string>
     <string name="app_update_latest">GitHub 最新正式版 · %1$s</string>
     <string name="app_update_check_failed">暂时无法检查 GitHub，请重试。</string>
@@ -94,7 +93,7 @@
     <string name="app_update_install_failed">无法打开 Android 安装程序，请重试。</string>
     <string name="app_update_view_release">查看发布</string>
     <string name="app_update_auto_check">自动检查更新</string>
-    <string name="app_update_auto_check_summary">打开应用时检查 PikPak-Droid 新版本，每 24 小时最多一次。</string>
+    <string name="app_update_auto_check_summary">每天启动时检查一次</string>
     <string name="app_language_title">应用语言</string>
     <string name="workspace_settings_startup_page">启动页</string>
     <string name="app_language_system">跟随系统</string>

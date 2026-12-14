@@ -6,7 +6,7 @@
     <string name="settings_system_integration">系统文件选择器</string>
     <string name="settings_system_integration_summary">让其他应用选取 PikPak 云端文件</string>
     <string name="drive_documents_title">在系统文件选择器中显示</string>
-    <string name="drive_documents_summary">其他应用打开系统文件选择器时，可选择 PikPak 中不超过 32 MiB 的文件并以只读方式打开。锁定 PikPak-Droid 或切换账号会终止已有访问。</string>
+    <string name="drive_documents_summary">其他应用只读访问，上限 32 MiB。锁定或切换账号后失效。</string>
     <string name="drive_pane_folders">目录</string>
     <string name="drive_pane_drag">拖动移动 %1$s</string>
 </resources>

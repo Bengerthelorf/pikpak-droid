@@ -53,7 +53,7 @@ internal class WidgetLibrary(private val context: Context) {
                 legacy.copy(title = device.title)
             } else device
         }
-        val (records, finished) = libraryWatchEvidence(history.cached(profile.coreOwner), scoped, queue)
+        val (records, finished) = history.shelf(owner, libraryWatchEvidence(history.cached(profile.coreOwner), scoped, queue))
         return records.values.asSequence().filter { it.fileId !in finished && !it.finished && it.resumeMs > 0 }
             .sortedByDescending { it.updatedAt?.cloudInstant() }
             .mapNotNull { record ->

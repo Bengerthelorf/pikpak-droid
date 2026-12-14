@@ -11,6 +11,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.preference.ListPreference
 import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
@@ -25,7 +28,6 @@ import com.snaix.pikpak.library.tmdb.validTmdbToken
 import com.snaix.pikpak.player.MiniPlayerHostActivity
 import com.snaix.pikpak.player.PlaybackAccess
 import com.snaix.pikpak.player.danmaku.addDanmakuSettings
-import com.snaix.pikpak.player.danmaku.playbackSettingsSummary
 import com.snaix.pikpak.player.video.VideoQualitySettings
 import com.snaix.pikpak.player.video.frameInterpolationLabel
 import com.snaix.pikpak.player.video.showVideoProcessingDefaults
@@ -47,17 +49,20 @@ private const val OPEN_DIRECTORY_CACHE = "open_directory_cache"
 private const val NOTIFICATIONS = "app_notifications"
 
 internal enum class SettingsSection(val title: Int, val summary: Int, val icon: Symbol) {
+    Navigation(R.string.settings_nav, R.string.nav_hint, Symbol.ViewOptions),
+    Sync(R.string.settings_sync, R.string.sync_hint, Symbol.Refresh),
+    Library(R.string.library_title, R.string.lib_hint, Symbol.OfflineLibrary),
     Display(R.string.settings_display, R.string.settings_display_summary, Symbol.Sun),
-    Playback(R.string.settings_playback, playbackSettingsSummary, Symbol.Play),
-    Metadata(R.string.metadata_settings, R.string.metadata_settings_summary, Symbol.Movie),
+    Playback(R.string.settings_playback, R.string.settings_playback_summary, Symbol.Play),
     MetadataTmdb(R.string.metadata_tmdb, R.string.metadata_tmdb_language, Symbol.Movie),
     MetadataMetaTube(R.string.metadata_metatube, R.string.metadata_metatube_setup_summary, Symbol.Link),
+    MetadataSites(R.string.local_sites, R.string.local_engine, Symbol.Link),
     MetadataSite(R.string.site_address, R.string.site_help, Symbol.Link),
     MetadataThePornDb(R.string.metadata_theporndb, R.string.metadata_theporndb_setup_summary, Symbol.Link),
     LibraryFolders(R.string.library_metadata_folders, R.string.library_metadata_folders_summary, Symbol.Folder),
     LibraryFolderPolicy(R.string.library_metadata_folder_policy, R.string.library_metadata_folders_summary, Symbol.Folder),
     Tmdb(R.string.tmdb_settings, R.string.tmdb_settings_summary, Symbol.Movie),
-    SystemIntegration(R.string.settings_system_integration, R.string.settings_system_integration_summary, Symbol.Document),
+    SystemIntegration(R.string.system_group, R.string.system_hint, Symbol.GridView),
     Cache(R.string.settings_cache, R.string.settings_cache_summary, Symbol.Folder),
     Backup(R.string.backup_title, R.string.backup_settings_summary, Symbol.Clock),
     Cleanup(R.string.settings_cleanup, R.string.settings_cleanup_summary, Symbol.Trash),
@@ -78,6 +83,7 @@ private fun Intent.opensBundledTmdbSettings(context: Context) =
 
 private fun Intent.settingsSection(context: Context): SettingsSection? {
     val value = getStringExtra(SETTINGS_SECTION)
+    if (value == "Metadata") return SettingsSection.Library
     return SettingsSection.entries.firstOrNull { it.name == value }
         ?.takeUnless { it == SettingsSection.Developer && !DeveloperOptions.isEnabled(context) }
         ?.takeUnless { it == SettingsSection.Tmdb && context.hasBundledTmdb() }
@@ -122,6 +128,22 @@ class SettingsActivity : MiniPlayerHostActivity() {
         }
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).showBackButton(onBackPressedDispatcher::onBackPressed)
+        addMenuProvider(object : androidx.core.view.MenuProvider {
+            override fun onCreateMenu(menu: android.view.Menu, inflater: android.view.MenuInflater) {
+                if (section != null) return
+                menu.add(R.string.preferences_search).apply {
+                    icon = this@SettingsActivity.icon(Symbol.Search)
+                    setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+                    setOnMenuItemClickListener {
+                        (supportFragmentManager.findFragmentById(R.id.workspace_settings_preferences) as? WorkspacePreferencesFragment)
+                            ?.searchPreferences()
+                        true
+                    }
+                }
+            }
+
+            override fun onMenuItemSelected(item: android.view.MenuItem) = false
+        })
         afterAppUnlock {
             section = intent.settingsSection(this)
             if (savedInstanceState == null || intent.opensBundledTmdbSettings(this)) showSection() else updateTitle()
@@ -143,10 +165,11 @@ class SettingsActivity : MiniPlayerHostActivity() {
         }
     }
 
-    private fun updateTitle() {
-        findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).setTitle(
-            if (section == SettingsSection.MetadataSite) intent.deviceSource.label else getString(section?.title ?: R.string.workspace_settings_title),
-        )
+    internal fun updateTitle() {
+        val title = if (section == SettingsSection.MetadataSite) intent.deviceSource(this)?.label else null
+        val layout = findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar)
+        layout.setTitle(title ?: getString(section?.title ?: R.string.workspace_settings_title))
+        invalidateOptionsMenu()
     }
 
     internal fun showLibraryFolderTitle(name: String?) {
@@ -161,9 +184,12 @@ class SettingsActivity : MiniPlayerHostActivity() {
             SettingsSection.Cache -> CacheSettingsFragment()
             SettingsSection.Backup -> BackupSettingsFragment()
             SettingsSection.Cleanup -> CleanupSettingsFragment()
-            SettingsSection.Metadata -> MediaMetadataSettingsFragment()
+            SettingsSection.Library -> MediaMetadataSettingsFragment()
             SettingsSection.MetadataTmdb -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.Tmdb)
             SettingsSection.MetadataMetaTube -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.MetaTube)
+            SettingsSection.MetadataSites -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.MetaTube).apply {
+                requireArguments().putBoolean("sites", true)
+            }
             SettingsSection.MetadataSite -> DeviceSiteFragment()
             SettingsSection.MetadataThePornDb -> MediaMetadataSettingsFragment.provider(LibraryMetadataProvider.ThePornDb)
             SettingsSection.LibraryFolders -> LibraryFolderMetadataSettingsFragment()
@@ -178,6 +204,11 @@ class SettingsActivity : MiniPlayerHostActivity() {
             else -> WorkspacePreferencesFragment()
         }
         supportFragmentManager.beginTransaction().replace(R.id.workspace_settings_preferences, fragment).commitNow()
+        intent.getStringExtra("focusPreference")?.let { key ->
+            findViewById<android.view.View>(R.id.workspace_settings_preferences).post {
+                if (fragment.isAdded && fragment.view != null) fragment.highlightPreference(key)
+            }
+        }
     }
 }
 
@@ -189,7 +220,29 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             when (requireActivity().intent.settingsSection(context)) {
                 SettingsSection.Display -> addDisplaySettings()
                 SettingsSection.Playback -> addPlaybackSettings()
-                SettingsSection.SystemIntegration -> addDocumentAccessSettings()
+                SettingsSection.Navigation -> addNavigationSettings()
+                SettingsSection.Sync -> {
+                    category(R.string.sync_protection).apply {
+                        metadataAction("sync_password", R.string.sync_password) {}
+                        metadataAction("clear_backups", R.string.clear_backups) {}
+                    }
+                    category(R.string.sync_options).apply {
+                        addPreference(SwitchPreferenceCompat(context).apply {
+                            key = "personal_auto"
+                            isPersistent = false
+                            isIconSpaceReserved = false
+                            setTitle(R.string.auto_personal)
+                        })
+                        metadataAction("personal_options", R.string.sync_scope) {}
+                        metadataAction("device_review", R.string.sync_review) {}
+                        addPersonalSyncAction()
+                        metadataAction("personal_history", R.string.sync_archive) {}
+                    }
+                }
+                SettingsSection.SystemIntegration -> {
+                    addWidgetPinAction()
+                    addDocumentAccessSettings()
+                }
                 SettingsSection.Developer -> addDeveloperSettings()
                 else -> addOverview()
             }
@@ -197,20 +250,26 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         }
     }
 
+    override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        bindPersonalSync(preferenceScreen)
+
+    }
+
     private fun PreferenceGroup.addOverview() {
-        category(R.string.settings_experience_category).apply {
+        category(R.string.settings_general).apply {
             settingsLink(SettingsSection.Display)
-            settingsLink(SettingsSection.Playback)
-            addWidgetPinAction()
-        }
-        category(R.string.settings_data_integration_category).apply {
-            settingsLink(SettingsSection.Metadata)
+            settingsLink(SettingsSection.Navigation)
             settingsLink(SettingsSection.SystemIntegration)
         }
-        category(R.string.settings_storage_backup_category).apply {
-            settingsLink(SettingsSection.Cache)
+        category(R.string.settings_media).apply {
+            settingsLink(SettingsSection.Library)
+            settingsLink(SettingsSection.Playback)
+        }
+        category(R.string.settings_data).apply {
+            settingsLink(SettingsSection.Sync)
             settingsLink(SettingsSection.Backup)
-            settingsLink(SettingsSection.Cleanup)
+            settingsLink(SettingsSection.Cache)
         }
         category(R.string.settings_privacy_notifications_category).addPrivacyAndNotificationSettings()
         category(R.string.app_update_category).addAboutAndUpdateSettings()
@@ -218,13 +277,45 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(context)
     }
 
+    private fun PreferenceGroup.addPersonalSyncAction() {
+        addPreference(Preference(context).apply {
+            key = "personal_now"
+            setTitle(R.string.personal_sync_title)
+            setSummary(R.string.personal_sync_hint)
+            isIconSpaceReserved = false
+            isPersistent = false
+            setOnPreferenceClickListener {
+                val model = (requireActivity().application as DroidApplication).cloudModel
+                val session = model.accountSession()
+                if (session == null) {
+                    Toast.makeText(context, R.string.watch_requires_signin, Toast.LENGTH_SHORT).show()
+                } else viewLifecycleOwner.lifecycleScope.launch {
+                    isEnabled = false
+                    setSummary(R.string.metadata_source_syncing)
+                    try {
+                        model.syncPersonalData()
+                        if (model.isCurrentAccount(session)) setSummary(R.string.personal_sync_done)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        if (model.isCurrentAccount(session)) summary =
+                            getString(R.string.sync_problem)
+                    } finally {
+                        if (!model.isCurrentAccount(session)) setSummary(R.string.personal_sync_hint)
+                        isEnabled = model.accountSession()?.let(model.accountDataSync::unlocked) == true
+                    }
+                }
+                true
+            }
+        })
+    }
+
     private fun PreferenceGroup.addWidgetPinAction() {
         addPreference(Preference(context).apply {
             key = "pin_continue_watching_widget"
-            setTitle(R.string.widget_sections_title)
-            setSummary(R.string.widget_sections_summary)
+            setTitle(R.string.widget_add)
             isPersistent = false
-            icon = context.icon(Symbol.Play, context.accentColor())
+            icon = context.icon(Symbol.GridView, context.accentColor())
             setOnPreferenceClickListener {
                 val manager = AppWidgetManager.getInstance(context)
                 val provider = ComponentName(context, WorkspaceWidgetProvider::class.java)
@@ -287,7 +378,7 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             key = "about_app"
             title = getString(R.string.about_app_title, getString(R.string.app_name))
             summary = context.installedAppVersion().name
-            isIconSpaceReserved = false
+            icon = context.icon(Symbol.Person, context.accentColor())
             setOnPreferenceClickListener {
                 startActivity(Intent(context, AboutActivity::class.java))
                 true
@@ -298,12 +389,13 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             setTitle(R.string.app_update_auto_check)
             setSummary(R.string.app_update_auto_check_summary)
             setDefaultValue(AUTO_APP_UPDATE_DEFAULT)
-            isIconSpaceReserved = false
+            icon = context.icon(Symbol.Refresh, context.accentColor())
         })
         addPreference(Preference(context).apply {
+            key = "core"
             title = "PikPak Core"
-            summary = CoreRuntime.active?.description ?: getString(R.string.core_setup_needed)
-            isIconSpaceReserved = false
+            summary = CoreRuntime.active?.description?.substringBefore(" · ") ?: getString(R.string.core_setup_needed)
+            icon = context.icon(Symbol.Settings, context.accentColor())
             setOnPreferenceClickListener {
                 startActivity(Intent(context, CoreSettingsActivity::class.java))
                 true
@@ -323,17 +415,6 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             }
         })
         addPreference(ListPreference(context).apply {
-            val pages = listOf(Page.Files, Page.Library)
-            key = APPEARANCE_STARTUP_PAGE
-            setTitle(R.string.workspace_settings_startup_page)
-            setDialogTitle(R.string.workspace_settings_startup_page)
-            entries = arrayOf(getString(R.string.drawer_drive_destination), getString(R.string.library_title))
-            entryValues = pages.map(Page::name).toTypedArray()
-            setDefaultValue(Page.Files.name)
-            summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
-            isIconSpaceReserved = false
-        })
-        addPreference(ListPreference(context).apply {
             key = APPEARANCE_THEME
             setTitle(R.string.workspace_settings_appearance)
             setDialogTitle(R.string.workspace_settings_appearance)
@@ -350,20 +431,20 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             setDefaultValue(true)
             isIconSpaceReserved = false
         })
-        category(R.string.settings_library_display_category).apply {
-            addPreference(SwitchPreferenceCompat(context).apply {
-                key = LIBRARY_NSFW_IN_WATCHING
-                setTitle(R.string.library_nsfw_in_watching)
-                setDefaultValue(false)
-                isIconSpaceReserved = false
-            })
-            addPreference(SwitchPreferenceCompat(context).apply {
-                key = LIBRARY_NSFW_EXPANDED_DEFAULT
-                setTitle(R.string.library_nsfw_expanded_default)
-                setDefaultValue(false)
-                isIconSpaceReserved = false
-            })
-        }
+    }
+
+    private fun PreferenceScreen.addNavigationSettings() {
+        addPreference(ListPreference(context).apply {
+            val pages = listOf(Page.Files, Page.Library)
+            key = APPEARANCE_STARTUP_PAGE
+            setTitle(R.string.workspace_settings_startup_page)
+            setDialogTitle(R.string.workspace_settings_startup_page)
+            entries = arrayOf(getString(R.string.drawer_drive_destination), getString(R.string.library_title))
+            entryValues = pages.map(Page::name).toTypedArray()
+            setDefaultValue(Page.Files.name)
+            summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            isIconSpaceReserved = false
+        })
         category(R.string.drawer_quota_category).apply {
             addPreference(MultiSelectListPreference(context).apply {
                 key = DrawerQuotaPreferences.VISIBLE_KEY
@@ -400,10 +481,10 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             isIconSpaceReserved = false
             fun updateSummary() {
                 summary = buildList {
-                    add(getString(R.string.video_mode_button, getString(video.mode.label)))
-                    add(getString(R.string.video_frame_interpolation) + " · " + context.frameInterpolationLabel(video.frameMultiplier))
+                    add(getString(video.mode.label))
+                    add(getString(R.string.video_frame_interpolation) + " " + context.frameInterpolationLabel(video.frameMultiplier))
                     if (video.sharpen) add(getString(R.string.video_sharpen))
-                }.joinToString("\n")
+                }.joinToString(" · ")
             }
             updateSummary()
             setOnPreferenceClickListener {
@@ -411,6 +492,10 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 true
             }
         })
+        metadataAction("subtitle_defaults", R.string.subtitle_settings) {
+            val memory = com.snaix.pikpak.player.SubtitleMemory(context)
+            com.snaix.pikpak.player.showSubtitleOptions(context, memory.defaults(), { isResumed }, memory::saveDefaults)
+        }
         addDanmakuSettings(this)
     }
 

@@ -25,6 +25,7 @@ import com.snaix.pikpak.library.metadata.ActorPortraits
 import com.snaix.pikpak.library.metadata.AdultPoster
 import com.snaix.pikpak.library.metadata.LibraryMetadataProvider
 import com.snaix.pikpak.library.metatube.MetaTubeLibraryActions
+import com.snaix.pikpak.library.metatube.SourceCatalog
 import com.snaix.pikpak.library.metatube.MetaTubeMatch
 import com.snaix.pikpak.library.theporndb.ThePornDbMatch
 import com.snaix.pikpak.library.tmdb.*
@@ -72,9 +73,9 @@ internal class MediaLibraryActions(
                 return@buildList
             }
             add(WorkspaceRow(text(when {
-                error != null -> R.string.library_unavailable
+                error != null || model.signedIn -> R.string.library_unavailable
                 else -> R.string.library_account_unavailable
-            }), icon = Symbol.Movie, action = if (error != null) actions::refresh else null))
+            }), icon = Symbol.Movie, action = if (error != null || model.signedIn) actions::refresh else null))
             return@buildList
         }
         if (data.sources.isEmpty()) {
@@ -157,10 +158,22 @@ internal class MediaLibraryActions(
                 .sortedWith(compareByDescending<Pair<LibraryWork, WatchRecord>> { it.second.updatedAt?.cloudInstant() }
                     .thenByDescending { it.second.fileId == data.currentQueueFile })
                 .toList()
+            fun options(work: LibraryWork, record: WatchRecord) {
+                val file = work.media.firstOrNull { it.file.id == record.fileId }?.file ?: return
+                val access = model.playbackAccess()?.takeIf { it.owner == data.owner } ?: return
+                val route = model.location
+                fun active() = model.playbackAccess() == access && model.location === route
+                actions.choices(data.displayTitle(work), listOf(
+                    Choice(text(R.string.watch_restart), Symbol.Play) { if (active()) actions.restartVideo(file, ::active) },
+                    Choice(text(R.string.watch_done_here), Symbol.Movie) { if (active()) model.dismissWatching(data.owner, record, true) },
+                    Choice(text(R.string.watch_hide), Symbol.Clock) { if (active()) model.dismissWatching(data.owner, record, false) },
+                ))
+            }
             if (browse == LibraryBrowsePage.Watching) {
                 addAll(watching.map { (work, record) ->
                     WorkspaceRow(data.displayTitle(work), text(R.string.library_resume_at, elapsedPlaybackTime(record.resumeMs)),
                         Symbol.Play, fileId = record.fileId, thumbnail = thumbnail(work, record.fileId),
+                        onLongClick = { options(work, record) },
                         action = { show(work, data) })
                 })
                 if (watching.isEmpty() && !scanningFiles) add(WorkspaceRow(text(R.string.library_collection_empty), icon = Symbol.Empty))
@@ -183,6 +196,7 @@ internal class MediaLibraryActions(
                 }
                 add(WorkspaceRow(title, libraryShelf = LibraryEpisodeShelf(
                     key = "${data.owner}:watching", cards = cards, open = { id -> byId[id]?.let { show(it, data) } },
+                    options = { id -> visible.firstOrNull { it.second.fileId == id }?.let { options(it.first, it.second) } },
                     all = { model.openLibraryBrowse(LibraryBrowsePage.Watching) }, title = title,
                     allLabel = R.string.library_browse_all,
                 )))
@@ -877,7 +891,11 @@ internal class MediaLibraryActions(
             links(R.string.tmdb_cast, adultMatch.cast) { LibraryNsfwFilter(actor = it) }
             links(R.string.library_nsfw_tags_title, adultMatch.genres) { LibraryNsfwFilter(tags = setOf(it)) }
             val source = when (adultMatch) {
-                is MetaTubeMatch -> text(R.string.metatube_source, adultMatch.movie.provider)
+                is MetaTubeMatch -> {
+                    val movie = adultMatch.movie
+                    val site = if (movie.local) SourceCatalog.entries(context).find { it.provider == movie.provider } else null
+                    text(R.string.metatube_source, site?.label ?: movie.provider)
+                }
                 is ThePornDbMatch -> text(R.string.theporndb_source, text(R.string.metadata_theporndb))
                 else -> null
             }

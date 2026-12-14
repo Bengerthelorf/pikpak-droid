@@ -64,6 +64,11 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
         request = launch
         val model = launch.model
         actions = CloudActions(this, model)
+        val cancelPlayback = object : androidx.activity.OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = model.cancelOpening()
+        }
+        onBackPressedDispatcher.addCallback(this, cancelPlayback)
+        lifecycleScope.launch { model.observe { model.openingPlayback }.collect { cancelPlayback.isEnabled = it } }
         detail = LibraryDetailLayout(this, onBackPressedDispatcher::onBackPressed, ::showOptions)
         detail.setPageTitle(launch.route.title)
         rows = WorkspaceAdapter(lifecycleScope, model.previews, model.folderCovers, onLibraryColors = { key, colors ->
@@ -161,6 +166,12 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
             val work = launch.route.libraryFileId?.let { data?.workContaining(it) }
             if (work != null && (work.local != null || data?.categoryOf(work) == LibraryCategory.Unclassified)) {
                 option(R.string.library_edit_local, Symbol.Rename, library::editLocal)
+            }
+            if (work != null && work.local == null && work.metadata.automatic && data != null) {
+                val skipped = model.skipsMetadata(data.owner, work)
+                option(if (skipped) R.string.match_resume else R.string.match_skip, Symbol.ViewOptions) {
+                    model.setSkipMetadata(work, !skipped)
+                }
             }
             if (work != null && data?.tmdbIdentity(work) != null) {
                 option(R.string.library_change_category, Symbol.Tag, library::changeCategory)

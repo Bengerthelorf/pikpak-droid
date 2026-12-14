@@ -23,7 +23,7 @@
     <string name="tmdb_token_invalid">请输入有效的读取访问令牌</string>
     <string name="tmdb_test">测试 TMDB 连接</string>
     <string name="tmdb_clear">清除 TMDB 连接和数据</string>
-    <string name="tmdb_clear_summary">从本机移除令牌、TMDB 匹配和图片。影视库文件和手动修改仍可使用。</string>
+    <string name="tmdb_clear_summary">从本机移除令牌、自动匹配和 TMDB 缓存。手动匹配、选定的图片和影视库修改会保留。</string>
     <string name="tmdb_connected">TMDB 连接成功</string>
     <string name="tmdb_cleared">已清除 TMDB 数据</string>
     <string name="tmdb_configured">已在本机保存令牌</string>

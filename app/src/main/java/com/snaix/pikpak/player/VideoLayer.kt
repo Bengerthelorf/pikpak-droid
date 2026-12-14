@@ -9,6 +9,8 @@ internal interface VideoLayerState
 
 internal interface VideoLayer {
     val view: View
+    fun foreground(active: Boolean) = Unit
+    fun drawingRate(): Int? = null
     fun changeMedia(title: String, fileId: String)
     fun reserveCaptions(top: Int, bottom: Int) = Unit
     fun attachTo(surface: PlayerView?)

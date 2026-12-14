@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import com.snaix.pikpak.account.AccountSessions
 import com.snaix.pikpak.account.AppPrivacy
+import com.snaix.pikpak.library.metatube.SourceCatalog
 import com.snaix.pikpak.player.PlaybackDisk
 import com.snaix.pikpak.settings.AppLanguages
 import com.snaix.pikpak.settings.appearancePreferences
@@ -31,6 +32,7 @@ class DroidApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        SourceCatalog.initialize(this)
         AppLanguages.initialize(this)
         val name = if (Build.VERSION.SDK_INT >= 28) getProcessName()
             else File("/proc/self/cmdline").inputStream().bufferedReader().use { it.readLine()?.substringBefore('\u0000') }

@@ -49,7 +49,7 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
     private val app get() = requireContext().applicationContext as DroidApplication
 
     private enum class CacheRequest(val target: CacheWarmupTarget?) {
-        Directory(CacheWarmupTarget.Directory), Previews(CacheWarmupTarget.Previews), Library(null),
+        Directory(CacheWarmupTarget.Directory), Previews(CacheWarmupTarget.Previews), Library(null), RetryUnmatched(null),
     }
 
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -109,9 +109,15 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
                 warmLibrary = LibraryCacheProgressPreference(context)
                 configureWarmup(warmLibrary, CacheRequest.Library, "cache_library_now")
                 addPreference(warmLibrary)
+                metadataAction("library_queue", R.string.library_cache_details_title) {
+                    val owner = app.cloudModel.driveActivityOwner() ?: return@metadataAction
+                    com.snaix.pikpak.library.ui.LibraryCacheDetailsSheet.show(requireActivity() as androidx.appcompat.app.AppCompatActivity, owner)
+                }.isVisible = false
+                metadataAction("retry_unmatched", R.string.match_retry) { requestWarmup(CacheRequest.RetryUnmatched) }
                 clearLibrary = clearPreference(CleanupAction.Metadata, target = null)
                 addPreference(clearLibrary)
             }
+            settingsLink(SettingsSection.Cleanup)
             applySummaryColors()
         }
     }
@@ -136,7 +142,7 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
                         .collect { renderWarmup() }
                 }
                 launch {
-                    combine(app.cloudModel.libraryCacheStatus, app.accounts.current) { _, _ -> Unit }
+                    combine(app.cloudModel.libraryCacheStatus, app.accounts.current, app.cloudModel.libraryCacheQueue) { _, _, _ -> Unit }
                         .collect { renderLibrary() }
                 }
             }
@@ -196,7 +202,7 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
     private fun beginWarmup(request: CacheRequest) {
         runCatching {
             val target = request.target
-            if (target == null) app.cloudModel.updateLibraryCache()
+            if (target == null) app.cloudModel.updateLibraryCache(retryUnmatched = request == CacheRequest.RetryUnmatched)
             else PreviewWarmupService.start(requireContext(), target)
         }.onFailure { Toast.makeText(requireContext(), R.string.ui_cache_start_failed, Toast.LENGTH_LONG).show() }
     }
@@ -230,6 +236,9 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
         warmLibrary.setTitle(if (status.running) R.string.ui_stop_cache else R.string.ui_cache_library_now)
         warmLibrary.isEnabled = signedIn && !status.clearing
         clearLibrary.isEnabled = warmLibrary.isEnabled && !status.running
+        findPreference<Preference>("retry_unmatched")?.isEnabled = clearLibrary.isEnabled
+        findPreference<Preference>("library_queue")?.isVisible =
+            signedIn && app.cloudModel.libraryCacheQueue.value.entries.isNotEmpty()
         warmLibrary.progress = status.progress.takeIf { signedIn && status.running }
         warmLibrary.summary = when {
             !signedIn -> getString(R.string.model_sign_in_first)

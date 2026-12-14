@@ -4,6 +4,10 @@ import android.content.Context
 import com.snaix.pikpak.R
 import com.snaix.pikpak.cloud.stringOrNull
 import com.snaix.pikpak.drive.preview.digestKey
+import com.snaix.pikpak.sync.PERSONAL_LIBRARY
+import com.snaix.pikpak.sync.PersonalChanges
+import com.snaix.pikpak.sync.PersonalSection
+import com.snaix.pikpak.sync.sameRecord
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.SplittableRandom
@@ -35,31 +39,57 @@ internal class LibraryCollectionStore(private val context: Context) {
     private fun name(owner: String) = "library-collections-${digestKey(owner)}"
     private fun prefs(owner: String) = context.getSharedPreferences(name(owner), Context.MODE_PRIVATE)
 
-    fun read(owner: String): LibraryCollections {
-        val value = prefs(owner).getString("collections", null) ?: return LibraryCollections()
-        return runCatching {
+    private fun rule(row: JSONObject) =
+        LibraryRule(row.getString("title"), LibraryCategory.valueOf(row.getString("kind")),
+            row.stringOrNull("color")?.let(MediaLabel::valueOf), LibraryWatchCondition.valueOf(row.getString("watch")),
+            row.optInt("days").takeIf { it in setOf(7, 30, 90) })
+
+    private fun LibraryRule.json() = JSONObject().put("title", title).put("kind", category.name)
+        .put("color", label?.name).put("watch", watch.name).put("days", days)
+
+    fun read(owner: String): LibraryCollections = synchronized(lock) {
+        val value = prefs(owner).getString("collections", null) ?: return@synchronized LibraryCollections()
+        runCatching {
             val row = JSONObject(value)
-            val rule = row.optJSONObject("custom")?.let {
-                LibraryRule(it.getString("title"), LibraryCategory.valueOf(it.getString("kind")),
-                    it.stringOrNull("color")?.let(MediaLabel::valueOf), LibraryWatchCondition.valueOf(it.getString("watch")),
-                    it.optInt("days").takeIf { days -> days in setOf(7, 30, 90) })
-            }
+            val custom = row.optJSONObject("custom")?.let(::rule)
             val selected = LibraryCollection.valueOf(row.getString("selected"))
-            LibraryCollections(selected.takeUnless { it == LibraryCollection.Custom && rule == null } ?: LibraryCollection.All, rule)
+            LibraryCollections(selected.takeUnless { it == LibraryCollection.Custom && custom == null } ?: LibraryCollection.All, custom)
         }.getOrDefault(LibraryCollections())
     }
 
-    fun write(owner: String, selected: LibraryCollection, custom: LibraryRule?) {
-        val rule = custom ?: read(owner).custom
-        require(selected != LibraryCollection.Custom || rule != null)
-        val value = JSONObject().put("selected", selected.name).put("custom", rule?.let {
-            JSONObject().put("title", it.title).put("kind", it.category.name).put("color", it.label?.name)
-                .put("watch", it.watch.name).put("days", it.days)
-        })
+    private fun save(owner: String, selected: LibraryCollection, custom: LibraryRule?) {
+        require(selected != LibraryCollection.Custom || custom != null)
+        val value = JSONObject().put("selected", selected.name).put("custom", custom?.json())
         check(prefs(owner).edit().putString("collections", value.toString()).commit())
     }
 
-    fun forget(owner: String) { context.deleteSharedPreferences(name(owner)) }
+    fun write(owner: String, selected: LibraryCollection, custom: LibraryRule?) = synchronized(lock) {
+        val previous = read(owner)
+        val next = custom ?: previous.custom
+        save(owner, selected, next)
+        if (next != previous.custom) PersonalChanges.notify(owner, "media-library/collection")
+    }
+
+    fun personalSection(owner: String) = PersonalSection(PERSONAL_LIBRARY, "collection", snapshot = {
+        read(owner).custom?.let { mapOf("custom" to it.json()) }.orEmpty()
+    }, validate = { key, value ->
+        val parsed = rule(value)
+        require(key == "custom" && parsed.title.isNotBlank() && sameRecord(parsed.json(), value))
+    }, apply = { edits ->
+        edits["custom"]?.let { edit ->
+            synchronized(lock) {
+                val current = read(owner)
+                if (sameRecord(current.custom?.json(), edit.before)) {
+                    val custom = edit.after?.let(::rule)
+                    val selected = current.selected.takeUnless { it == LibraryCollection.Custom && custom == null }
+                    save(owner, selected ?: LibraryCollection.All, custom)
+                }
+            }
+        }
+    })
+
+    fun forget(owner: String) = synchronized(lock) { context.deleteSharedPreferences(name(owner)) }
+    private companion object { val lock = Any() }
 }
 
 internal fun LibraryPresentation.watchStatus(file: String): LibraryWatchCondition {

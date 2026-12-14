@@ -23,7 +23,7 @@
     <string name="tmdb_token_invalid">Enter a valid read access token</string>
     <string name="tmdb_test">Test TMDB connection</string>
     <string name="tmdb_clear">Clear TMDB connection and data</string>
-    <string name="tmdb_clear_summary">Remove the token, TMDB matches and artwork from this device. Your library files and manual edits stay available.</string>
+    <string name="tmdb_clear_summary">Remove the token, automatic matches and cached TMDB data from this device. Your manual matches, artwork choices and library edits are kept.</string>
     <string name="tmdb_connected">Connected to TMDB</string>
     <string name="tmdb_cleared">TMDB data cleared</string>
     <string name="tmdb_configured">Token saved on this device</string>

@@ -62,7 +62,7 @@ internal class ActorPortraits(context: Context, data: LibraryPresentation) {
     private fun portrait(match: MetaTubeMatch, name: String, refresh: Boolean): Bitmap? {
         val config = connection ?: return null
         val origin = if (match.movie.local) {
-            val site = config.sources.firstOrNull { it.label == match.movie.provider } ?: return null
+            val site = config.sources.firstOrNull { it.provider == match.movie.provider } ?: return null
             config.sites.origin(site)
         } else config.endpoint.toString()
         return store.load("actor:$origin:${name.lowercase()}", { decodeAdultPoster(it, 160) }) {

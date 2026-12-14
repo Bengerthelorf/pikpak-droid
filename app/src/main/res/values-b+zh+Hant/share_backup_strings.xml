@@ -6,7 +6,7 @@
     <string name="upload_share_choose_target">選擇目標目錄</string>
     <string name="upload_share_confirm">加入上傳佇列</string>
     <string name="backup_title">定時備份</string>
-    <string name="backup_settings_summary">將選定的裝置目錄備份到網路硬碟</string>
+    <string name="backup_settings_summary">備份裝置目錄到雲端硬碟</string>
     <string name="backup_enabled">啟用定時備份</string>
     <string name="backup_enable_confirm">啟用備份</string>
     <string name="backup_enable_details">自動將 %1$s 目錄下的檔案上傳到 %2$s，略過子目錄。</string>

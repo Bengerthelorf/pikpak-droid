@@ -1,6 +1,9 @@
 package com.snaix.pikpak.library.metatube
 
 import android.content.Context
+import com.snaix.pikpak.sync.PersonalChanges
+import com.snaix.pikpak.sync.libraryRecordSection
+import com.snaix.pikpak.sync.sameRecord
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -32,6 +35,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
@@ -159,26 +163,22 @@ internal class MetaTubeConfigStore(context: Context) {
     private val directory = File(context.noBackupFilesDir, "metatube")
     private val file = AtomicFile(File(directory, "connection"))
     private val alias = "${context.packageName}.metatube.${digestKey(directory.absolutePath)}"
-    private val localSelected get() = settings.getBoolean("metadata_on_device", false)
+    private val localSettings get() = SourceCatalog.preferences(app)
+    private val localSelected get() = localSettings.getBoolean("metadata_on_device", false)
     // Keep disabled sites in the order so toggling one back on restores its priority.
-    val sourceOrder: List<DeviceSource> get() {
-        val defaults = listOf(DeviceSource.JavBus, DeviceSource.Jav321) + DeviceSource.entries
-        val saved = settings.getString("metadata_device_order", null).orEmpty().split(',')
-        return (saved.mapNotNull { key -> DeviceSource.entries.find { it.key == key } } + defaults).distinct()
-    }
+    val sourceOrder get() = SourcePreferences.order(localSettings, SourceCatalog.entries(app))
 
     fun setSourceOrder(order: List<DeviceSource>) {
-        require(order.size == DeviceSource.entries.size && order.containsAll(DeviceSource.entries))
-        settings.edit().putString("metadata_device_order", order.joinToString(",") { it.key }).apply()
+        require(order.size == order.distinct().size && order.toSet() == SourceCatalog.entries(app).toSet())
+        localSettings.edit().putString(SourcePreferences.ORDER, order.joinToString(",") { it.key }).apply()
     }
 
     var parallelSites: Boolean
-        get() = settings.getBoolean("metadata_parallel_sites", false)
-        set(value) { check(settings.edit().putBoolean("metadata_parallel_sites", value).commit()) }
+        get() = localSettings.getBoolean(SourcePreferences.PARALLEL, false)
+        set(value) { check(localSettings.edit().putBoolean(SourcePreferences.PARALLEL, value).commit()) }
 
     val sources get() = sourceOrder.filterTo(linkedSetOf()) {
-        // Older local installations always used JAV321.
-        settings.getBoolean(it.key, it == DeviceSource.Jav321 && localSelected)
+        localSettings.getBoolean(it.key, it == DeviceSource.Jav321 && localSelected)
     }
     val device get() = localSelected && sources.isNotEmpty()
     val hasServer get() = file.baseFile.isFile
@@ -187,25 +187,25 @@ internal class MetaTubeConfigStore(context: Context) {
 
     fun selectDevice(enabled: Boolean): Unit = synchronized(lock) {
         val selected = sources
-        check(settings.edit().putBoolean("metadata_remote_enabled", remote)
-            .putBoolean(DeviceSource.Jav321.key, DeviceSource.Jav321 in selected || (enabled && selected.isEmpty()))
+        check(settings.edit().putBoolean("metadata_remote_enabled", remote).commit())
+        check(localSettings.edit().putBoolean(DeviceSource.Jav321.key, DeviceSource.Jav321 in selected || (enabled && selected.isEmpty()))
             .putBoolean("metadata_on_device", enabled).commit())
-        revision.value++
+        revision.update { it + 1 }
     }
 
     fun setSource(source: DeviceSource, enabled: Boolean): Unit = synchronized(lock) {
         val selected = sources
         if (enabled) selected.add(source) else selected.remove(source)
-        val edit = settings.edit().putBoolean("metadata_remote_enabled", remote)
-            .putBoolean("metadata_on_device", selected.isNotEmpty())
-        DeviceSource.entries.forEach { edit.putBoolean(it.key, it in selected) }
+        check(settings.edit().putBoolean("metadata_remote_enabled", remote).commit())
+        val edit = localSettings.edit().putBoolean("metadata_on_device", selected.isNotEmpty())
+        SourceCatalog.entries(app).forEach { edit.putBoolean(it.key, it in selected) }
         check(edit.commit())
-        revision.value++
+        revision.update { it + 1 }
     }
 
     fun setRemote(enabled: Boolean): Unit = synchronized(lock) {
         check(settings.edit().putBoolean("metadata_remote_enabled", enabled).commit())
-        revision.value++
+        revision.update { it + 1 }
     }
 
     fun selected(): MetaTubeConnection? = synchronized(lock) {
@@ -216,12 +216,13 @@ internal class MetaTubeConfigStore(context: Context) {
             saved?.endpoint ?: Uri.parse("device://metadata"), server?.token, sources, remote = server != null, sites = DeviceSites.read(app))
     }
 
-    val active get() = configured && settings.getBoolean(ENABLED, true)
+    val enabled get() = settings.getBoolean(ENABLED, true)
+    val active get() = configured && enabled
 
     fun setEnabled(enabled: Boolean): Unit = synchronized(lock) {
         if (settings.getBoolean(ENABLED, true) != enabled) {
             check(settings.edit().putBoolean(ENABLED, enabled).commit())
-            revision.value++
+            revision.update { it + 1 }
         }
     }
 
@@ -273,13 +274,13 @@ internal class MetaTubeConfigStore(context: Context) {
         } finally {
             plain.fill(0)
         }
-        revision.value++
+        revision.update { it + 1 }
     }
 
     fun clear() = synchronized(lock) {
         file.delete()
         check(!hasServer)
-        revision.value++
+        revision.update { it + 1 }
         keys().deleteEntry(alias)
     }
 
@@ -288,7 +289,7 @@ internal class MetaTubeConfigStore(context: Context) {
     companion object {
         val revision = MutableStateFlow(0)
         private val lock = Any()
-        fun invalidateMetadata() = synchronized(lock) { revision.value++ }
+        fun invalidateMetadata() = revision.update { it + 1 }
         private const val ENABLED = "metadata_metatube_enabled"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val CIPHER = "AES/GCM/NoPadding"
@@ -367,7 +368,7 @@ internal suspend fun MetaTubeConfigStore.lookupMetaTubeMatch(
     return requests.firstMatch(LibraryMetadataProvider.MetaTube, sites, parallelSites) { site ->
         val client = clients.getValue(site)
         exactMetaTubeMatch(client, number, number, current)
-            ?: title?.takeIf { current() && site != DeviceSource.MissAv && it.length >= 4 && it != number }
+            ?: title?.takeIf { current() && site?.compiledRule?.search?.mode != "detail" && it.length >= 4 && it != number }
                 ?.let { exactMetaTubeMatch(client, it, number, current) }
     }
 }
@@ -389,10 +390,12 @@ private suspend fun exactMetaTubeMatch(
             else if (error.status != 404) throw error
         } catch (error: java.io.IOException) {
             transient = error
-        } catch (_: org.json.JSONException) {
-            // Missing metadata in this source should not mask another exact match.
-        } catch (_: IllegalStateException) {
-            // This source returned malformed or mismatched details. Try the next exact candidate.
+        } catch (error: IllegalArgumentException) {
+            transient = error
+        } catch (error: org.json.JSONException) {
+            transient = error
+        } catch (error: IllegalStateException) {
+            transient = error
         }
     }
     transient?.let { throw it } // Do not cache a transport failure as a missing movie.
@@ -542,29 +545,73 @@ internal class MetaTubeMatchStore(context: Context) {
         records.get(owner,fileId)?.let(::readNsfwBinding)
     }
 
+    // Legacy rows use a URL-safe SHA-256 of the cloud file ID. It is identical on every device.
+    fun personalSection(owner: String) = libraryRecordSection("metatube-matches", lock, { records.rows(owner) },
+        "match", validate = { key, value ->
+            require(hashedFileId.matches(key))
+            val selection = portableSelection(value, stored = false)
+            require(selection != null && sameRecord(selection, value))
+        }, project = ::personalChoice, write = { id, value ->
+            if (value == null) remove("match", id)
+            else {
+                val previous = get("match", id)
+                // An automatic match for the same item can supply the existing device's details.
+                val cached = previous?.takeIf { !value.optBoolean("skipAutomatic") &&
+                    sameRecord(portableSelection(it, stored = true), value) }
+                val next = cached?.put("automatic", false) ?: choiceRecord(value)
+                put("match", id, next.put("decision", value))
+            }
+        })
+
+    private fun portableSelection(record: JSONObject, stored: Boolean): JSONObject? {
+        if (record.optBoolean("skipAutomatic")) return JSONObject().put("skipAutomatic", true)
+        val provider = (record.opt("provider") as? String)?.takeIf(providerName::matches) ?: return null
+        val id = (record.opt("id") as? String)?.takeIf(providerId::matches) ?: return null
+        val number = (record.opt("number") as? String)?.takeIf(catalogueNumber::matches) ?: return null
+        val local = record.optBoolean("local", stored && record.has("deviceCover"))
+        return JSONObject().put("provider", provider).put("id", id).put("number", number).put("local", local)
+    }
+
+    private fun personalChoice(record: JSONObject): JSONObject? {
+        if (record.optBoolean("automatic")) return null
+        return portableSelection(record.optJSONObject("decision") ?: record, stored = true)
+    }
+
+    // Only the active device's provider can supply descriptions and image URLs.
+    private fun choiceRecord(choice: JSONObject) = JSONObject(choice.toString()).apply {
+        put("server", PORTABLE)
+        if (!optBoolean("skipAutomatic")) put("title", getString("number")).put("needsDetails", true)
+    }
+
     private fun readNsfwBinding(record: JSONObject): LibraryNsfwBinding? {
         if (record.optString("server").isBlank() || record.optBoolean("skipAutomatic")) return null
         return MetaTubeCandidate.from(record)?.let { LibraryNsfwBinding(it.number, record.optBoolean("automatic")) }
     }
 
-    private fun readMatch(record: JSONObject, server: String) =
-        record.takeIf { it.optString("server") == server }?.let(MetaTubeMatch::from)
+    private fun readMatch(record: JSONObject, server: String): MetaTubeMatch? {
+        if (record.optString("server") == server) return MetaTubeMatch.from(record)
+        return personalChoice(record)?.let(::choiceRecord)?.let(MetaTubeMatch::from)
+    }
 
     fun bind(owner: String, fileId: String, endpoint: Uri, value: MetaTubeMatch,
         epoch: Int = MetaTubeConfigStore.revision.value,
     ): Boolean = synchronized(lock) {
         if (epoch != MetaTubeConfigStore.revision.value) return@synchronized false
-        records.put(owner, fileId, value.json().put("server", digestKey(endpoint.toString())))
+        val record = value.json().put("server", digestKey(endpoint.toString()))
+        val previous = records.get(owner, fileId)?.let(::personalChoice)
+        records.put(owner, fileId, record)
+        if (!sameRecord(previous, personalChoice(record))) PersonalChanges.notify(owner, "media-library/metatube-matches")
         true
     }
 
     fun allowsAutomatic(owner: String, files: List<String>, endpoint: Uri, number: String): Boolean = synchronized(lock) {
         val server = digestKey(endpoint.toString())
         files.none { id ->
-            records.get(owner,id)?.takeIf { it.optString("server") == server }?.let { record ->
-                record.optBoolean("skipAutomatic") || MetaTubeMatch.from(record)?.let {
-                    !it.automatic || sameMetaTubeNumber(it.movie.number, number)
-                } == true
+            records.get(owner, id)?.let { row ->
+                personalChoice(row) != null || row.optString("server") == server && (
+                    row.optBoolean("skipAutomatic") || MetaTubeMatch.from(row)?.let {
+                        !it.automatic || sameMetaTubeNumber(it.movie.number, number)
+                    } == true)
             } == true
         }
     }
@@ -579,7 +626,15 @@ internal class MetaTubeMatchStore(context: Context) {
     fun unbind(owner: String, files: List<String>, endpoint: Uri, epoch: Int = MetaTubeConfigStore.revision.value): Boolean = synchronized(lock) {
         if (epoch != MetaTubeConfigStore.revision.value) return@synchronized false
         val server = digestKey(endpoint.toString())
-        files.forEach { records.put(owner, it, JSONObject().put("server", server).put("skipAutomatic", true)) }
+        var changed = false
+        records.rows(owner).edit {
+            for (file in files) {
+                val key = digestKey(file)
+                if (get("match", key)?.optBoolean("skipAutomatic") != true) changed = true
+                put("match", key, JSONObject().put("server", server).put("skipAutomatic", true))
+            }
+        }
+        if (changed) PersonalChanges.notify(owner, "media-library/metatube-matches")
         true
     }
 
@@ -609,7 +664,10 @@ internal class MetaTubeMatchStore(context: Context) {
         val server = digestKey(endpoint.toString())
         val bound = files.filter { records.get(owner,it)?.let { row -> readMatch(row,server) } == existing }
         bound.forEach { id ->
-            records.put(owner, id, refreshed.copy(automatic = existing.automatic, needsDetails = false).json().put("server", server))
+            val decision = records.get(owner, id)?.let(::personalChoice)
+            val row = refreshed.copy(automatic = existing.automatic, needsDetails = false).json()
+                .put("server", server).put("decision", decision)
+            records.put(owner, id, row)
         }
         bound.isNotEmpty()
     }
@@ -618,7 +676,12 @@ internal class MetaTubeMatchStore(context: Context) {
         records.forget(owner)
     }
 
-    private companion object { val lock = Any() }
+    private companion object {
+        val lock = Any()
+        const val PORTABLE = "personal"
+        val hashedFileId = Regex("[A-Za-z0-9_-]{43}")
+        val catalogueNumber = Regex("""[\p{L}\p{N}._+() -]{1,80}""")
+    }
 }
 
 internal fun HttpURLConnection.readBounded(maxSize: Int): ByteArray {

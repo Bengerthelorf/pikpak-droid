@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_settings">影視資料來源</string>
-    <string name="metadata_settings_summary">設定目錄配對順序與資料來源連線</string>
     <string name="metadata_tmdb">TMDB</string>
     <string name="metadata_tmdb_language">TMDB 請求語言</string>
     <string name="metadata_tmdb_automatic_summary">為電影和影集取得海報及簡介。</string>
@@ -65,7 +64,7 @@
     <string name="lookup_waiting">等待測試</string>
     <string name="lookup_checking">正在測試查詢…</string>
     <string name="lookup_available">可用</string>
-    <string name="lookup_missing">找不到樣本</string>
+    <string name="lookup_missing">樣本未命中 · 無法判定</string>
     <string name="lookup_absent">未接入</string>
     <string name="lookup_verification">網站要求驗證</string>
     <string name="lookup_denied">拒絕存取</string>
@@ -78,12 +77,11 @@
     <string name="site_address">網站位址</string>
     <string name="site_reset">還原預設位址</string>
     <string name="site_verify">開啟網站驗證</string>
-    <string name="site_help">在網頁完成驗證後重新測試。重新測試將允許使用該站的瀏覽器工作階段。無需登入。</string>
+    <string name="site_help">重試將使用該站的瀏覽器工作階段。</string>
     <string name="site_forget">停止使用網頁驗證憑證</string>
     <string name="site_retry">重新測試</string>
     <string name="site_invalid">請填寫獨立的 HTTPS 網站位址。</string>
     <string name="site_prompt">自動開啟網站驗證</string>
-    <string name="site_prompt_help">需要驗證時只提示一次。查詢成功後，若再次需要驗證才會重新提示。背景配對不會彈窗。</string>
+    <string name="site_prompt_help">僅在前景提示</string>
     <string name="metadata_parallel_sites">並行查詢</string>
-    <string name="metadata_parallel_sites_hint">各網站依設定的並行數分別查詢不同影片，未配對時換站。關閉後依清單順序查詢。</string>
 </resources>

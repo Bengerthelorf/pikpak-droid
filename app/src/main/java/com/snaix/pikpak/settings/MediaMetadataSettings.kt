@@ -1,6 +1,8 @@
 package com.snaix.pikpak.settings
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
@@ -9,10 +11,13 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatEditText
 import androidx.appcompat.widget.AppCompatImageButton
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
@@ -32,10 +37,12 @@ import com.snaix.pikpak.library.theporndb.ThePornDbFailure
 import com.snaix.pikpak.library.theporndb.validThePornDbToken
 import com.snaix.pikpak.library.tmdb.*
 import com.snaix.pikpak.ui.*
+import java.io.ByteArrayOutputStream
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -67,6 +74,7 @@ private const val TMDB_TEST = "metadata_tmdb_test"
 private const val REMOTE_MODE = "metadata_remote_mode"
 private const val REMOTE_TOKEN = "metadata_remote_token"
 private const val DEVICE_TEST = "metadata_local_test"
+private const val SOURCE_IMPORT = "metadata_source_import"
 private const val PARALLEL_SITES = "metadata_parallel_sites"
 private const val DEVICE_MODE = "metadata_device_mode"
 private const val METATUBE_SETUP = "metadata_metatube_setup"
@@ -93,30 +101,85 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     private var connection: MetaTubeConnection? = null
     private var connectionDialog: AlertDialog? = null
     private var running = false
-    private val localResults = mutableMapOf<DeviceSource, LookupStatus>()
-    private val siteSettings = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+    private val localResults = mutableMapOf<DeviceSource, SourceHealth>()
+    private val model get() = (requireActivity().application as DroidApplication).cloudModel
+    private val accountOwner get() = model.accountSession()?.account?.dataScope
+    private var displayedOwner: String? = null
+    private var localGroup: PreferenceGroup? = null
+    private var displayedCatalog = -1L
+    private var catalogAction: String? = null
+    private val sitesPage get() = arguments?.getBoolean("sites") == true
+    private var importOwner: String? = null
+    private val sourcePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val owner = importOwner
+        importOwner = null
+        if (uri != null && owner != null && accountOwner == owner) importSource(uri, owner)
+    }
+    private val siteSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data ?: return@registerForActivityResult
-        val source = data.deviceSource
+        if (data.getStringExtra("sourceOwner") != accountOwner) return@registerForActivityResult
+        val source = data.deviceSource(requireContext()) ?: return@registerForActivityResult
         localResults.remove(source)
-        data.getStringExtra("status")?.let { localResults[source] = LookupStatus.valueOf(it) }
+        data.getStringExtra("status")?.let {
+            localResults[source] = SourceHealth(LookupStatus.valueOf(it), data.getLongExtra("elapsed", -1L).takeIf { ms -> ms >= 0 })
+        }
         updateRows()
     }
     private var remoteResult: String? = null
+
+
+    private fun remoteSample(server: MetaTubeConnection): SourceTest? =
+        SourceCatalog.preferences(requireContext()).getString(serverTestKey(server), null)?.let {
+            SourceTest.parse(org.json.JSONObject(it))
+        }
+
+    private fun editRemoteTest() {
+        val server = connection ?: return
+        val prefs = SourceCatalog.preferences(requireContext())
+        connectionDialog = requireContext().testEditor(remoteSample(server), null) { sample ->
+            if (server == connection && prefs === SourceCatalog.preferences(requireContext())) {
+                prefs.edit().putString(serverTestKey(server), sample?.json()?.toString()).apply()
+                resetRemoteTest()
+                updateRows()
+            }
+        }
+    }
     private var localTest: Job? = null
     private var remoteTest: Job? = null
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+        importOwner = savedInstanceState?.getString(SOURCE_IMPORT)
         preferenceManager.sharedPreferencesName = APPEARANCE_PREFERENCES
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
             when (provider) {
                 LibraryMetadataProvider.Tmdb -> addTmdbSettings()
                 LibraryMetadataProvider.MetaTube -> addMetaTubeSettings()
                 LibraryMetadataProvider.ThePornDb -> addThePornDbSettings()
-                else -> addSources()
+                else -> {
+                    addSources()
+                    addLibraryDisplay()
+                }
             }
             applySummaryColors()
         }
         updateRows()
+    }
+
+    private fun PreferenceGroup.addLibraryDisplay() {
+        category(R.string.settings_library_display_category).apply {
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = LIBRARY_NSFW_IN_WATCHING
+                setTitle(R.string.library_nsfw_in_watching)
+                setDefaultValue(false)
+                isIconSpaceReserved = false
+            })
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = LIBRARY_NSFW_EXPANDED_DEFAULT
+                setTitle(R.string.library_nsfw_expanded_default)
+                setDefaultValue(false)
+                isIconSpaceReserved = false
+            })
+        }
     }
 
     private fun PreferenceGroup.addSources() {
@@ -188,22 +251,129 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     }
 
     private fun PreferenceGroup.addMetaTubeSettings() {
+        preferenceManager.preferenceComparisonCallback = PreferenceManager.SimplePreferenceComparisonCallback()
+        displayedOwner = accountOwner
+        displayedCatalog = SourceCatalog.changes.value
+        if (sitesPage) {
+            addPreference(Preference(context).apply {
+                isSelectable = false
+                isIconSpaceReserved = false
+                setSummary(R.string.local_engine)
+            })
+            localGroup = category(R.string.local_sites).also { it.addLocalSettings() }
+            return
+        }
         category(R.string.metadata_local_section).apply {
             modeSwitch(DEVICE_MODE, R.string.metadata_device, store::selectDevice)
-            preferenceManager.preferenceComparisonCallback = PreferenceManager.SimplePreferenceComparisonCallback()
-            modeSwitch(PARALLEL_SITES, R.string.metadata_parallel_sites) { store.parallelSites = it }
-            findPreference<Preference>(PARALLEL_SITES)?.setSummary(R.string.metadata_parallel_sites_hint)
-            addDeviceSources()
-            metadataAction(DEVICE_TEST, R.string.metadata_test_connection) { testConnection(true) }
+            metadataAction("sites", R.string.local_sites) {
+                startActivity(settingsIntent(context, SettingsSection.MetadataSites))
+            }
         }
         category(R.string.metadata_remote_section).apply {
             modeSwitch(REMOTE_MODE, R.string.metadata_remote, store::setRemote)
             metadataAction(METATUBE_SETUP, R.string.metadata_metatube_server) { editConnection(false) }
             metadataAction(REMOTE_TOKEN, R.string.metadata_metatube_token) { editConnection(true) }
+            metadataAction("remote_sample", R.string.test_sample, ::editRemoteTest)
             metadataAction(METATUBE_TEST, R.string.metadata_test_connection) { testConnection(false) }
             metadataAction(METATUBE_DISCONNECT, R.string.metadata_metatube_disconnect, ::confirmDisconnect)
         }
-        category(R.string.metadata_common_section).addConcurrencySetting()
+        category(R.string.metadata_common_section).apply {
+            modeSwitch(PARALLEL_SITES, R.string.metadata_parallel_sites) { store.parallelSites = it }
+            findPreference<Preference>(PARALLEL_SITES)?.setSummary(R.string.local_parallel_hint)
+            addConcurrencySetting()
+        }
+        category(R.string.settings_sync).apply {
+            metadataAction("sync_settings", R.string.manage_sync) {
+                startActivity(settingsIntent(context, SettingsSection.Sync).putExtra("focusPreference", "personal_options"))
+            }
+        }
+    }
+
+    private fun PreferenceGroup.addLocalSettings() {
+        addDeviceSources()
+        metadataAction(DEVICE_TEST, R.string.test_enabled) { testConnection(true) }
+        metadataAction(SOURCE_IMPORT, R.string.metadata_source_import) {
+            importOwner = accountOwner
+            if (importOwner == null) return@metadataAction
+            try {
+                sourcePicker.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream"))
+            } catch (_: ActivityNotFoundException) {
+                importOwner = null
+                Toast.makeText(context, R.string.ui_picker_failed, Toast.LENGTH_LONG).show()
+            }
+        }.apply {
+            icon = context.icon(Symbol.Plus, android.graphics.Color.rgb(32, 155, 83))
+            isIconSpaceReserved = true
+        }
+    }
+
+    private fun importSource(uri: Uri, owner: String) {
+        val context = requireContext().applicationContext
+        catalogAction = SOURCE_IMPORT
+        updateRows()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val incoming = withContext(Dispatchers.IO) {
+                    val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            require(out.size() + count <= SourceCatalog.MAX_RULE_BYTES) {
+                                context.getString(R.string.metadata_source_size_limit, SourceCatalog.MAX_RULE_BYTES / 1024)
+                            }
+                            out.write(buffer, 0, count)
+                        }
+                        out.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                    } ?: throw IllegalArgumentException(context.getString(R.string.metadata_source_read_failed))
+                    raw
+                }
+                if (accountOwner != owner) return@launch
+                com.snaix.pikpak.library.metatube.checkRuleJsonDepth(incoming)
+                val updated = org.json.JSONObject(incoming)
+                val id = updated.getString("id")
+                val old = SourceCatalog.localCustom(context, owner)[id]
+                if (old != null && old != incoming) {
+                    val prior = org.json.JSONObject(old)
+                    val fields = (prior.keys().asSequence().toSet() + updated.keys().asSequence().toSet())
+                        .filter { prior.opt(it)?.toString() != updated.opt(it)?.toString() }
+                    if (fields.isNotEmpty()) {
+                        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                        val box = AlertDialog.Builder(requireContext()).setTitle(R.string.metadata_source_import)
+                            .setMessage(getString(R.string.rule_replace, id, fields.joinToString().take(240)))
+                            .setPositiveButton(R.string.ui_ok) { _, _ -> answer.complete(true) }
+                            .setNegativeButton(R.string.ui_cancel, null).setOnDismissListener { answer.complete(false) }.show()
+                        try { if (!answer.await()) return@launch } finally { box.dismiss() }
+                    }
+                }
+                val source = withContext(Dispatchers.IO) {
+                    synchronized(SourceCatalog) {
+                        check(SourceCatalog.localCustom(context, owner)[id] == old)
+                        SourceCatalog.importRule(context, incoming, owner)
+                    }
+                }
+                if (accountOwner == owner) Toast.makeText(context,
+                    getString(R.string.metadata_source_imported, source.label), Toast.LENGTH_LONG).show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (accountOwner == owner) {
+                    AlertDialog.Builder(requireContext()).setTitle(R.string.metadata_source_import_failed)
+                        .setMessage(error.localizedMessage?.take(360)?.takeIf { it.isNotBlank() }
+                            ?: getString(R.string.metadata_source_read_failed))
+                        .setPositiveButton(R.string.ui_ok, null).show()
+                }
+            } finally {
+                catalogAction = null
+                if (view != null) updateRows()
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(SOURCE_IMPORT, importOwner)
     }
 
     private fun PreferenceGroup.modeSwitch(id: String, label: Int, change: (Boolean) -> Unit) {
@@ -231,7 +401,12 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                 getString(R.string.metadata_metatube_concurrency_count, it)
             }.toTypedArray()
             entryValues = metaTubeLibraryConcurrencyOptions.map(Int::toString).toTypedArray()
-            setDefaultValue(METATUBE_LIBRARY_DEFAULT_LOOKUPS.toString())
+            isPersistent = false
+            value = metaTubeLibraryLookups(context).toString()
+            setOnPreferenceChangeListener { _, selected ->
+                SourceCatalog.preferences(context).edit().putString(key, selected as String).apply()
+                true
+            }
             summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
             isIconSpaceReserved = false
         })
@@ -246,7 +421,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     override fun onResume() {
         super.onResume()
         updateRows()
-        if (provider == LibraryMetadataProvider.MetaTube) {
+        if (provider == LibraryMetadataProvider.MetaTube && !sitesPage) {
             runAction(failure = { R.string.metadata_metatube_storage_error }) {
                 connection = withContext(Dispatchers.IO) { store.read() }
             }
@@ -298,19 +473,39 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             isChecked = store.parallelSites
             isEnabled = store.device && !running
         }
-        DeviceSource.entries.forEach { source ->
-            findPreference<MetadataProviderPreference>(source.key)?.apply {
-                render(true, source in store.sources, source.description)
-                val host = DeviceSites.read(context).hosts.getValue(source)
-                summary = localResults[source]?.let { "$host · ${getString(it.label)}" } ?: host
-                isEnabled = store.device && !running && localTest?.isActive != true
+        if (provider == LibraryMetadataProvider.MetaTube) {
+            val config = DeviceSites.read(requireContext())
+            val selected = store.sources
+            val device = store.device
+            siteOrder.forEach { source ->
+                findPreference<MetadataProviderPreference>(source.key)?.apply {
+                    render(device, source in selected, source.description)
+                    val host = config.hosts[source] ?: source.defaultHost
+                    summary = localResults[source]?.let { getString(it.status.label) } ?: host
+                    isEnabled = !running && catalogAction == null && localTest?.isActive != true
+                }
+            }
+            findPreference<ListPreference>(METATUBE_LIBRARY_CONCURRENCY)?.value = metaTubeLibraryLookups(requireContext()).toString()
+            val available = accountOwner != null && !running && catalogAction == null
+            findPreference<Preference>(SOURCE_IMPORT)?.isEnabled = available
+            findPreference<Preference>("sites")?.apply {
+                isVisible = device
+                summary = selected.joinToString(" · ") { it.label }
             }
         }
-        findPreference<Preference>(DEVICE_TEST)?.isEnabled = store.device && !running && localTest?.isActive != true
+        findPreference<Preference>(DEVICE_TEST)?.isEnabled =
+            store.device && !running && catalogAction == null && localTest?.isActive != true
         findPreference<SwitchPreferenceCompat>(REMOTE_MODE)?.apply {
             isChecked = store.remote
             isEnabled = !running
             summary = if (store.device && store.remote) getString(R.string.metadata_remote_fallback) else null
+        }
+        for (key in listOf(METATUBE_SETUP, REMOTE_TOKEN, METATUBE_TEST, "remote_sample")) {
+            findPreference<Preference>(key)?.isVisible = store.remote
+        }
+        findPreference<Preference>("remote_sample")?.apply {
+            isEnabled = store.hasServer && !running && remoteTest?.isActive != true
+            summary = connection?.let(::remoteSample)?.query ?: getString(R.string.test_connection_only)
         }
         findPreference<Preference>(METATUBE_SETUP)?.apply {
             summary = connection?.endpoint?.host
@@ -325,7 +520,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             isEnabled = store.remote && store.hasServer && !running && remoteTest?.isActive != true
         }
         findPreference<Preference>(METATUBE_DISCONNECT)?.apply {
-            isVisible = store.hasServer
+            isVisible = store.hasServer && store.remote
             isEnabled = store.remote && !running
         }
         findPreference<Preference>(THEPORNDB_SETUP)?.apply {
@@ -393,7 +588,10 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         siteOrder.forEach { source ->
             addPreference(MetadataProviderPreference(context, source).apply {
                 setOnPreferenceClickListener {
-                    siteSettings.launch(settingsIntent(context, SettingsSection.MetadataSite).putExtra("site", source.name))
+                    val health = localResults[source]
+                    siteSettings.launch(settingsIntent(context, SettingsSection.MetadataSite)
+                        .putExtra("status", health?.status?.name).putExtra("elapsed", health?.elapsedMillis ?: -1L)
+                        .putExtra("site", source.name).putExtra("sourceOwner", accountOwner))
                     true
                 }
                 key = source.key
@@ -407,7 +605,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                         resetLocalTest()
                         withContext(Dispatchers.IO) { store.setSource(source, enabled) }
                     }
-                    if (enabled && source == DeviceSource.JavBus) {
+                    if (enabled && source == DeviceSource.JavBus && source.trustedBuiltin) {
                         AlertDialog.Builder(requireContext()).setTitle(source.label)
                             .setMessage(R.string.metadata_device_age)
                             .setNegativeButton(R.string.ui_cancel, null)
@@ -432,6 +630,8 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
     }
 
     override fun onDestroyView() {
+        connectionDialog?.dismiss()
+        connectionDialog = null
         drag?.attachToRecyclerView(null)
         drag = null
         resetLocalTest()
@@ -443,21 +643,26 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         if (device) {
             val sources = store.sources
             resetLocalTest()
-            sources.forEach { localResults[it] = LookupStatus.Waiting }
+            sources.forEach { localResults[it] = SourceHealth(LookupStatus.Waiting) }
             localTest = viewLifecycleOwner.lifecycleScope.launch {
                 for (source in sources) {
-                    localResults[source] = LookupStatus.Checking
+                    if (source.test == null) {
+                        localResults[source] = SourceHealth(LookupStatus.Unconfigured)
+                        continue
+                    }
+                    localResults[source] = SourceHealth(LookupStatus.Checking)
                     updateRows()
-                    localResults[source] = checkDeviceSource(source, DeviceSites.read(requireContext()))
+                    localResults[source] = measureDeviceSource(source, DeviceSites.read(requireContext()))
+                    updateRows()
                 }
                 for (source in sources) {
-                    if (localResults[source] == LookupStatus.Verification && isResumed &&
+                    if (localResults[source]?.status == LookupStatus.Verification && isResumed &&
                         requireActivity().verifySite(source) {
                             if (view != null) {
                                 localTest = viewLifecycleOwner.lifecycleScope.launch {
-                                    localResults[source] = LookupStatus.Checking
+                                    localResults[source] = SourceHealth(LookupStatus.Checking)
                                     updateRows()
-                                    localResults[source] = checkDeviceSource(source, DeviceSites.read(requireContext()))
+                                    localResults[source] = measureDeviceSource(source, DeviceSites.read(requireContext()))
                                 }
                                 finishTest(localTest!!)
                             }
@@ -470,21 +675,9 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             resetRemoteTest()
             remoteResult = getString(R.string.lookup_checking)
             remoteTest = viewLifecycleOwner.lifecycleScope.launch {
-                val lines = linkedMapOf<String, String>()
                 val message = try {
-                    val report = MetaTubeClient(server).checkRemoteSources { name, status ->
-                        lines[name] = "$name · ${getString(status.label)}"
-                        remoteResult = lines.values.joinToString("\n")
-                        updateRows()
-                    }
-                    val summary = report.results.entries.groupBy({ it.value }, { it.key }).entries.joinToString("  ") {
-                        getString(it.key.label) + " " + it.value.joinToString("/")
-                    }.ifEmpty { getString(R.string.lookup_missing) }
-                    if (report.untested.isNotEmpty()) {
-                        lines[""] = getString(R.string.lookup_untested, report.untested.size)
-                    }
-                    remoteResult = lines.values.joinToString("\n").ifEmpty { summary }
-                    summary
+                    val status = MetaTubeClient(server).checkRemoteSources(remoteSample(server))
+                    getString(status.label).also { remoteResult = it }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
@@ -601,7 +794,29 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        if (siteOrder.isEmpty()) return
+        if (provider != LibraryMetadataProvider.MetaTube) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SourceCatalog.changes.collect { revision ->
+                    if (displayedCatalog != revision) {
+                        displayedCatalog = revision
+                        if (displayedOwner != accountOwner) {
+                            displayedOwner = accountOwner
+                            resetRemoteTest()
+                            connectionDialog?.dismiss()
+                        }
+                        resetLocalTest()
+                        localGroup?.apply {
+                            removeAll()
+                            addLocalSettings()
+                            applySummaryColors()
+                        }
+                    }
+                    updateRows()
+                }
+            }
+        }
+        if (!sitesPage) return
         drag = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
             override fun isLongPressDragEnabled() = false
             private fun site(holder: RecyclerView.ViewHolder) = holder.itemView.tag as? DeviceSource
@@ -631,7 +846,8 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
 
     private fun saveOrder() {
         val order = siteOrder
-        if (order != store.sourceOrder) {
+        val current = store.sourceOrder
+        if (order != current && order.toSet() == current.toSet()) {
             // SharedPreferences updates in memory synchronously, including for the next queued lookup.
             store.setSourceOrder(order)
         }

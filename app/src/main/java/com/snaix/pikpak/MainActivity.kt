@@ -374,7 +374,7 @@ class MainActivity : MiniPlayerHostActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch {
                     privacy.state.collect { state ->
-                        if (!state.locked) { model.resumeLibraryCache(); openPendingTransfer(); showPendingLink(); showPendingFiles(); openPendingLauncher(); openPendingWidget() }
+                        if (!state.locked) { if (!model.starting) model.loadDrawerAccount(); model.resumeLibraryCache(); openPendingTransfer(); showPendingLink(); showPendingFiles(); openPendingLauncher(); openPendingWidget() }
                     }
                 }
                 model.observe { model.signedIn && !model.starting && model.busy == null }.collect { ready ->
@@ -409,6 +409,7 @@ class MainActivity : MiniPlayerHostActivity() {
         if (!::content.isInitialized) return
         updateMiniBack()
         workspace?.openLibraryChildIfNeeded()
+        if (!appLocked) (application as DroidApplication).activeCloudModel?.personalDataForeground()
         if (!appLocked && !isInPictureInPictureMode) lifecycleScope.launch {
             val release = (application as DroidApplication).appUpdateChecks.automatic() ?: return@launch
             if (!appLocked && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !isFinishing &&
@@ -596,6 +597,7 @@ class MainActivity : MiniPlayerHostActivity() {
     private fun acceptWidget(intent: Intent): Boolean {
         if (intent.action != WorkspaceWidget.ACTION) return false
         widgetRequest++
+        model.cancelOpening()
         pendingWidget = intent
         openPendingWidget()
         return true
@@ -614,14 +616,17 @@ class MainActivity : MiniPlayerHostActivity() {
             !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked && !isFinishing && !isDestroyed
         if (!allowed()) return
         if (viewStage != 2 || access == null) return
-        val fileId = WorkspaceWidget.resolve(this, request, access, locked = false) ?: return
+        fun unavailable() {
+            WorkspaceWidget.refresh(this)
+            model.notice = getString(R.string.launcher_unavailable)
+        }
+        val fileId = WorkspaceWidget.resolve(this, request, access, locked = false) ?: return unavailable()
         val profile = access.stamp?.account ?: return
-        lifecycleScope.launch {
-            val entry = withContext(Dispatchers.IO) {
-                runCatching { WidgetLibrary(application).find(profile, fileId) }.getOrNull()
-            }
-            if (!allowed() || model.busy != null) return@launch
-            if (entry == null) WorkspaceWidget.refresh(this@MainActivity)
+        model.opening({
+            withContext(Dispatchers.IO) { WidgetLibrary(application).find(profile, fileId) }
+        }) { entry ->
+            if (!allowed()) return@opening
+            if (entry == null) unavailable()
             else actions.resumeFromWidget(entry) {
                 allowed() && WorkspaceWidget.resolve(this@MainActivity, request, access, locked = false) == fileId
             }

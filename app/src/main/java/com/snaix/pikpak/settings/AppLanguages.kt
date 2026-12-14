@@ -21,11 +21,29 @@ import java.util.Locale
 internal object AppLanguages {
     @Volatile private lateinit var localizedResources: Resources
 
+    private val selectedTags = kotlinx.coroutines.flow.MutableStateFlow("")
+    val changes: kotlinx.coroutines.flow.StateFlow<String> get() = selectedTags
+    @Volatile private var requested: LocaleListCompat? = null
+
+    fun current(context: Context) = requested ?: LocaleManagerCompat.getApplicationLocales(context)
+
+    fun restore(context: Context, locales: LocaleListCompat) {
+        requested = locales
+        android.os.Handler(context.mainLooper).post {
+            if (requested === locales) {
+                update(context, locales)
+                AppCompatDelegate.setApplicationLocales(locales)
+                requested = null
+            }
+        }
+    }
+
     fun initialize(context: Context) {
-        update(context, LocaleManagerCompat.getApplicationLocales(context))
+        update(context, current(context))
     }
 
     private fun update(context: Context, selected: LocaleListCompat) {
+        selectedTags.value = selected.toLanguageTags()
         val system = LocaleManagerCompat.getSystemLocales(context)
         val tags = listOf(selected, system).flatMap { list ->
             (0 until list.size()).mapNotNull { list[it]?.toLanguageTag() }

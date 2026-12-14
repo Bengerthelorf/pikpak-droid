@@ -38,7 +38,9 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     val candidates = if (activeFile == null) {
         initial.works.sortedBy { it.metadata.usesDefaults }
     } else listOfNotNull(initial.workContaining(activeFile))
-    val works = candidates.filter { it.local == null }
+    val (skipped, works) = candidates.partition {
+        it.local != null || !it.metadata.automatic || skipsMetadata(access.owner, it)
+    }
     val app = getApplication<Application>()
     val privacy = app.appPrivacy
     val privacyEpoch = privacy?.accessEpoch
@@ -55,6 +57,12 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     fun current() = (route == null || location === route) &&
         access == playbackAccess() && language == libraryLanguage() && validEpoch()
 
+    if (queue != null) {
+        fun id(work: LibraryWork) = "match:" + work.media.first().file.id
+        queue.enqueue(skipped.map { id(it) to initial.displayTitle(it) },
+            skipped.filter(initial::isNsfw).mapTo(mutableSetOf(), ::id))
+        for (work in skipped) queue.complete(id(work), LibraryCacheOutcome.Skipped)
+    }
     val canSearchTmdb = tmdbCatalog.hasToken() && works.any { work ->
         LibraryMetadataProvider.Tmdb in work.metadata.searchOrder && work.tmdbQuery() != null
     }
@@ -71,7 +79,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     suspend fun finishBatch(complete: Boolean): Boolean {
         if (route == null && adult && current()) {
             val portraits = ActorPortraits(app, working)
-            working.works.asSequence().mapNotNull(working::nsfwMetadata).forEach(portraits::include)
+            working.works.asSequence().filter { it.metadata.automatic && !skipsMetadata(access.owner, it) }.mapNotNull(working::nsfwMetadata).forEach(portraits::include)
             portraits.refresh(queue, ::current, onProgress)
         }
         return current() && complete
@@ -112,11 +120,17 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     }
 
     val scopeKey = digestKey(language, adult.toString(), token.orEmpty(), metaTube?.endpoint.toString(),
-        metaTube?.token.orEmpty(), thePornDbToken.orEmpty())
+        metaTube?.token.orEmpty(), thePornDbToken.orEmpty(), metaTube?.remote.toString(),
+        *metaTube?.sources.orEmpty().map { site ->
+            digestKey(site.id, metaTube?.sites?.hosts?.get(site).orEmpty(), site.rule.toString())
+        }.toTypedArray())
     fun receipt(kind: String, work: LibraryWork): String? {
         val data = presentation() ?: initial
-        val identity = if (kind == "match") null else data.tmdbIdentity(work)?.key
-            ?: data.metaTubeBinding(work)?.movie?.id
+        val identity = when (kind) {
+            "adult-details" -> data.metaTubeBinding(work)?.movie?.let { it.provider + "/" + it.id }
+            "match" -> null
+            else -> data.tmdbIdentity(work)?.key
+        }
         return resume?.key(scopeKey, kind, work, identity)
     }
     suspend fun remember(key: String?, outcome: LibraryCacheOutcome) {
@@ -131,6 +145,10 @@ internal suspend fun CloudModel.matchLibraryMetadata(
         val receipt = receipt(kind, work)
         receipt?.let { resume?.completed?.get(it) }?.let {
             queue?.complete(key, it)
+            return null
+        }
+        if (receipt != null && resume != null && receipt in resume.recentMisses) {
+            queue?.complete(key, LibraryCacheOutcome.Skipped)
             return null
         }
         queue?.running(key)
@@ -170,7 +188,9 @@ internal suspend fun CloudModel.matchLibraryMetadata(
             }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // A database failure must never be journalled as an empty search.
+            if (resume != null) throw error
             null
         }
     }
@@ -183,7 +203,11 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     }
     val remaining = works.filter { work ->
         val key = taskKey("match", work)
-        val done = keys[key]?.let { resume?.completed?.get(it) }
+        val done = keys[key]?.let { fingerprint ->
+            resume?.completed?.get(fingerprint) ?: LibraryCacheOutcome.Skipped.takeIf {
+                resume != null && fingerprint in resume.recentMisses
+            }
+        }
         if (done != null) {
             queue?.complete(key, done)
             progress.checked(work.media.size, done == LibraryCacheOutcome.Matched)
@@ -206,6 +230,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
                 return null
             }
             var failed = false
+            var queried = false
             for (provider in work.metadata.searchOrder) {
                 if (!current()) return null
                 val alreadyMatched = when (provider) {
@@ -228,6 +253,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
                         val lookup = query to movieFile?.id
                         val key = Triple(access.owner, language, lookup)
                         if (key in libraryTmdbMisses) continue
+                        queried = true
                         val match = tmdbResults.get(lookup) {
                             requests.lookup(provider) {
                                 tmdbClient.match(token, query, language, movieFile?.let { file ->
@@ -251,6 +277,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
                         if (key in libraryMetaTubeMisses) continue
                         val allowed = store { owner -> metaTubeMatches.allowsAutomatic(owner, files, metaTube.endpoint, number) }
                         if (allowed != true) continue
+                        queried = true
                         val match = metaTubeResults.get(lookupKey) {
                             metaTubeConfig.lookupMetaTubeMatch(automaticClients, requests, number, title, ::current).also {
                                 if (!it.failed && it.value == null && current())
@@ -264,6 +291,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
                         val number = work.metaTubeNumber() ?: continue
                         val key = Triple(access.owner, thePornDbEpoch, number)
                         if (key in libraryThePornDbMisses) continue
+                        queried = true
                         val match = thePornDbResults.get(number) {
                             requests.lookup(provider) {
                                 thePornDbClient.match(number).also {
@@ -276,10 +304,13 @@ internal suspend fun CloudModel.matchLibraryMetadata(
                     else -> continue
                 }
                 if (changed) return provider
+                queried = false
             }
             if (failed) {
                 incomplete = true
                 queue?.complete(key, LibraryCacheOutcome.Unavailable)
+            } else if (queried) {
+                queue?.complete(key, LibraryCacheOutcome.NoMatch)
             }
             return null
         }
@@ -360,6 +391,7 @@ internal suspend fun CloudModel.matchLibraryMetadata(
                 when {
                     check is TmdbSeriesCheck.Replace -> LibraryCacheOutcome.Matched
                     failed -> LibraryCacheOutcome.Unavailable
+                    check == null -> LibraryCacheOutcome.NoDetails
                     else -> LibraryCacheOutcome.Checked
                 }
             }) {
@@ -400,24 +432,22 @@ internal suspend fun CloudModel.matchLibraryMetadata(
         }
         planTasks("adult-details", adultDetails.map { it.first })
         coroutineScope {
-            val details = LibraryMetadataMemo<Pair<String, String>, MetaTubeMatch?>(this)
+            val details = LibraryMetadataMemo<Pair<String, String>, LibraryLookup<MetaTubeMatch>>(this)
             adultDetails.metadataResults(metaTubeParallelism, ::current) { (work, match) ->
-                detailTask("adult-details", work, { changed: Boolean ->
-                    if (changed) LibraryCacheOutcome.DetailsUpdated else LibraryCacheOutcome.Unavailable
-                }) {
-                    val refreshed = details.get(match.movie.provider to match.movie.id) {
-                        requests.read(LibraryMetadataProvider.MetaTube) {
-                            metaTubeClient.details(match.movie)
-                        }
-                    } ?: return@detailTask false
+                detailTask("adult-details", work, { it }) {
+                    val result = details.get(match.movie.provider to match.movie.id) {
+                        requests.lookup(LibraryMetadataProvider.MetaTube) { metaTubeClient.details(match.movie) }
+                    }
+                    val refreshed = result.value ?: return@detailTask result.emptyDetails()
                     val files = work.media.map { it.file.id }
-                    store { owner ->
+                    val saved = store { owner ->
                         metaTubeMatches.refresh(owner, files, metaTube.endpoint, match, refreshed, metaTubeEpoch)
-                    } == true
+                    }
+                    if (saved == true) LibraryCacheOutcome.DetailsUpdated else LibraryCacheOutcome.Checked
                 }
             }.collect { changed ->
                 progress.detailChecked()
-                if (changed == true && current()) {
+                if (changed == LibraryCacheOutcome.DetailsUpdated && current()) {
                     recordLibraryMatch()
                     unpublished++
                     if (shouldPublish()) publish()
@@ -433,17 +463,15 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     progress.publishDetails(series.size + adultDetails.size + pending.size)
     planTasks("tmdb-details", pending.map { it.first })
     pending.metadataResults(TMDB_LIBRARY_LOOKUPS, ::current) { (work, identity) ->
-        detailTask("tmdb-details", work, { changed: Boolean ->
-            if (changed) LibraryCacheOutcome.DetailsUpdated else LibraryCacheOutcome.Unavailable
-        }) {
-            val localized = requests.read(LibraryMetadataProvider.Tmdb) {
-                tmdbClient.details(token, identity, language)
-            } ?: return@detailTask false
-            store { owner -> tmdbCatalog.refresh(owner, language, localized, tmdbEpoch) } == true
+        detailTask("tmdb-details", work, { it }) {
+            val result = requests.lookup(LibraryMetadataProvider.Tmdb) { tmdbClient.details(token, identity, language) }
+            val localized = result.value ?: return@detailTask result.emptyDetails()
+            val saved = store { owner -> tmdbCatalog.refresh(owner, language, localized, tmdbEpoch) }
+            if (saved == true) LibraryCacheOutcome.DetailsUpdated else LibraryCacheOutcome.Checked
         }
     }.collect { changed ->
         progress.detailChecked()
-        if (changed == true && current()) {
+        if (changed == LibraryCacheOutcome.DetailsUpdated && current()) {
             unpublished++
             if (shouldPublish()) publish()
         }
@@ -452,6 +480,9 @@ internal suspend fun CloudModel.matchLibraryMetadata(
     progress.publishDetails()
     return finishBatch(!incomplete)
 }
+
+internal fun LibraryLookup<*>.emptyDetails() =
+    if (failed) LibraryCacheOutcome.Unavailable else LibraryCacheOutcome.NoDetails
 
 private suspend fun <T> metadataCredential(read: () -> T?): T? = try {
     withContext(Dispatchers.IO) { read() }

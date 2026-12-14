@@ -1,4 +1,5 @@
 <resources>
+    <string name="library_scan_detail">%1$s · %2$s</string>
     <string name="library_scan_files">正在扫描影视库</string>
     <string name="library_scan_metadata">正在匹配影视资料</string>
     <string name="library_scan_details">正在补充影视详情</string>

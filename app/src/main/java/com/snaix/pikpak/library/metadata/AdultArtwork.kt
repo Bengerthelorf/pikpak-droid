@@ -178,6 +178,7 @@ internal class AdultPosterView(context: Context, private val scope: CoroutineSco
             failedAt?.let { SystemClock.elapsedRealtime() - it < 30_000L } == true) return
         val epoch = context.appPrivacy?.accessEpoch
         request = scope.launch {
+            com.snaix.pikpak.library.ui.deferFlingArtwork(this@AdultPosterView)
             val bitmap = try {
                 AdultArtwork.load(context, poster)
             } catch (cancel: CancellationException) {

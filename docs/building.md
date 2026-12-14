@@ -14,7 +14,7 @@
 
 ## 弹幕配置
 
-默认编入弹幕模块。传入 `-PDANMAKU_ENABLED=false` 可在构建时完整排除该模块。搜索和弹幕响应按账号、服务和请求内容缓存 6 小时，合计最多 32 MiB。
+所有构建都包含弹幕。可在播放器中开启或关闭显示。搜索和弹幕响应按账号、服务和请求内容缓存 6 小时，合计最多 32 MiB。
 
 发布者在构建时提供弹弹play 应用凭据。CI 可设置 `DANDANPLAY_APP_ID` 和 `DANDANPLAY_APP_SECRET`。本地构建也可在 Gradle 用户目录的 `pikpak-droid/dandanplay.json` 中保存 `appId` 和 `appSecret` 两个字段。环境变量优先。凭据应保存在源码库之外，打包后仍可从 APK 提取。播放器优先使用包内凭据，缺少时兼容旧开发版的单机配置。自行构建且未配置凭据时，可使用 XML 和兼容服务。[开发者中心](https://dev.dandanplay.com/) · [官方接入文档](https://doc.dandanplay.com/open/)
 

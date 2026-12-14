@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_settings">影视资料来源</string>
-    <string name="metadata_settings_summary">设置目录匹配顺序和资料源连接</string>
     <string name="metadata_tmdb">TMDB</string>
     <string name="metadata_tmdb_language">TMDB 请求语言</string>
     <string name="metadata_tmdb_automatic_summary">为电影和剧集获取海报及简介。</string>
@@ -58,14 +57,14 @@
     <string name="metadata_device_jav321">按番号或发行编号查询。</string>
     <string name="metadata_local_section">本机</string>
     <string name="metadata_remote_section">服务器</string>
-    <string name="metadata_common_section">通用</string>
+    <string name="metadata_common_section">一般</string>
     <string name="metadata_remote">远程查询</string>
     <string name="metadata_both">本机与远程查询</string>
     <string name="metadata_remote_fallback">本机未匹配到同号作品时再查询服务器。手动搜索会同时列出两边的结果。</string>
     <string name="lookup_waiting">等待测试</string>
     <string name="lookup_checking">正在测试查询…</string>
     <string name="lookup_available">可用</string>
-    <string name="lookup_missing">未找到样本</string>
+    <string name="lookup_missing">样本未命中 · 无法判定</string>
     <string name="lookup_absent">未接入</string>
     <string name="lookup_verification">网站要求验证</string>
     <string name="lookup_denied">拒绝访问</string>
@@ -78,12 +77,11 @@
     <string name="site_address">网站地址</string>
     <string name="site_reset">恢复默认地址</string>
     <string name="site_verify">打开网站验证</string>
-    <string name="site_help">在网页完成验证后重新测试。重新测试将允许使用该站的浏览器会话。无需登录。</string>
+    <string name="site_help">重试将使用该站的浏览器会话。</string>
     <string name="site_forget">停止使用网页验证凭据</string>
     <string name="site_retry">重新测试</string>
     <string name="site_invalid">请填写独立的 HTTPS 站点地址。</string>
     <string name="site_prompt">自动打开网站验证</string>
-    <string name="site_prompt_help">需要验证时只提示一次。查询成功后，若再次需要验证才会重新提示。后台配对不会弹窗。</string>
+    <string name="site_prompt_help">仅在前台提示</string>
     <string name="metadata_parallel_sites">并行查询</string>
-    <string name="metadata_parallel_sites_hint">各站按设定的并行路数分头查询不同影片，未匹配时换站。关闭后按列表顺序查询。</string>
 </resources>

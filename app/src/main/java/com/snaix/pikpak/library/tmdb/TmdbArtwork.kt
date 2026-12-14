@@ -173,6 +173,8 @@ internal class TmdbPosterView(context: Context, private val scope: CoroutineScop
         }
         if (drawable == null) onLoadStarted?.invoke()
         request = scope.launch {
+            if (zoom == null && !topAlignedPortrait && TmdbArtwork.cached(expected.first()) == null)
+                com.snaix.pikpak.library.ui.deferFlingArtwork(this@TmdbPosterView)
             for (poster in expected) {
                 val full = if (zoom != null) try {
                     TmdbArtwork.original(context, poster)

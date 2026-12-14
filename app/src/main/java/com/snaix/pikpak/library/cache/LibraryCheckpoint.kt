@@ -33,8 +33,24 @@ internal class LibraryCheckpoint(private val db: LibraryDatabase, private val ow
     fun record(run: Run, key: String, outcome: LibraryCacheOutcome) {
         if (outcome == LibraryCacheOutcome.Unavailable) return
         rows.edit {
-            if (pending() == run) putText("done", key, outcome.name)
+            if (pending() == run) {
+                putText("done", key, outcome.name)
+                if (outcome == LibraryCacheOutcome.NoMatch || outcome == LibraryCacheOutcome.NoDetails)
+                    putText("miss", key, System.currentTimeMillis().toString())
+                else if (outcome != LibraryCacheOutcome.Skipped) remove("miss", key)
+            }
         }
+    }
+
+    // A completed negative lookup is different from a failed request. Only fingerprints
+    // survive the run. Source, policy or file changes naturally produce a new key.
+    fun recentMisses(now: Long = System.currentTimeMillis()): Set<String> = rows.edit {
+        val valid = mutableSetOf<String>()
+        for ((key, time) in texts("miss")) {
+            val age = now - (time.toLongOrNull() ?: 0L)
+            if (age in 0 until MISS_TTL) valid.add(key) else remove("miss", key)
+        }
+        valid
     }
 
     fun finish(run: Run) = rows.edit {
@@ -45,10 +61,13 @@ internal class LibraryCheckpoint(private val db: LibraryDatabase, private val ow
     }
 }
 
+private const val MISS_TTL = 7L * 86_400_000
+
 internal class LibraryResume(
     val journal: LibraryCheckpoint,
     val run: LibraryCheckpoint.Run,
     val completed: Map<String, LibraryCacheOutcome>,
+    val recentMisses: Set<String> = emptySet(),
 ) {
     fun key(scope: String, kind: String, work: LibraryWork, identity: String? = null): String =
         digestKey(scope, kind, identity.orEmpty(), work.metadata.json().toString(), work.title,

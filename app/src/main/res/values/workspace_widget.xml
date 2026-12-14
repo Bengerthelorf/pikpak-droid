@@ -36,12 +36,13 @@
         <item name="android:visibility">gone</item>
     </style>
 
-    <style name="WorkspaceWidgetEntryArtwork">
+    <style name="WorkspaceWidgetEntryArtwork" parent="WorkspaceWidgetEntryArtworkBase" />
+
+    <style name="WorkspaceWidgetEntryArtworkBase">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">match_parent</item>
         <item name="android:layout_weight">0.8</item>
         <item name="android:background">@drawable/widget_thumbnail_background</item>
-        <item name="android:clipToOutline">true</item>
         <item name="android:importantForAccessibility">no</item>
         <item name="android:scaleType">centerCrop</item>
     </style>

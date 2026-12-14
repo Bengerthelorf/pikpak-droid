@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "jav321",
+  "name": "JAV321",
+  "baseUrl": "https://www.jav321.com",
+  "test": {"query": "SSNI-776", "expectedNumber": "SSNI-776", "fallback": {"query": "T28-557", "expectedNumber": "T28-557"}},
+  "priority": 20,
+  "skuPadding": 5,
+  "search": {
+    "mode": "redirect",
+    "when": "numberOrEmpty",
+    "path": "/search",
+    "form": {"sn": "{query}"},
+    "redirectPrefix": "/video/"
+  },
+  "details": {
+    "format": "html",
+    "path": "/video/{id}",
+    "context": {"select": ".panel-info b", "textEquals": "品番", "parents": 1},
+    "fields": {
+      "number": {"select": ".panel-info b:containsOwn(品番)", "read": "nextText", "afterColon": true},
+      "title": {"select": ".panel-info h3", "read": "ownText"},
+      "cover": {"select": ".panel-info .col-md-3 img", "attr": "src", "as": "url"},
+      "summary": {"select": ".panel-info .panel-body > .row > .col-md-12", "read": "ownText"},
+      "release": {"select": ".panel-info b:containsOwn(配信開始日)", "read": "nextText", "afterColon": true},
+      "duration": {"select": ".panel-info b:containsOwn(収録時間)", "read": "nextText", "afterColon": true},
+      "studio": {"fromContext": true, "select": "a[href^=/company/]"},
+      "cast": {"fromContext": true, "select": "a[href^=/star/]"},
+      "genres": {"fromContext": true, "select": "a[href^=/genre/]"}
+    },
+    "portraits": {
+      "items": "a[href^=/star/]:has(img[src])",
+      "key": {"attr": "href"},
+      "url": {"select": "img", "attr": "src", "as": "url"},
+      "namesByKey": {
+        "fromContext": true,
+        "items": "a[href^=/star/]",
+        "key": {"attr": "href"},
+        "name": {}
+      }
+    }
+  },
+  "artwork": {
+    "cover": {
+      "hosts": ["pics.dmm.co.jp", "pics.dmm.com"],
+      "upgradeHttp": true,
+      "crop": "front",
+      "preferSuffix": {"from": "ps.jpg", "to": "pl.jpg"}
+    },
+    "portrait": {"hosts": ["pics.dmm.co.jp", "pics.dmm.com"], "paths": ["/mono/actjpgs/*"], "upgradeHttp": true}
+  }
+}

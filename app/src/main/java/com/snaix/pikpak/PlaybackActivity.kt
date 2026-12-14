@@ -637,6 +637,63 @@ class PlaybackActivity : PrivacyActivity() {
         }
     }
 
+    private var nextTimer: Job? = null
+    private var prepareNext: Job? = null
+    private var prefetched: EpisodeMedia? = null
+    private var prefetchedAt = 0L
+    private var nextMessage: com.google.android.material.snackbar.Snackbar? = null
+    private var skipAutoOnce = false
+
+    private fun clearNext(stopTimer: Boolean = true) {
+        if (stopTimer) nextTimer?.cancel()
+        nextMessage?.dismiss()
+        nextMessage = null
+        prepareNext?.cancel()
+        prepareNext = null
+        WatchLookups.discard(prefetched?.start?.lookupTicket)
+        prefetched = null
+    }
+
+    private fun watchEnd() {
+        nextTimer?.cancel()
+        val from = episodeGeneration.value
+        nextTimer = lifecycleScope.launch {
+            while (player.isPlaying && from == episodeGeneration.value && !skipAutoOnce) {
+                val linked = queueSession?.takeIf(::isQueueOwner) ?: break
+                val queue = videoQueue
+                val next = queue?.videos?.getOrNull(queue.currentIndex + 1)
+                val remaining = (player.duration - player.currentPosition) / player.playbackParameters.speed
+                if (queue?.autoplay == true && next != null && player.duration > 0 &&
+                    remaining in 0f..15000f && playbackLoop.range == null && !repeatingAtEnd()) {
+                    if (prepareNext == null) {
+                        prepareNext = lifecycleScope.launch {
+                            try {
+                                val episode = linked.resolve(next)
+                                if (from == episodeGeneration.value && isQueueOwner(linked) &&
+                                    videoQueue?.id == queue.id && videoQueue?.autoplay == true && !skipAutoOnce) {
+                                    prefetched = episode
+                                    prefetchedAt = SystemClock.elapsedRealtime()
+                                } else WatchLookups.discard(episode?.start?.lookupTicket)
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { /* Resolve normally at the transition. */ }
+                        }
+                    }
+                    if (remaining <= 5000 && !compactVideo && !privateMode && !controlsLocked &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        val text = getString(R.string.next_countdown, (remaining / 1000).toInt() + 1, next.title)
+                        val bar = nextMessage ?: com.google.android.material.snackbar.Snackbar.make(
+                            playerRoot, text, com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE
+                        ).setAction(R.string.ui_cancel) {
+                            if (from == episodeGeneration.value) { skipAutoOnce = true; clearNext() }
+                        }.also { nextMessage = it; it.show() }
+                        bar.setText(text)
+                    } else { nextMessage?.dismiss(); nextMessage = null }
+                } else if (prepareNext != null) clearNext(stopTimer = false)
+                delay(if (remaining in 0f..16000f) 400L else 3000L)
+            }
+        }
+    }
+
     private fun changeEpisode(direction: Int, selectedId: String? = null, fromEnd: Boolean = false) {
         val linked = queueSession?.takeIf(::isQueueOwner) ?: return
         val selected = videoQueue ?: return
@@ -649,13 +706,25 @@ class PlaybackActivity : PrivacyActivity() {
         switchingEpisode = true
         episodeJob = lifecycleScope.launch {
             var skipped = 0
+            var progress: com.google.android.material.snackbar.Snackbar? = null
+            val pending = launch {
+                delay(450)
+                if (isQueueOwner(linked) && !compactVideo && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                    progress = com.google.android.material.snackbar.Snackbar.make(playerRoot, R.string.next_prepare,
+                        com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE)
+                        .setAction(R.string.ui_cancel) { episodeJob?.cancel() }.also { it.show() }
+            }
             try {
                 // Dispatching the next media source from a Media3 end callback is reentrant.
                 yield()
                 for (entry in candidates) {
                     if (from != episodeGeneration.value || !isQueueOwner(linked) ||
                         fromEnd && videoQueue?.autoplay != true) return@launch
-                    val next = linked.resolve(entry)
+                    val ready = prefetched?.takeIf { it.video.id == entry.id &&
+                        SystemClock.elapsedRealtime() - prefetchedAt < 30_000 }
+                    if (ready != null) prefetched = null
+                    clearNext()
+                    val next = ready ?: linked.resolve(entry)
                     if (from != episodeGeneration.value || !isQueueOwner(linked) || videoQueue?.id != selected.id ||
                         fromEnd && videoQueue?.autoplay != true) {
                         WatchLookups.discard(next?.start?.lookupTicket)
@@ -676,9 +745,19 @@ class PlaybackActivity : PrivacyActivity() {
                 throw cancel
             } catch (error: Exception) {
                 if (from == episodeGeneration.value && isQueueOwner(linked)) {
-                    Toast.makeText(this@PlaybackActivity, error.message ?: getString(R.string.queue_no_available), Toast.LENGTH_LONG).show()
+                    val message = error.message ?: getString(R.string.queue_no_available)
+                    if (!compactVideo && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        com.google.android.material.snackbar.Snackbar.make(playerRoot, message,
+                            com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+                            .setAction(R.string.ui_retry) {
+                                if (from == episodeGeneration.value && isQueueOwner(linked))
+                                    changeEpisode(direction, selectedId)
+                            }.show()
+                    } else Toast.makeText(this@PlaybackActivity, message, Toast.LENGTH_LONG).show()
                 }
             } finally {
+                pending.cancel()
+                progress?.dismiss()
                 switchingEpisode = false
                 if (fromEnd && from == episodeGeneration.value && player.playbackState == Player.STATE_ENDED) {
                     retireBackgroundAtEnd()
@@ -695,6 +774,8 @@ class PlaybackActivity : PrivacyActivity() {
             if (queue.id != queueId || queue.videos.none { it.id == next.video.id }) queue
             else queue.playing(next.video, next.start.position)
         }?.takeIf { it.current == next.video.id } ?: return false
+        skipAutoOnce = false
+        clearNext()
         episodeGeneration.changed()
         playbackLoop.stop()
         localVideoTools.cancel()
@@ -785,6 +866,11 @@ class PlaybackActivity : PrivacyActivity() {
             .setNegativeButton(R.string.queue_title) { _, _ -> showQueue() }.show()
     }
 
+    private val showBuffering = Runnable {
+        if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady)
+            view?.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+    }
+
     private fun installSourceListener(revision: Int, episode: Long) {
         val listener = object : Player.Listener {
             fun active(): Boolean = revision == sourceRevision && episode == episodeGeneration.value && !isFinishing
@@ -821,6 +907,10 @@ class PlaybackActivity : PrivacyActivity() {
                 }
                 if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
                         Player.EVENT_IS_PLAYING_CHANGED)) {
+                    playbackHandler.removeCallbacks(showBuffering)
+                    if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady)
+                        playbackHandler.postDelayed(showBuffering, 350)
+                    else view?.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     networkMetrics.buffering(revision, player.playbackState, player.playWhenReady)
                     updateDownloadPriority()
                 }
@@ -832,6 +922,8 @@ class PlaybackActivity : PrivacyActivity() {
                 oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
             ) {
                 if (!active() || reason != Player.DISCONTINUITY_REASON_SEEK) return
+                clearNext()
+                if (player.isPlaying) watchEnd()
                 networkMetrics.seek(revision)
                 val markSeek = playbackLoop.userSeek(newPosition.positionMs)
                 if (markSeek && automaticSeek != newPosition.positionMs) {
@@ -863,7 +955,7 @@ class PlaybackActivity : PrivacyActivity() {
                     savePosition()
                     if (episodeGeneration.acceptEnd(episode)) {
                         val queue = videoQueue
-                        if (queue?.autoplay == true && queue.currentIndex < queue.videos.lastIndex &&
+                        if (!skipAutoOnce && queue?.autoplay == true && queue.currentIndex < queue.videos.lastIndex &&
                             queueSession?.let(::isQueueOwner) == true) {
                             changeEpisode(1, fromEnd = true)
                         } else retireBackgroundAtEnd()
@@ -931,6 +1023,11 @@ class PlaybackActivity : PrivacyActivity() {
                 if (!active()) return
                 watchTimer?.cancel()
                 scheduleEpisodeSkipping(isPlaying)
+                if (isPlaying) watchEnd() else {
+                    nextTimer?.cancel()
+                    nextMessage?.dismiss()
+                    nextMessage = null
+                }
                 if (isPlaying) hasPlayed = true
                 if (isPlaying && (watchSession != null || olderCoreScope != null || videoQueue != null || offlinePlayback)) {
                     watchTimer = lifecycleScope.launch {
@@ -1157,6 +1254,7 @@ class PlaybackActivity : PrivacyActivity() {
 
     override fun onResume() {
         super.onResume()
+        videoLayer?.foreground(!compactVideo)
         window.decorView.post { applySavedRouting() }
         exitingPip = false
         enteringPip = false
@@ -1189,6 +1287,9 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     override fun onPause() {
+        nextMessage?.dismiss()
+        nextMessage = null
+        videoLayer?.foreground(false)
         cancelSeekPreview()
         gestures?.cancelInteraction()
         if (InAppPlayback.mini.value !== this) pullMotion?.reset(true)
@@ -1286,6 +1387,8 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     override fun onDestroy() {
+        clearNext()
+        playbackHandler.removeCallbacks(showBuffering)
         playbackLoop.stop()
         localVideoTools.cancel()
         progressEndpoint?.revoke()
@@ -1355,6 +1458,7 @@ class PlaybackActivity : PrivacyActivity() {
         enteringPip = false
         exitingPip = !isInPictureInPictureMode && inPip && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         inPip = isInPictureInPictureMode
+        videoLayer?.foreground(!compactVideo && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         if (!inPip && !isFinishing && ::playerRoot.isInitialized) {
             toggleFullscreen(fullScreenMode, fullscreenOrientation)
         }
@@ -1397,6 +1501,7 @@ class PlaybackActivity : PrivacyActivity() {
         localVideoTools.cancel()
         sourceListener?.let(player::removeListener)
         watchTimer?.cancel()
+        clearNext()
         val revision = ++sourceRevision
         adaptiveQuality.reset()
         playbackHandler.removeCallbacks(sampleVideoQuality)
@@ -1414,6 +1519,8 @@ class PlaybackActivity : PrivacyActivity() {
         if (source != null && source != next) { routeOnNewSource = true; skipSavedRoute = false }
         source = next
         playerError = null
+        // Retain the image only across a reload of the same video.
+        view?.setKeepContentOnPlayerReset(!audio && player.currentMediaItem?.mediaId == mediaId)
         val item = MediaItem.Builder()
             .setMediaId(mediaId)
             .setTag(revision)
@@ -1735,7 +1842,7 @@ class PlaybackActivity : PrivacyActivity() {
                     if (it.choice == SubtitleChoice.Cloud) it.selecting(SubtitleChoice.Automatic) else it
                 }
             else subtitleMemory.read(owner, id)
-        } ?: SubtitleOptions()
+        } ?: subtitleMemory.defaults()
         subtitleDelayMs = subtitleOptions.delayMs
     }
 
@@ -2003,6 +2110,7 @@ class PlaybackActivity : PrivacyActivity() {
                 controllerAutoShow = false
                 useController = false
             }
+            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             player = this@PlaybackActivity.player
             controllerShowTimeoutMs = if (audio) 0 else VIDEO_CONTROLS_TIMEOUT_MS
             if (!audio) setFullscreenButtonClickListener { enabled ->
@@ -2028,17 +2136,16 @@ class PlaybackActivity : PrivacyActivity() {
         applyCaptionAppearance(playerSurface)
         videoOutput(playerSurface)
         if (!audio) {
-            videoLayer = createVideoLayer(this, playerSurface, mediaName, mediaId, playbackAccount, offlinePlayback) { launching ->
+            val layer = createVideoLayer(this, playerSurface, mediaName, mediaId, playbackAccount, offlinePlayback) { launching ->
                 launchingAnotherScreen = launching
                 updatePipParams()
             }
+            videoLayer = layer
             secondSubtitle = SecondSubtitleOverlay(player, { subtitleOptions }) { top, bottom ->
-                videoLayer?.reserveCaptions(top, bottom)
+                layer.reserveCaptions(top, bottom)
             }.also { it.attach(playerSurface) }
-            videoLayer?.let { layer ->
-                val controls = playerSurface.findViewById<LinearLayout>(R.id.playback_secondary_controls)
-                controls.addView(layer.createControl(controls), 0)
-            }
+            val controls = playerSurface.findViewById<LinearLayout>(R.id.playback_secondary_controls)
+            controls.addView(layer.createControl(controls), 0)
             val motion = FullVideoPull(playerRoot, playerSurface, player, { miniCorner }) { frameHandoff.capture(playerSurface) }
             pullMotion = motion
             gestures = PlaybackGestures(playerSurface, motion::pull, {
@@ -2054,7 +2161,7 @@ class PlaybackActivity : PrivacyActivity() {
         updateDurationVisibility()
         playerRoot.addView(playerSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (!audio) {
-            diagnostics = PlaybackDiagnostics(mediaContext, player, ::diagnosticsProcessingStatus).also { panel ->
+            diagnostics = PlaybackDiagnostics(mediaContext, player, { diagnosticsProcessingStatus() + (videoLayer?.drawingRate()?.let { "\n" + getString(R.string.overlay_fps, it) } ?: "") }).also { panel ->
                 playerRoot.addView(panel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
             }
         }
@@ -2071,7 +2178,9 @@ class PlaybackActivity : PrivacyActivity() {
                 preview.showWhen(position != null)
                 if (position != null) {
                     cancelStepSeek()
-                    val clock = elapsedPlaybackTime(position)
+                    val delta = position - player.currentPosition
+                    val sign = if (delta < 0) "−" else "+"
+                    val clock = elapsedPlaybackTime(position) + "  " + sign + elapsedPlaybackTime(kotlin.math.abs(delta))
                     preview.text = if (factor == 1) clock else getString(R.string.gesture_scrub_precision, clock, factor)
                 }
             }
@@ -2213,6 +2322,7 @@ class PlaybackActivity : PrivacyActivity() {
         val owner = verifiedPlaybackOwner()
         val file = mediaId.takeIf(String::isNotEmpty)?.let { CloudFile(it, mediaName, false, parentId = parent) }
         episodeWork = if (owner != null && file != null) {
+            playbackMarks.recognizeCloudFile(owner, file.id)
             val confirmed = runCatching { ScreenBindings(applicationContext).read(owner)[file.id] }.getOrNull()
             playbackWork(file, confirmed)
         } else null
@@ -2278,6 +2388,8 @@ class PlaybackActivity : PrivacyActivity() {
             return
         }
         val current = episodeGeneration.value
+        val stored = episodeSkips.read(owner, work)
+        if (stored != skipRules) applyEpisodeSkipRules(stored)
         showSkipEditor(skipRules,
             stillCurrent = { current == episodeGeneration.value && owner == verifiedPlaybackOwner() && ownsPlaybackData() },
             skipOnce = { skipState.cancel() },

@@ -1,0 +1,36 @@
+<resources>
+    <string name="test_sample">測試樣本</string>
+    <string name="test_unset">未設定測試樣本</string>
+    <string name="test_connected">已連線 · 未測試查詢</string>
+    <string name="test_connection_only">僅測試連線</string>
+    <string name="test_query">搜尋詞</string>
+    <string name="test_expected">預期番號（預設同搜尋詞）</string>
+    <string name="test_backup">備用搜尋詞（選填）</string>
+    <string name="test_backup_expected">備用預期番號</string>
+    <string name="test_invalid">請檢查輸入</string>
+    <string name="test_default">還原預設</string>
+    <string name="test_clear">清除</string>
+    <string name="test_lookup">測試查詢</string>
+    <string name="test_enabled">測試已啟用的來源</string>
+    <string name="library_metadata_deferred">影視庫已更新 · %1$d 項資料暫時無法取得</string>
+    <string name="match_none">未配對</string>
+    <string name="details_none">暫無詳情</string>
+    <string name="match_skipped">已略過</string>
+    <string name="match_skip">略過自動配對</string>
+    <string name="match_resume">恢復自動配對</string>
+    <string name="match_retry">重新檢查未配對的內容</string>
+    <string name="settings_general">一般</string>
+    <string name="settings_media">媒體</string>
+    <string name="settings_data">資料與儲存</string>
+    <string name="settings_nav">首頁與導覽</string>
+    <string name="nav_hint">啟動頁、側欄</string>
+    <string name="system_group">系統整合</string>
+    <string name="system_hint">主畫面小工具、檔案選擇器</string>
+    <string name="settings_sync">同步</string>
+    <string name="sync_hint">應用程式設定、個人資料與來源</string>
+    <string name="lib_hint">顯示、配對、資料來源</string>
+    <string name="widget_add">加入「繼續觀看」小工具</string>
+    <string name="search_none">找不到符合的設定</string>
+    <string name="archive_names">檔案備註/資料夾封面/影視庫目錄/手動整理/分類/TMDB 配對/TMDB 海報/MetaTube 配對/收藏/播放標記/略過時段/彈幕配對/彈幕偏移/資料來源開關/外觀/影視庫設定/自動配對/影片/字幕/彈幕/快取/定時備份/語言/服務連線</string>
+    <string name="rule_details">規則詳情</string>
+</resources>

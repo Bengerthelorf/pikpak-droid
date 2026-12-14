@@ -15,10 +15,9 @@ import android.util.LruCache
 import com.snaix.pikpak.R
 import com.snaix.pikpak.account.AccountSession
 import com.snaix.pikpak.account.AccountSessions
+import com.snaix.pikpak.cloud.CloudError
 import com.snaix.pikpak.cloud.CloudFile
 import com.snaix.pikpak.cloud.FileCategory
-import com.snaix.pikpak.cloud.Folder
-import com.snaix.pikpak.cloud.stringOrNull
 import com.snaix.pikpak.settings.APPEARANCE_PREVIEW_CACHE
 import com.snaix.pikpak.settings.appString
 import com.snaix.pikpak.settings.appearancePreferences
@@ -144,12 +143,6 @@ internal class PreviewDiskCache private constructor(
     }
 }
 
-internal data class FolderCoverItem(
-    val id: String,
-    val parentId: String? = null,
-    val parentPath: List<String>? = null,
-)
-
 internal class FolderCovers(
     private val context: Context,
     private val previews: CloudPreviews,
@@ -158,7 +151,7 @@ internal class FolderCovers(
     private val captureAccount: (() -> AccountSession?)? = null,
     private val listChildren: suspend (String) -> List<CloudFile>,
 ) {
-    private val prefs = context.getSharedPreferences("folder_covers", Context.MODE_PRIVATE)
+    private val selections = FolderCoverSelections(context)
     private val memory = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
@@ -167,33 +160,11 @@ internal class FolderCovers(
     private var cacheRevision = 0L
     private var memoryGeneration = disk.generation
 
-    fun selection(folder: CloudFile): List<FolderCoverItem> {
-        val key = preferenceKey(folder) ?: return emptyList()
-        val value = prefs.getString(key, null) ?: return emptyList()
-        return runCatching {
-            val entries = JSONArray(value)
-            (0 until entries.length()).mapNotNull { index ->
-                when (val entry = entries.opt(index)) {
-                    is String -> FolderCoverItem(entry)
-                    is JSONObject -> entry.stringOrNull("id")?.let { id ->
-                        val parent = entry.stringOrNull("parent")
-                        val path = entry.optJSONArray("path")?.let { array ->
-                            (0 until array.length()).mapNotNull { array.opt(it) as? String }
-                        }?.takeIf { parent != null && it.lastOrNull() == parent }
-                        FolderCoverItem(id, parent, path)
-                    }
-                    else -> null
-                }
-            }.filter { it.id.isNotBlank() }.distinctBy(FolderCoverItem::id).take(LIMIT)
-        }.getOrDefault(emptyList())
-    }
+    fun selection(folder: CloudFile): List<FolderCoverItem> =
+        accountScope()?.let { selections.selection(it, folder.id) }.orEmpty()
 
     fun setSelection(folder: CloudFile, selected: List<FolderCoverItem>) {
-        val key = preferenceKey(folder) ?: return
-        val edit = prefs.edit()
-        if (selected.isEmpty()) edit.remove(key)
-        else edit.putString(key, encodeSelection(selected.distinctBy(FolderCoverItem::id).take(LIMIT), includePaths = true).toString())
-        edit.apply()
+        accountScope()?.let { selections.set(it, folder.id, selected) }
     }
 
     fun clearMemory() = synchronized(memory) {
@@ -215,11 +186,9 @@ internal class FolderCovers(
             folder.id, folder.modified, folder.created, items)
     }
 
-    private fun encodeSelection(selection: List<FolderCoverItem>, includePaths: Boolean = false): JSONArray = JSONArray(selection.map { item ->
+    private fun encodeSelection(selection: List<FolderCoverItem>): JSONArray = JSONArray(selection.map { item ->
         item.parentId?.let { parent ->
-            JSONObject().put("id", item.id).put("parent", parent).apply {
-                if (includePaths) item.parentPath?.let { put("path", JSONArray(it)) }
-            }
+            JSONObject().put("id", item.id).put("parent", parent)
         } ?: item.id
     })
 
@@ -265,7 +234,14 @@ internal class FolderCovers(
                     val listings = mutableMapOf<String, List<CloudFile>>()
                     suspend fun entries(parentId: String) = listings.getOrPut(parentId) { candidates(parentId) }
                     val manual = request.selection.mapNotNull { item ->
-                        entries(item.parentId ?: request.folder.id).firstOrNull { it.id == item.id }
+                        val parent = item.parentId ?: request.folder.id
+                        val files = try {
+                            entries(parent)
+                        } catch (error: CloudError) {
+                            if (parent == request.folder.id || error.code in setOf("auth", "owner_changed", "cancelled")) throw error
+                            emptyList()
+                        }
+                        files.firstOrNull { it.id == item.id }
                     }
                     val picked = manual.ifEmpty {
                         entries(request.folder.id).filter { it.folder || it.thumbnail != null }.sortedBy(CloudFile::folder).take(LIMIT)
@@ -279,7 +255,7 @@ internal class FolderCovers(
                     if (visible.isEmpty() && picked.isNotEmpty()) return@withContext null
                     val cover = withContext(Dispatchers.Default) { coverBitmap(context, visible) }
                     // Partial results stay visible, but a future load may recover the missing preview.
-                    if (visible.size == picked.size && visible.none(CoverLayer::retryable)) {
+                    if (manual.size == request.selection.size && visible.size == picked.size && visible.none(CoverLayer::retryable)) {
                         withContext(Dispatchers.IO) {
                             diskMutations.withLock<Unit> {
                                 if (remember(request, revision, cover) && owner != null && visible.isNotEmpty()) {
@@ -332,8 +308,6 @@ internal class FolderCovers(
         }
         return CoverLayer(null, folder = true, retryable = retryable)
     }
-
-    private fun preferenceKey(folder: CloudFile): String? = accountScope()?.let { digestKey(it, folder.id) }
 
     companion object {
         const val LIMIT = 3

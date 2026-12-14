@@ -23,7 +23,7 @@
     <string name="tmdb_token_invalid">請輸入有效的讀取存取權杖</string>
     <string name="tmdb_test">測試 TMDB 連線</string>
     <string name="tmdb_clear">清除 TMDB 連線和資料</string>
-    <string name="tmdb_clear_summary">從本機移除權杖、TMDB 配對及圖片。影視庫檔案和手動修改仍可使用。</string>
+    <string name="tmdb_clear_summary">從本機移除權杖、自動配對和 TMDB 快取。手動配對、選定的圖片和影視庫修改會保留。</string>
     <string name="tmdb_connected">TMDB 連線成功</string>
     <string name="tmdb_cleared">已清除 TMDB 資料</string>
     <string name="tmdb_configured">已在本機儲存權杖</string>

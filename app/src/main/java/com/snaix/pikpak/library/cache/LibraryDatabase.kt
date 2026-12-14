@@ -65,6 +65,10 @@ internal class LibraryDatabase private constructor(context: Context, path: File)
         return rows
     }
 
+    fun owners(domain: String, section: String): List<String> = readableDatabase.rawQuery(
+        "SELECT DISTINCT owner FROM records WHERE domain=? AND section=?", arrayOf(domain, section),
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
     @Synchronized fun clear(domain: String, owner: String?, keep: Set<String> = emptySet()) {
         val args = mutableListOf(domain)
         val where = buildString {

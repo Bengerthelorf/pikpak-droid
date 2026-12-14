@@ -122,7 +122,9 @@ internal data class SubtitleOptions(
 internal class SubtitleMemory(private val context: Context) {
     private fun name(owner: String) = "playback-subtitles-${digestKey(owner)}"
     private fun prefs(owner: String) = context.getSharedPreferences(name(owner), Context.MODE_PRIVATE)
-    fun read(owner: String, media: String): SubtitleOptions = readOrNull(owner, media) ?: SubtitleOptions()
+    fun defaults(): SubtitleOptions = readOrNull("device-defaults", "style") ?: SubtitleOptions()
+    fun saveDefaults(options: SubtitleOptions) = write("device-defaults", "style", options)
+    fun read(owner: String, media: String): SubtitleOptions = readOrNull(owner, media) ?: defaults()
     fun readOrNull(owner: String, media: String): SubtitleOptions? = prefs(owner).getString(digestKey(media), null)
         ?.let { runCatching { SubtitleOptions.from(JSONObject(it)) }.getOrNull() }
 

@@ -125,6 +125,12 @@ internal class DriveListingCache(context: Context) {
         return if (valid) files else null
     }
 
+    fun visitCachedFolderIds(owner: String, parent: String, favorites: Boolean = false, visit: (String) -> Unit) {
+        readRows(snapshot(owner, parent, favorites), touch = false) { row, _ ->
+            if (row.optString("kind").endsWith("folder", ignoreCase = true)) visit(row.getString("id"))
+        }
+    }
+
     fun searchDirectory(owner: String, parent: String, term: String, checkpoint: () -> Unit): CachedSearchDirectory? {
         if (owner.isBlank()) return null
         checkpoint()

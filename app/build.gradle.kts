@@ -8,8 +8,6 @@ providers.environmentVariable("PIKPAK_APP_BUILD_DIR").orNull?.let {
     layout.buildDirectory.set(file(it))
 }
 
-val danmakuEnabled = providers.gradleProperty("DANMAKU_ENABLED").orElse("true").get().toBooleanStrict()
-val overlaySources = if (danmakuEnabled) "danmaku" else "noDanmaku"
 val shrinkRelease = providers.gradleProperty("pikpakShrinkRelease").orElse("true").get().toBooleanStrict()
 val tmdbReadToken = providers.environmentVariable("TMDB_API_READ_TOKEN").orNull.orEmpty().trim()
 require(tmdbReadToken.isEmpty() || Regex("[A-Za-z0-9._~+/=-]{32,4096}").matches(tmdbReadToken)) {
@@ -39,15 +37,13 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
-        versionName = "0.1.13"
+        versionCode = 48
+        versionName = "0.1.14"
         ndk.abiFilters += "arm64-v8a"
-        if (danmakuEnabled) {
-            val (appId, secret) = danDanPlayCredentials()
-            require(appId.isEmpty() == secret.isEmpty()) { "Provide both DanDanPlay application credentials together" }
-            resValue("string", "danmaku_app_id", appId)
-            resValue("string", "danmaku_app_secret", secret)
-        }
+        val (appId, secret) = danDanPlayCredentials()
+        require(appId.isEmpty() == secret.isEmpty()) { "Provide both DanDanPlay application credentials together" }
+        resValue("string", "danmaku_app_id", appId)
+        resValue("string", "danmaku_app_secret", secret)
         resValue("string", "tmdb_app_read_token", tmdbReadToken)
     }
 
@@ -62,11 +58,6 @@ android {
         isMinifyEnabled = shrinkRelease
         isShrinkResources = shrinkRelease
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-    }
-
-    sourceSets.getByName("main") {
-        kotlin.srcDir("src/$overlaySources/java")
-        if (danmakuEnabled) res.srcDir("src/danmaku/res")
     }
 
     buildFeatures.resValues = true

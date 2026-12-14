@@ -10,20 +10,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 
-// Fixed public samples keep library filenames out of diagnostics. A missing sample
+// Use only explicit test inputs, never library filenames. A missing sample
 // is inconclusive. A successful lookup must return matching metadata, not just HTTP 200.
 internal enum class LookupStatus(val label: Int) {
+    Unconfigured(R.string.test_unset), Connected(R.string.test_connected),
     Waiting(R.string.lookup_waiting), Checking(R.string.lookup_checking),
     Available(R.string.lookup_available), Missing(R.string.lookup_missing),
     Absent(R.string.lookup_absent), Verification(R.string.lookup_verification),
     Region(R.string.lookup_region), Denied(R.string.lookup_denied), Limited(R.string.lookup_limited),
     Timeout(R.string.lookup_timeout), Network(R.string.lookup_network),
-    Certificate(R.string.metadata_metatube_tls_error), Failed(R.string.lookup_failed)
+    Certificate(R.string.metadata_metatube_tls_error), Parse(R.string.rule_parse), Failed(R.string.lookup_failed)
 }
 
 internal fun lookupFailure(error: Exception): LookupStatus = when (error) {
     is SocketTimeoutException -> LookupStatus.Timeout
-    is UnknownHostException -> LookupStatus.Network
+    is UnknownHostException, is java.net.ConnectException -> LookupStatus.Network
+    is org.json.JSONException, is IllegalStateException, is IllegalArgumentException -> LookupStatus.Parse
     is SSLException -> LookupStatus.Certificate
     is MetaTubeFailure -> when {
         error.region -> LookupStatus.Region
@@ -44,51 +46,41 @@ private suspend fun probe(block: suspend () -> Boolean): LookupStatus = try {
     lookupFailure(error)
 }
 
-internal suspend fun checkDeviceSource(source: DeviceSource, sites: DeviceSites = DeviceSites()): LookupStatus = probe {
-    runInterruptible(Dispatchers.IO) {
-        val client = DeviceMovieSources(setOf(source), sites)
-        val code = "T28-557"
-        val hit = client.search(code, manual = false).firstOrNull { sameMetaTubeNumber(it.number, code) }
-        hit != null && client.details(hit).let { sameMetaTubeNumber(it.number, code) && it.title.isNotBlank() }
-    }
+internal suspend fun testSamples(sample: SourceTest?, check: suspend (SourceTest) -> Boolean): LookupStatus {
+    if (sample == null) return LookupStatus.Unconfigured
+    val first = probe { check(sample) }
+    return if (first == LookupStatus.Missing && sample.fallback != null) probe { check(sample.fallback) } else first
 }
 
-internal data class RemoteChecks(val results: Map<String, LookupStatus>, val untested: Set<String>)
-
-internal suspend fun MetaTubeClient.checkRemoteSources(
-    progress: (String, LookupStatus) -> Unit
-): RemoteChecks {
-    val providers = serverProviders()
-    // These providers index this sample. Other registered catalogues can use
-    // unrelated numbering schemes and must not be marked down for missing it.
-    val sample = "SSNI-776"
-    val results = linkedMapOf<String, LookupStatus>()
-    fun report(name: String, status: LookupStatus) {
-        results[name] = status
-        progress(name, status)
-    }
-    suspend fun verify(name: String, candidates: suspend () -> List<MetaTubeCandidate>) {
-        report(name, LookupStatus.Checking)
-        report(name, probe {
-            val hit = candidates().firstOrNull { it.provider.equals(name, true) && sameMetaTubeNumber(it.number, sample) }
-            hit != null && details(hit).title.isNotBlank()
-        })
-    }
-    if (providers == null) {
-        // Older reverse proxies only expose combined search.
-        val hits = remoteCandidates(sample)
-        for (name in hits.map { it.provider }.distinct()) verify(name) { hits }
-        return RemoteChecks(results, emptySet())
-    }
-    val remaining = providers.toMutableSet()
-    for (name in DeviceSource.entries.map { it.label } + "FANZA") {
-        val actual = providers.firstOrNull { it.equals(name, true) }
-        if (actual == null) {
-            if (name != "FANZA") report(name, LookupStatus.Absent)
-            continue
+internal suspend fun checkDeviceSource(source: DeviceSource, sites: DeviceSites = DeviceSites()): LookupStatus =
+    testSamples(source.test) { sample ->
+        runInterruptible(Dispatchers.IO) {
+            val client = DeviceMovieSources(setOf(source), sites)
+            val expected = requireNotNull(metaTubeNumber(sample.expectedNumber))
+            val hit = client.search(sample.query, manual = false).firstOrNull { sameMetaTubeNumber(it.number, expected) }
+            hit != null && client.details(hit).let { sameMetaTubeNumber(it.number, expected) && it.title.isNotBlank() }
         }
-        remaining.remove(actual)
-        verify(actual) { remoteCandidates(sample, actual) }
     }
-    return RemoteChecks(results, remaining)
+
+// The remote server owns its provider set. Without an explicit sample, only check the API.
+internal suspend fun MetaTubeClient.checkRemoteSources(test: SourceTest?): LookupStatus {
+    serverProviders()
+    if (test == null) return LookupStatus.Connected
+    return testSamples(test) { sample ->
+        val expected = requireNotNull(metaTubeNumber(sample.expectedNumber))
+        val matches = remoteCandidates(sample.query).filter { sameMetaTubeNumber(it.number, expected) }
+        var failure: Exception? = null
+        for (hit in matches) {
+            try {
+                val match = details(hit)
+                if (sameMetaTubeNumber(match.number, expected) && match.title.isNotBlank()) return@testSamples true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (lookupFailure(error) != LookupStatus.Missing) failure = error
+            }
+        }
+        failure?.let { throw it }
+        false
+    }
 }

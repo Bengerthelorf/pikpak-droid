@@ -170,13 +170,6 @@
                     <View style="@style/Widget.PikPak.AboutDivider" />
 
                     <androidx.appcompat.widget.AppCompatButton
-                        android:id="@+id/about_design"
-                        style="@style/Widget.PikPak.AboutLink"
-                        android:text="@string/about_design_title" />
-
-                    <View style="@style/Widget.PikPak.AboutDivider" />
-
-                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/about_github"
                         style="@style/Widget.PikPak.AboutLink"
                         android:text="@string/about_github_repository" />

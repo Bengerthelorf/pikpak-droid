@@ -5,11 +5,11 @@
     <string name="settings_library_display_category">Media library display</string>
     <string name="settings_widget_pin_hint">Add Continue Watching from your home screen’s widget picker.</string>
     <string name="settings_storage_backup_category">Storage and backup</string>
-    <string name="settings_display">Display and language</string>
-    <string name="settings_display_summary">Theme, app language, thumbnails and drawer</string>
+    <string name="settings_display">Appearance and language</string>
+    <string name="settings_display_summary">Theme, language and thumbnails</string>
     <string name="settings_playback">Player</string>
-    <string name="settings_playback_summary">Video enhancement, frame interpolation and danmaku</string>
-    <string name="settings_cache">Cache</string>
+    <string name="settings_playback_summary">Video, subtitles and danmaku</string>
+    <string name="settings_cache">Cache and cleanup</string>
     <string name="settings_cache_summary">Directory, image and media library caches</string>
     <string name="settings_cleanup">Clear local data</string>
     <string name="settings_cleanup_summary">Remove local caches or a saved password</string>
@@ -19,14 +19,12 @@
     <string name="settings_index_clearing">Clearing the drive search index…</string>
     <string name="settings_forget_password_question">Forget the saved password?</string>
     <string name="settings_forget_password_confirm">Forget</string>
-    <string name="about_design_title">Interface design</string>
     <string name="about_tmdb_attribution" translatable="false">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
-    <string name="about_design_description">PikPak-Droid follows One UI for navigation, dialogs and controls. Accent colors follow the app theme, including the glass artwork and drive activity chart on this page.\n\nSettings are grouped by task. Actions that clear local data describe their effect and ask for confirmation.</string>
     <string name="workspace_settings_title">Settings</string>
     <string name="workspace_settings_back">Back</string>
     <string name="workspace_settings_appearance">Appearance</string>
     <string name="workspace_settings_thumbnails">File thumbnails</string>
-    <string name="workspace_settings_thumbnails_description">Show thumbnails in Drive and Tasks and folder covers in icon view</string>
+    <string name="workspace_settings_thumbnails_description">Include folder covers</string>
     <string name="workspace_settings_folder_stats">Calculate folder statistics</string>
     <string name="workspace_settings_folder_stats_description">Save folder sizes and the last change within each folder. Show saved statistics when you return.</string>
     <string name="workspace_settings_preview_cache">Cache thumbnails and folder covers</string>
@@ -83,6 +81,7 @@
     <string name="app_update_category">About and updates</string>
     <string name="app_update_check">Check for updates</string>
     <string name="app_update_checking">Checking for updates…</string>
+    <string name="app_update_new_version">New version available · %1$s</string>
     <string name="app_update_current">Up to date %1$s</string>
     <string name="app_update_latest">Latest GitHub release · %1$s</string>
     <string name="app_update_check_failed">Couldn’t check GitHub. Try again.</string>
@@ -98,7 +97,7 @@
     <string name="app_update_install_failed">Couldn’t open Android’s installer. Try again.</string>
     <string name="app_update_view_release">View release</string>
     <string name="app_update_auto_check">Automatically check for updates</string>
-    <string name="app_update_auto_check_summary">Check for a new PikPak-Droid release when you open the app, at most once every 24 hours.</string>
+    <string name="app_update_auto_check_summary">Once a day at launch</string>
     <string name="app_language_title">App language</string>
     <string name="workspace_settings_startup_page">Start page</string>
     <string name="app_language_system">System default</string>

@@ -6,7 +6,7 @@
     <string name="upload_share_choose_target">Choose destination</string>
     <string name="upload_share_confirm">Queue upload</string>
     <string name="backup_title">Scheduled backup</string>
-    <string name="backup_settings_summary">Back up a selected device folder to your drive</string>
+    <string name="backup_settings_summary">Back up device folders to your drive</string>
     <string name="backup_enabled">Enable scheduled backup</string>
     <string name="backup_enable_confirm">Enable backup</string>
     <string name="backup_enable_details">Automatically upload files directly in %1$s to %2$s. Subfolders are skipped.</string>

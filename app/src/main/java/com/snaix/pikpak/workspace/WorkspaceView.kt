@@ -160,6 +160,17 @@ internal class WorkspaceView(
     private val drawer: DrawerNavigationView = root.findViewById(R.id.workspace_drawer)
     private val drawerGroups = DrawerGroups(activity, root, drawer, model)
     private val drawerAccount = DrawerAccountPanel(activity, root, model)
+    private val corner = com.snaix.pikpak.library.ui.CornerStatusBadge(activity).apply {
+        visibility = View.GONE
+        (workspaceContent.parent as FrameLayout).addView(this,
+            FrameLayout.LayoutParams(activity.dp(32), activity.dp(32), Gravity.TOP or Gravity.END).apply {
+                topMargin = activity.dp(8)
+                marginEnd = activity.dp(16)
+            })
+    }
+    private val cancelPlayback = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = model.cancelOpening()
+    }
     private val progress: TextView = root.findViewById<TextView>(R.id.workspace_busy).apply {
         background = activity.themedCardBackground()
     }
@@ -395,7 +406,7 @@ internal class WorkspaceView(
         model.location, model.visibleEntries,
         model.records, model.drawerAccount.takeIf { model.page == Page.Account }, model.selected, model.query,
         model.loading, model.loadError, model.busy, model.showThumbnails, model.listingPresentation, model.coverRevision,
-        startupPage = model.startupPage,
+        startupPage = model.startupPage, opening = model.openingPlayback, checking = model.checkingSession,
         scanTotal = model.entries.count { it.folderStats != null },
         scanPending = model.entries.count { it.folderStats == FolderStats.Pending },
         syncingFolderIndex = model.syncingFolderIndex, hasDriveListing = model.hasDriveListing,
@@ -441,6 +452,11 @@ internal class WorkspaceView(
         latestScreen = data
         val scan = data.libraryScanProgress
         val previousScan = previousData?.libraryScanProgress
+        if (previousData != null && data.location.page == Page.Library &&
+            previousData.copy(busy = data.busy, opening = data.opening, checking = data.checking) == data) {
+            renderWorkspaceProgress(data)
+            return
+        }
         if (previousData != null && scan != null && previousScan?.phase == scan.phase && scan != previousScan &&
             previousData.copy(libraryScanProgress = scan) == data) {
             renderWorkspaceProgress(data)
@@ -519,6 +535,8 @@ internal class WorkspaceView(
             // Drive search must close through the route callback on both gestures and button presses.
             routeBack.remove()
             activity.onBackPressedDispatcher.addCallback(activity, routeBack)
+            cancelPlayback.remove()
+            activity.onBackPressedDispatcher.addCallback(activity, cancelPlayback)
         } else if (root.isExpandable != expandableToolbar) {
             root.isExpandable = expandableToolbar
             if (expandableToolbar) root.setExpanded(true, false)
@@ -642,7 +660,12 @@ internal class WorkspaceView(
         libraryScanOverlay.showWhen(scan != null)
         libraryScanStatus.bind(scan)
         val busy = data.busy
-        progress.showWhen(scan == null && busy != null && data.localTransfers.none { it.status == TransferStatus.Running })
+        cancelPlayback.isEnabled = data.opening
+        val inLibrary = page == Page.Library
+        corner.contentDescription = if (data.opening) busy else activity.getString(R.string.session_restoring)
+        corner.showWhen(inLibrary && (data.opening || data.checking))
+        progress.showWhen(if (data.opening) !inLibrary else
+            scan == null && busy != null && data.localTransfers.none { it.status == TransferStatus.Running })
         if (progress.text != busy.orEmpty()) progress.text = busy.orEmpty()
         refresh.isRefreshing = refresh.isEnabled && scan == null && !drivePage && data.loading
         if (scan != null) {
@@ -1057,6 +1080,7 @@ internal class WorkspaceView(
         activity.lifecycle.removeObserver(backLifecycle)
         root.viewTreeObserver.removeOnPreDrawListener(backOwnershipObserver)
         routeBack.remove()
+        cancelPlayback.remove()
         root.setDrawerStateListener(null)
         backPreviews.evictAll()
         retainedListings.evictAll()
@@ -1381,6 +1405,7 @@ private data class ScreenData(
     val presentation: DrivePresentation,
     val coverRevision: Int,
     val startupPage: Page,
+    val opening: Boolean, val checking: Boolean,
     val scanTotal: Int,
     val scanPending: Int,
     val syncingFolderIndex: Boolean,

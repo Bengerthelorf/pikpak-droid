@@ -53,15 +53,17 @@ internal class LibraryCacheDetailsSheet : SemBottomSheetDialogFragment(R.layout.
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        val main = activity as? MainActivity
+        val main = requireActivity()
+        val model = (main as? MainActivity)?.model ?: (main.application as com.snaix.pikpak.DroidApplication).cloudModel
         val owner = arguments?.getString(OWNER)
-        if (main == null || owner == null || main.model.driveActivityOwner() != owner) {
+        if (owner == null || model.driveActivityOwner() != owner) {
             dismissAllowingStateLoss()
             return
         }
+        if (!model.libraryCacheQueue.value.running) selected = LibraryCacheItemState.Completed
         val value = savedInstanceState?.getInt(SELECTED, selected.ordinal) ?: selected.ordinal
         selected = states.getOrNull(value) ?: LibraryCacheItemState.Running
-        val model = main.model
+
         val context = view.context
         val sheet = dialog as BottomSheetDialog
         configureBounds(view, sheet)
@@ -113,7 +115,7 @@ internal class LibraryCacheDetailsSheet : SemBottomSheetDialogFragment(R.layout.
             Display(
                 owner = model.driveActivityOwner(),
                 progress = model.libraryScanProgress,
-                revealSensitive = model.libraryNsfwExpanded || model.location.libraryBrowse.isNsfwBrowse,
+                revealSensitive = main is MainActivity && (model.libraryNsfwExpanded || model.location.libraryBrowse.isNsfwBrowse),
             )
         }
         viewLifecycleOwner.lifecycleScope.launch {
@@ -267,6 +269,9 @@ private val LibraryCacheOutcome.detailsLabel get() = when (this) {
     LibraryCacheOutcome.Cached -> R.string.library_cache_details_cached
     LibraryCacheOutcome.Matched -> R.string.library_cache_details_matched
     LibraryCacheOutcome.DetailsUpdated -> R.string.library_cache_details_details_updated
+    LibraryCacheOutcome.NoMatch -> R.string.match_none
+    LibraryCacheOutcome.NoDetails -> R.string.details_none
+    LibraryCacheOutcome.Skipped -> R.string.match_skipped
     LibraryCacheOutcome.Checked -> R.string.library_cache_details_checked
     LibraryCacheOutcome.Unavailable -> R.string.library_cache_details_unavailable
 }

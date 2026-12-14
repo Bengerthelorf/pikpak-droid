@@ -1,0 +1,36 @@
+<resources>
+    <string name="test_sample">Test sample</string>
+    <string name="test_unset">No sample configured</string>
+    <string name="test_connected">Connected · Lookup not tested</string>
+    <string name="test_connection_only">Connection only</string>
+    <string name="test_query">Search query</string>
+    <string name="test_expected">Expected number (defaults to query)</string>
+    <string name="test_backup">Backup query (optional)</string>
+    <string name="test_backup_expected">Expected backup number</string>
+    <string name="test_invalid">Check this value</string>
+    <string name="test_default">Reset</string>
+    <string name="test_clear">Clear</string>
+    <string name="test_lookup">Test lookup</string>
+    <string name="test_enabled">Test enabled sources</string>
+    <string name="library_metadata_deferred">Library updated · %1$d metadata requests unavailable</string>
+    <string name="match_none">No match</string>
+    <string name="details_none">No details available</string>
+    <string name="match_skipped">Skipped</string>
+    <string name="match_skip">Skip automatic matching</string>
+    <string name="match_resume">Resume automatic matching</string>
+    <string name="match_retry">Recheck unmatched items</string>
+    <string name="settings_general">General</string>
+    <string name="settings_media">Media</string>
+    <string name="settings_data">Data and storage</string>
+    <string name="settings_nav">Home and navigation</string>
+    <string name="nav_hint">Start page and sidebar</string>
+    <string name="system_group">System integration</string>
+    <string name="system_hint">Widgets and file picker</string>
+    <string name="settings_sync">Sync</string>
+    <string name="sync_hint">Settings, data and sources</string>
+    <string name="lib_hint">Display, matching and sources</string>
+    <string name="widget_add">Add Continue Watching widget</string>
+    <string name="search_none">No matching settings</string>
+    <string name="archive_names">File notes/Folder covers/Library folders/Manual edits/Categories/TMDB matches/TMDB artwork/MetaTube matches/Collections/Playback marks/Skip times/Danmaku matches/Danmaku timing/Metadata switches/Appearance/Library settings/Automatic matching/Video/Subtitles/Danmaku/Cache/Scheduled backup/Language/Service connections</string>
+    <string name="rule_details">Rule details</string>
+</resources>

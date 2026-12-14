@@ -1,0 +1,37 @@
+<resources>
+    <string name="overlay_fps">彈幕繪製 · %1$d fps</string>
+    <string name="sync_options">同步設定</string>
+    <string name="auto_personal">自動同步</string>
+    <string name="sync_scope">同步範圍</string>
+    <string name="sync_scope_titles">檔案備註與封面|影視庫與配對|播放與彈幕|應用程式設定|MetaTube 來源與規則|服務位址與權杖</string>
+    <string name="sync_archive">衝突與歷史版本</string>
+    <string name="sync_last">上次同步 · %1$s</string>
+    <string name="sync_problem">部分資料未同步，點按重試</string>
+    <string name="archive_empty">暫無歷史版本</string>
+    <string name="archive_conflict">衝突副本</string>
+    <string name="archive_restore">還原並同步</string>
+    <string name="archive_prompt">還原 %1$s 的既有記錄並同步至目前帳號？相同項目將被覆寫，其他項目保留。</string>
+    <string name="preferences_search">搜尋設定</string>
+    <string name="search_video">補幀 · 銳化 · 影片處理</string>
+    <string name="search_source">自訂來源</string>
+    <string name="rule_export">匯出 JSON</string>
+    <string name="rule_share">分享 JSON</string>
+    <string name="rule_reset">還原內建規則</string>
+    <string name="rule_reset_confirm">將目前帳號的 %1$s 還原為隨附規則？</string>
+    <string name="rule_replace">取代 %1$s？變更欄位為 %2$s</string>
+    <string name="rule_info">格式版本 %1$d · %2$s</string>
+    <string name="rule_parse">無法解析網站回傳的資料</string>
+    <string name="watch_restart">從頭播放</string>
+    <string name="watch_hide">從本機繼續觀看移除</string>
+    <string name="watch_done_here">在本機標記為已看完</string>
+    <string name="next_countdown">%1$d 秒後播放 · %2$s</string>
+    <string name="next_prepare">正在準備下一集…</string>
+    <string name="matching_comments">正在配對彈幕…</string>
+    <string name="sync_review">確認本機設定</string>
+    <string name="sync_count">已選 %1$d / %2$d 項</string>
+    <string name="sync_on">開啟</string>
+    <string name="sync_off">關閉</string>
+    <string name="sync_grant">還原後需在定時備份中重新選擇本機資料夾並開啟備份。</string>
+    <string name="sync_keep">保留本機</string>
+    <string name="sync_apply">使用備份</string>
+</resources>

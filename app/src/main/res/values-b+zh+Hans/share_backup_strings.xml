@@ -6,7 +6,7 @@
     <string name="upload_share_choose_target">选择目标目录</string>
     <string name="upload_share_confirm">加入上传队列</string>
     <string name="backup_title">定时备份</string>
-    <string name="backup_settings_summary">将选定的设备目录备份到网盘</string>
+    <string name="backup_settings_summary">备份设备目录到云端硬盘</string>
     <string name="backup_enabled">启用定时备份</string>
     <string name="backup_enable_confirm">启用备份</string>
     <string name="backup_enable_details">自动将 %1$s 目录下的文件上传到 %2$s，跳过子目录。</string>

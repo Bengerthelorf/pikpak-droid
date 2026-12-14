@@ -1,0 +1,37 @@
+<resources>
+    <string name="overlay_fps">Danmaku drawing · %1$d fps</string>
+    <string name="sync_options">Sync</string>
+    <string name="auto_personal">Sync automatically</string>
+    <string name="sync_scope">Data to sync</string>
+    <string name="sync_scope_titles">Drive notes and covers|Library and matches|Playback and danmaku|App settings|MetaTube sources and rules|Service addresses and tokens</string>
+    <string name="sync_archive">Conflicts and version history</string>
+    <string name="sync_last">Last synced · %1$s</string>
+    <string name="sync_problem">Some changes have not synced. Tap to retry.</string>
+    <string name="archive_empty">No saved versions</string>
+    <string name="archive_conflict">Conflict</string>
+    <string name="archive_restore">Restore and sync</string>
+    <string name="archive_prompt">Restore saved entries in %1$s and sync them to this account? Matching entries will be replaced. Other entries will be kept.</string>
+    <string name="preferences_search">Search settings</string>
+    <string name="search_video">Frame interpolation · Sharpening · Video</string>
+    <string name="search_source">Custom sources</string>
+    <string name="rule_export">Export JSON</string>
+    <string name="rule_share">Share JSON</string>
+    <string name="rule_reset">Restore built-in rule</string>
+    <string name="rule_reset_confirm">Restore the bundled rule for %1$s on this account?</string>
+    <string name="rule_replace">Replace %1$s? Changed fields: %2$s</string>
+    <string name="rule_info">Schema %1$d · %2$s</string>
+    <string name="rule_parse">Could not parse the response</string>
+    <string name="watch_restart">Play from start</string>
+    <string name="watch_hide">Hide from Continue Watching on this device</string>
+    <string name="watch_done_here">Mark watched on this device</string>
+    <string name="next_countdown">Next in %1$d s · %2$s</string>
+    <string name="next_prepare">Preparing next episode…</string>
+    <string name="matching_comments">Matching danmaku…</string>
+    <string name="sync_review">Review device settings</string>
+    <string name="sync_count">%1$d of %2$d selected</string>
+    <string name="sync_on">On</string>
+    <string name="sync_off">Off</string>
+    <string name="sync_grant">Select the local folder again in Scheduled backup to grant access and resume uploads.</string>
+    <string name="sync_keep">Keep local</string>
+    <string name="sync_apply">Use backup</string>
+</resources>

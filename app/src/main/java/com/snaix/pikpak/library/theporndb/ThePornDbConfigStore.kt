@@ -26,7 +26,8 @@ internal class ThePornDbConfigStore(context: Context) {
     private val alias = "${context.packageName}.theporndb.${digestKey(directory.absolutePath)}"
 
     val configured get() = file.baseFile.isFile
-    val active get() = configured && settings.getBoolean(ENABLED, true)
+    val enabled get() = settings.getBoolean(ENABLED, true)
+    val active get() = configured && enabled
 
     fun setEnabled(enabled: Boolean): Unit = synchronized(lock) {
         if (settings.getBoolean(ENABLED, true) != enabled) {

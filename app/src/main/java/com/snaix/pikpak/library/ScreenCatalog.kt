@@ -8,6 +8,13 @@ import com.snaix.pikpak.cloud.objects
 import com.snaix.pikpak.cloud.stringOrNull
 import com.snaix.pikpak.drive.preview.digestKey
 import com.snaix.pikpak.library.cache.LibraryDatabase
+import com.snaix.pikpak.library.tmdb.TmdbCatalog
+import com.snaix.pikpak.sync.PersonalChanges
+import com.snaix.pikpak.sync.PersonalSection
+import com.snaix.pikpak.sync.libraryRecordSection
+import com.snaix.pikpak.sync.personalLibraryFileId
+import com.snaix.pikpak.sync.personalTmdbKey
+import com.snaix.pikpak.sync.sameRecord
 import com.snaix.pikpak.workspace.*
 import java.io.File
 import java.io.FileNotFoundException
@@ -68,7 +75,7 @@ internal class ScreenCatalog(files: List<CloudFile>, overrides: Map<String, Scre
     }
 }
 
-internal class ScreenBindings(context: Context) {
+internal class ScreenBindings(private val context: Context) {
     private val directory = File(context.noBackupFilesDir, "screen-bindings")
 
     private fun file(owner: String) = AtomicFile(File(directory, "${digestKey("screen-bindings", owner)}.json"))
@@ -102,14 +109,38 @@ internal class ScreenBindings(context: Context) {
             value.optJSONObject("local")?.let(LocalDescription::read), value.optJSONObject("previous")?.let(::decode))
     }
 
+    fun personalSections(owner: String): List<PersonalSection> = listOf(
+        libraryRecordSection("screen-bindings", lock, { rows(owner) }, "manual", validate = { id, value ->
+            require(personalLibraryFileId.matches(id))
+            // A local description stores the prior manual edit so Reset can restore it.
+            require(value.optJSONObject("previous")?.has("previous") != true)
+            val binding = decode(value)
+            fun valid(item: ScreenBinding): Boolean {
+                val partition = item.partition
+                val cloudId = partition.substringAfter(':', "")
+                return partition.substringBefore(':') in setOf("file", "directory", "local") &&
+                    (cloudId.matches(personalLibraryFileId) || partition == "directory:") &&
+                    item.title.isNotBlank() && (item.year == null || item.year in 1800..2200) &&
+                    listOfNotNull(item.part.season, item.part.episode, item.part.lastEpisode).all { it in 0..999 }
+            }
+            require(valid(binding) && binding.previous?.let(::valid) != false && sameRecord(encode(binding), value))
+        }, project = { encode(decode(it)) }, afterApply = { TmdbCatalog(context).removeAutomatic(owner, it) }),
+        libraryRecordSection("categories", lock, { rows(owner) }, "category", validate = { id, value ->
+            require(personalTmdbKey.matches(id) && value.length() == 1 &&
+                LibraryCategory.valueOf(value.getString("value")) in LibraryCategory.publicShelves)
+        }),
+    )
+
     fun categories(owner: String) = synchronized(lock) {
         rows(owner).cached("category") { LibraryCategory.valueOf(it.getString("value")) }
     }
 
     fun setCategory(owner: String, identity: String, category: LibraryCategory?) = synchronized(lock) {
         require(category == null || category in LibraryCategory.publicShelves)
+        if (categories(owner)[identity] == category) return@synchronized
         if (category == null) rows(owner).remove("category", identity)
         else rows(owner).put("category", identity, JSONObject().put("value", category.name))
+        PersonalChanges.notify(owner, "media-library/categories")
     }
 
     fun read(owner: String): Map<String,ScreenBinding> = synchronized(lock) {
@@ -119,6 +150,7 @@ internal class ScreenBindings(context: Context) {
     fun update(owner: String, edits: Map<String, ScreenChange>): Boolean = synchronized(lock) {
         val existing = read(owner)
         if (edits.any { (id,edit) -> existing[id] != edit.expected }) return@synchronized false
+        if (edits.none { (id, edit) -> existing[id] != edit.binding }) return@synchronized true
         rows(owner).edit {
             for ((id,edit) in edits) {
                 val binding = edit.binding
@@ -127,6 +159,7 @@ internal class ScreenBindings(context: Context) {
                 else put("manual",id,encode(binding))
             }
         }
+        PersonalChanges.notify(owner, "media-library/screen-bindings")
         true
     }
 

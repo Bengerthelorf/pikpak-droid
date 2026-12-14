@@ -104,9 +104,33 @@ internal class WatchHistory(context: Context) {
             true
         }
 
+    // Device-only shelf decisions expire on the next progress update.
+    fun dismiss(owner: String, record: WatchRecord, finished: Boolean) {
+        val key = "@shelf:$owner"
+        val choices = runCatching { JSONObject(cache.getString(key, "{}")!!) }.getOrDefault(JSONObject())
+        choices.put(record.fileId, JSONObject().put("at", System.currentTimeMillis())
+            .put("position", record.positionMs).put("finished", finished))
+        cache.edit().putString(key, choices.toString()).apply()
+    }
+
+    fun shelf(owner: String, evidence: Pair<Map<String, WatchRecord>, Set<String>>): Pair<Map<String, WatchRecord>, Set<String>> {
+        val raw = cache.getString("@shelf:$owner", null) ?: return evidence
+        val choices = runCatching { JSONObject(raw) }.getOrNull() ?: return evidence
+        val records = evidence.first.toMutableMap()
+        val finished = evidence.second.toMutableSet()
+        for (id in choices.keys()) {
+            val choice = choices.optJSONObject(id) ?: continue
+            val record = records[id] ?: continue
+            val time = runCatching { java.time.Instant.parse(record.updatedAt).toEpochMilli() }.getOrNull()
+            if (time != null && time > choice.optLong("at") || record.positionMs != choice.optLong("position")) continue
+            if (choice.optBoolean("finished")) finished += id else records.remove(id)
+        }
+        return records to finished
+    }
+
     fun forget(coreOwner: String?, scope: String) {
         synchronized(cache) {
-            val edit = cache.edit().remove(deviceKey(scope))
+            val edit = cache.edit().remove(deviceKey(scope)).remove("@shelf:$scope")
             if (coreOwner != null) edit.remove(coreOwner)
             edit.apply()
         }

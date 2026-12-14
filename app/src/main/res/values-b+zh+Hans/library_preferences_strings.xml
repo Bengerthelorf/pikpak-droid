@@ -1,0 +1,36 @@
+<resources>
+    <string name="test_sample">测试样本</string>
+    <string name="test_unset">未配置测试样本</string>
+    <string name="test_connected">已连接 · 未测试查询</string>
+    <string name="test_connection_only">仅测试连接</string>
+    <string name="test_query">搜索词</string>
+    <string name="test_expected">预期番号（默认同搜索词）</string>
+    <string name="test_backup">备用搜索词（可选）</string>
+    <string name="test_backup_expected">备用预期番号</string>
+    <string name="test_invalid">请检查输入</string>
+    <string name="test_default">恢复默认</string>
+    <string name="test_clear">清空</string>
+    <string name="test_lookup">测试查询</string>
+    <string name="test_enabled">测试已启用的来源</string>
+    <string name="library_metadata_deferred">影视库已更新 · %1$d 项资料暂不可用</string>
+    <string name="match_none">未匹配</string>
+    <string name="details_none">暂无详情</string>
+    <string name="match_skipped">已跳过</string>
+    <string name="match_skip">跳过自动匹配</string>
+    <string name="match_resume">恢复自动匹配</string>
+    <string name="match_retry">重新检查未匹配的内容</string>
+    <string name="settings_general">常规</string>
+    <string name="settings_media">媒体</string>
+    <string name="settings_data">数据与存储</string>
+    <string name="settings_nav">首页与导航</string>
+    <string name="nav_hint">启动页、侧栏</string>
+    <string name="system_group">系统集成</string>
+    <string name="system_hint">桌面小组件、文件选择器</string>
+    <string name="settings_sync">同步</string>
+    <string name="sync_hint">应用设置、个人数据与来源</string>
+    <string name="lib_hint">显示、匹配、资料来源</string>
+    <string name="widget_add">添加「继续观看」小组件</string>
+    <string name="search_none">没有匹配的设置</string>
+    <string name="archive_names">文件备注/文件夹封面/影视库目录/手动整理/分类/TMDB 配对/TMDB 海报/MetaTube 配对/收藏/播放标记/跳过时段/弹幕配对/弹幕偏移/资料来源开关/外观/影视库设置/自动配对/视频/字幕/弹幕/缓存/定时备份/语言/服务连接</string>
+    <string name="rule_details">规则详情</string>
+</resources>

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "javbus",
+  "name": "JavBus",
+  "baseUrl": "https://www.javbus.com",
+  "test": {"query": "SSNI-776", "expectedNumber": "SSNI-776", "fallback": {"query": "T28-557", "expectedNumber": "T28-557"}},
+  "priority": 10,
+  "search": {
+    "mode": "list",
+    "format": "html",
+    "path": "/ja/search/{query}",
+    "items": "a.movie-box",
+    "fields": {
+      "id": {"attr": "href", "as": "lastPathSegment"},
+      "number": {"select": "date"},
+      "title": {"select": "img", "attr": "title"}
+    }
+  },
+  "details": {
+    "format": "html",
+    "path": "/ja/{id}",
+    "fields": {
+      "number": {"select": ".info > p:has(span:containsOwn(品番))", "afterColon": true},
+      "title": {"select": "a.bigImage img", "attr": "title"},
+      "cover": {"select": "a.bigImage img", "attr": "src", "as": "url"},
+      "release": {"select": ".info > p:has(span:containsOwn(発売日))", "afterColon": true},
+      "duration": {"select": ".info > p:has(span:containsOwn(収録時間))", "afterColon": true},
+      "studio": {"select": ".info > p:has(span:containsOwn(メーカー))", "afterColon": true},
+      "cast": {"select": ".star-name a"},
+      "genres": {"select": "span.genre label a"}
+    },
+    "portraits": {
+      "items": "a.avatar-box img[title][src]",
+      "name": {"attr": "title"},
+      "url": {"attr": "src", "as": "url"}
+    }
+  },
+  "artwork": {
+    "cover": {"hosts": ["@site"], "crop": "front"},
+    "portrait": {"hosts": ["@site"], "paths": ["/pics/actress/*"], "suffixes": [".jpg", ".png", ".webp"]}
+  }
+}

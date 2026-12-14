@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
 
 internal enum class LibraryCacheItemState { Waiting, Running, Completed }
 
-internal enum class LibraryCacheOutcome { Cached, Matched, DetailsUpdated, Checked, Unavailable }
+internal enum class LibraryCacheOutcome { Cached, Matched, DetailsUpdated, Checked, NoMatch, NoDetails, Skipped, Unavailable }
 
 internal data class LibraryCacheQueueEntry(
     val id: String,
@@ -80,6 +80,8 @@ internal class LibraryCacheQueue(private val scope: CoroutineScope) {
         }
 
         @MainThread
+        fun count(outcome: LibraryCacheOutcome) = items.values.count { it.outcome == outcome }
+
         fun outcome(id: String) = items[id]?.outcome
 
         @MainThread

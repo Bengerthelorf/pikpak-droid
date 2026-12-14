@@ -27,6 +27,7 @@ import com.snaix.pikpak.player.VideoQueue
 import com.snaix.pikpak.player.WatchRecord
 import com.snaix.pikpak.settings.AppLanguages
 import com.snaix.pikpak.settings.appString
+import com.snaix.pikpak.sync.PersonalChanges
 import com.snaix.pikpak.transfer.allows
 import com.snaix.pikpak.workspace.*
 import java.io.File
@@ -137,12 +138,16 @@ internal class MediaLibraryStore(context: Context) {
         }, source.getJSONArray("seen").let { ids -> (0 until ids.length()).mapTo(mutableSetOf(), ids::getString) })
     }
 
-    fun edit(owner: String, change: (LibraryAccount) -> LibraryAccount): LibraryAccount = synchronized(lock) {
+    fun edit(owner: String, notifyPersonal: Boolean = true, change: (LibraryAccount) -> LibraryAccount): LibraryAccount = synchronized(lock) {
         val current = read(owner)
         change(current).also { next ->
             if (next != current) {
                 rows(owner).edit { update(current,next) }
                 cached = Triple(db,owner,next)
+                if (notifyPersonal) {
+                    if (current.sources != next.sources) PersonalChanges.notify(owner, "media-library/roots")
+                    if (current.annotations != next.annotations) PersonalChanges.notify(owner, "drive/file-annotations")
+                }
             }
         }
     }
@@ -150,7 +155,7 @@ internal class MediaLibraryStore(context: Context) {
     fun apply(owner: String, expected: List<LibrarySource>, snapshots: Map<String, LibrarySnapshot>): List<LibraryNotice> {
         require(expected.isNotEmpty() && expected.map { it.folder.id }.toSet() == snapshots.keys)
         val notices = mutableListOf<LibraryNotice>()
-        edit(owner) { previous ->
+        edit(owner, notifyPersonal = false) { previous ->
             val currentById = previous.sources.associateBy { it.folder.id }
             // Structural edits and newer snapshots invalidate earlier reads.
             if (expected.any { currentById[it.folder.id] != it }) return@edit previous
@@ -185,7 +190,7 @@ internal class MediaLibraryStore(context: Context) {
         clearSourceSnapshots(owner)
     }
 
-    private fun clearSourceSnapshots(owner: String) = edit(owner) { stored ->
+    private fun clearSourceSnapshots(owner: String) = edit(owner, notifyPersonal = false) { stored ->
         stored.copy(sources = stored.sources.map { source ->
             if (source.files == null && source.folderParents.isEmpty()) source
             else source.copy(files = null, folderParents = emptyMap(), indexRevision = null, otherParents = emptyMap(), revision = UUID.randomUUID().toString())

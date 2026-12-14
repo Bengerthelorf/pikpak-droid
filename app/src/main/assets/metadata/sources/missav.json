@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "missav",
+  "name": "MissAV",
+  "baseUrl": "https://missav.ai/ja",
+  "test": {"query": "SSNI-776", "expectedNumber": "SSNI-776"},
+  "priority": 30,
+  "search": {"mode": "detail", "when": "numberIfMissing"},
+  "details": {
+    "format": "html",
+    "path": "/{id}",
+    "requireNumberEqualsId": true,
+    "stripNumberFromTitle": true,
+    "durationUnit": "seconds",
+    "context": {"select": "span", "textEquals": "品番:", "parents": 2},
+    "fields": {
+      "number": {"select": "span:containsOwn(品番:) + *", "fromContext": true},
+      "title": {"select": "h1"},
+      "cover": {"select": "meta[property=og:image]", "attr": "content"},
+      "summary": {"select": "meta[property=og:description]", "attr": "content"},
+      "release": {"fromContext": true, "select": "time", "attr": "datetime"},
+      "duration": {"select": "meta[property=og:video:duration]", "attr": "content"},
+      "studio": {"fromContext": true, "select": "a[href*=/makers/]"},
+      "cast": {"fromContext": true, "select": "a[href*=/actresses/], a[href*=/actors/]"},
+      "genres": {"fromContext": true, "select": "a[href*=/genres/]"}
+    },
+    "portraits": {
+      "fromContext": true,
+      "items": "a[href*=/actresses/], a[href*=/actors/]",
+      "name": {},
+      "url": {"attr": "href", "as": "url"}
+    }
+  },
+  "artwork": {
+    "cover": {"hosts": ["d.surrit.com"], "suffixes": [".jpg"], "crop": "front"},
+    "profile": {
+      "address": {"hosts": ["@site"], "paths": ["/ja/actresses/*", "/ja/actors/*", "/dm#/ja/actresses/*", "/dm#/ja/actors/*"]},
+      "items": "img",
+      "nameAttrs": ["alt", "title"],
+      "matchSelector": "[itemprop=image]",
+      "ancestor": "[itemtype$=/Person]",
+      "url": {"attrs": ["data-src", "src"], "as": "url"}
+    },
+    "portrait": {"hosts": ["@site", "d.surrit.com", "images.missav.com"]}
+  }
+}

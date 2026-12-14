@@ -158,6 +158,20 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun refresh() = model.refreshFromUi()
 
+    fun retryOpening(retry: () -> Unit): (String) -> Unit {
+        val stamp = model.accountSession()
+        val route = model.location
+        fun current() = !context.isFinishing && !context.isDestroyed && model.signedIn &&
+            model.location === route && model.accountSession() == stamp &&
+            context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        return { message ->
+            if (current()) com.google.android.material.snackbar.Snackbar.make(
+                context.findViewById(android.R.id.content), message,
+                com.google.android.material.snackbar.Snackbar.LENGTH_LONG
+            ).setAction(R.string.ui_retry) { if (current() && model.busy == null) retry() }.show()
+        }
+    }
+
     fun showNotice(message: String) {
         if (message.length < 45) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
         else result(context.getString(R.string.ui_action_result), message)
@@ -527,7 +541,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     fun resumeVideoQueue(queue: VideoQueue) {
         if (!model.signedIn || model.savedVideoQueue?.id != queue.id) return
         val openedAt = android.os.SystemClock.elapsedRealtime()
-        model.openVideo(queue.currentVideo.file(), resume = queue) { episode, saved ->
+        model.openVideo(queue.currentVideo.file(), resume = queue, retry = retryOpening { resumeVideoQueue(queue) }) { episode, saved ->
             openQueuedEpisode(episode, saved, openedAt)
         }
     }
@@ -540,11 +554,14 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         ).putExtra("accountGeneration", model.accountSession()?.generation))
     }
 
+    fun restartVideo(file: CloudFile, allowed: () -> Boolean) = play(file, allowed = allowed, restart = true)
+
     private fun play(file: CloudFile, useFolderCaptions: Boolean = true, libraryResume: WatchRecord? = null,
-                     allowed: () -> Boolean = { true }) {
+                     allowed: () -> Boolean = { true }, restart: Boolean = false) {
         val openedAt = android.os.SystemClock.elapsedRealtime()
+        val retry = retryOpening { if (allowed()) play(file, useFolderCaptions, libraryResume, allowed, restart) }
         if (file.category == FileCategory.Video && model.playbackAccess() != null) {
-            model.openVideo(file, libraryResume = libraryResume) { episode, queue ->
+            model.openVideo(file, libraryResume = libraryResume, retry = retry, restart = restart) { episode, queue ->
                 if (allowed()) openQueuedEpisode(episode, queue, openedAt)
             }
             return
@@ -567,7 +584,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                     candidate.name.startsWith("$captionStem.", ignoreCase = true)
             }
         } else emptyList()
-        model.playbackLinks(file) { response, watchStart ->
+        model.playbackLinks(file, retry) { response, watchStart ->
             if (!allowed()) return@playbackLinks
             if (PlaybackSource.from(response).isNotEmpty()) {
                 context.startActivity(PlaybackIntents.intent(

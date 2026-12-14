@@ -15,6 +15,13 @@ import com.snaix.pikpak.library.classifyShelf
 import com.snaix.pikpak.library.concertKeyword
 import com.snaix.pikpak.library.LibraryWork
 import com.snaix.pikpak.library.cache.*
+import com.snaix.pikpak.sync.PersonalChanges
+import com.snaix.pikpak.sync.PersonalSection
+import com.snaix.pikpak.sync.libraryRecordSection
+import com.snaix.pikpak.sync.personalLibraryFileId
+import com.snaix.pikpak.sync.personalTmdbKey
+import com.snaix.pikpak.sync.sameRecord
+import com.snaix.pikpak.transfer.writeAtomic
 import com.snaix.pikpak.workspace.isFractionTitle
 import com.snaix.pikpak.workspace.normalizeScreenText
 import com.snaix.pikpak.workspace.screenTitleKey
@@ -540,6 +547,7 @@ internal class TmdbCatalog(
     }
 
     val hasApplicationToken get() = defaults.available
+    val applicationTokenEnabled get() = defaults.enabled
     fun credentialSource(includePaused: Boolean = false): TmdbCredentialSource {
         if (includePaused) return defaults.source(encrypted.baseFile.isFile, includePaused = true)
         val epoch = revision.value
@@ -615,10 +623,26 @@ internal class TmdbCatalog(
             records.filterValues(TmdbLink::checkedSeries).keys)
     }
 
+    fun personalSections(owner: String): List<PersonalSection> = listOf(
+        libraryRecordSection("tmdb-matches", lock, { rows(owner) }, "links", validate = { id, value ->
+            val identity = TmdbIdentity.from(value)
+            require(personalLibraryFileId.matches(id) && identity.id > 0 && sameRecord(identity.json(), value))
+        }, project = { decodeLink(it).takeUnless(TmdbLink::automatic)?.identity?.json() }, write = { id, value ->
+            if (value == null) remove("links", id) else link(id, TmdbLink(TmdbIdentity.from(value)))
+        }),
+        libraryRecordSection("tmdb-artwork", lock, { rows(owner) }, "artwork", validate = { id, value ->
+            val selection = TmdbWorkArtwork.from(value)
+            require(personalTmdbKey.matches(id) && selection != TmdbWorkArtwork() && sameRecord(selection.json(), value))
+        }, project = { TmdbWorkArtwork.from(it).takeUnless { art -> art == TmdbWorkArtwork() }?.json() }),
+    )
+
     fun artwork(owner: String, identity: TmdbIdentity, choice: TmdbWorkArtwork, epoch: Int): Boolean = synchronized(lock) {
         if (revision.value != epoch || !rows(owner).hasTarget("links",identity.key)) return@synchronized false
+        val previous = rows(owner).get("artwork", identity.key)?.let(TmdbWorkArtwork::from) ?: TmdbWorkArtwork()
+        if (previous == choice) return@synchronized true
         if (choice == TmdbWorkArtwork()) rows(owner).remove("artwork",identity.key)
         else rows(owner).put("artwork",identity.key,choice.json())
+        PersonalChanges.notify(owner, "media-library/tmdb-artwork")
         true
     }
 
@@ -666,6 +690,8 @@ internal class TmdbCatalog(
 
     fun bind(owner: String, language: String, ids: Set<String>, work: TmdbWork?, epoch: Int): Boolean = synchronized(lock) {
         if (revision.value != epoch) return@synchronized false
+        val previous = readLinks(owner, ids)
+        val changed = ids.any { id -> previous[id]?.takeUnless(TmdbLink::automatic)?.identity != work?.identity }
         rows(owner).edit {
             if (work == null) ids.forEach { remove("links",it) }
             else {
@@ -673,6 +699,7 @@ internal class TmdbCatalog(
                 ids.forEach { link(it,TmdbLink(work.identity)) }
             }
         }
+        if (changed) PersonalChanges.notify(owner, "media-library/tmdb-matches")
         true
     }
 
@@ -741,25 +768,40 @@ internal class TmdbCatalog(
         defaults.setEnabled(false)
         try {
             deleteCustomToken()
-            clearRecords(keepLinks = false)
+            clearRecords(keepAutomatic = false)
         } finally {
             connectionChanged()
         }
     }
 
     fun clearCache(owner: String? = null) = synchronized(lock) {
-        try { clearRecords(keepLinks = true, owner = owner) } finally { connectionChanged() }
+        try { clearRecords(keepAutomatic = true, owner = owner) } finally { connectionChanged() }
     }
 
-    private fun clearRecords(keepLinks: Boolean, owner: String? = null) {
-        db.clear("tmdb",owner,if (keepLinks) setOf("links","artwork") else emptySet())
+    private fun clearRecords(keepAutomatic: Boolean, owner: String? = null) {
+        if (!keepAutomatic) {
+            for (account in owner?.let { listOf(it) } ?: db.owners("tmdb", "links")) {
+                val automatic = readLinks(account).filterValues(TmdbLink::automatic).keys
+                rows(account).edit { automatic.forEach { remove("links", it) } }
+            }
+        }
+        db.clear("tmdb", owner, setOf("links", "artwork"))
         val prefix = owner?.let { "${digestKey("tmdb", it)}-" }
-        directory.listFiles()?.filter { entry ->
-            (prefix == null || entry.name.startsWith(prefix)) && ".json" in entry.name &&
-                (!keepLinks || entry.name.substringBefore(".json").let { section ->
-                    !section.endsWith("-links") && !section.endsWith("-artwork")
-                })
-        }?.forEach { check(it.delete()) }
+        for (file in directory.legacyRecords()) {
+            if (prefix != null && !file.name.startsWith(prefix)) continue
+            when {
+                file.nameWithoutExtension.endsWith("-artwork") -> continue
+                file.nameWithoutExtension.endsWith("-links") -> if (!keepAutomatic) {
+                    val entries = file.legacyObject()
+                    val automatic = entries.keys().asSequence().filter { entries.getJSONObject(it).optBoolean("automatic") }.toList()
+                    if (automatic.isNotEmpty()) {
+                        automatic.forEach(entries::remove)
+                        writeAtomic(file, entries)
+                    }
+                }
+                else -> AtomicFile(file).delete()
+            }
+        }
     }
 
     private fun deleteCustomToken() {

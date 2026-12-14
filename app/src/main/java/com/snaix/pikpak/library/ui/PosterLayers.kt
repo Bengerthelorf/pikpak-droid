@@ -52,3 +52,17 @@ internal class PosterLayers private constructor(
         }
     }
 }
+
+/** Hold network work briefly while either the strip or its parent is flinging.
+ * A recycled holder cancels this coroutine before it reaches the network. */
+internal suspend fun deferFlingArtwork(view: View) {
+    var ancestor = view.parent
+    while (ancestor != null) {
+        if (ancestor is androidx.recyclerview.widget.RecyclerView &&
+            ancestor.scrollState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_SETTLING) {
+            kotlinx.coroutines.delay(100)
+            return
+        }
+        ancestor = ancestor.parent
+    }
+}

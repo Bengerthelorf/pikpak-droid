@@ -161,6 +161,10 @@ internal class LibraryEpisodeShelfHolder(
         }
         if (rail.adapter == null) rail.adapter = cards
         val sameExpandedShelf = old?.takeIf { it.key == value.key && it.expanded }
+        if (sameExpandedShelf != null && (sameExpandedShelf.options == null) != (value.options == null)) {
+            // The cached home strip becomes interactive when the full library arrives.
+            cards.notifyItemRangeChanged(0, cards.itemCount)
+        }
         if (sameExpandedShelf?.cards == value.cards && sameExpandedShelf.layout == value.layout) return
         cards.submitList(value.cards) {
             if (shown?.key != value.key || shown?.expanded != true || sameExpandedShelf != null) return@submitList
@@ -289,6 +293,8 @@ internal class LibraryEpisodeShelfHolder(
             progress.contentDescription = card.progressLabel
             overflow.contentDescription = context.getString(R.string.ui_item_actions, card.title)
             overflow.showWhen(options != null)
+            itemView.setOnLongClickListener(options?.let { action -> View.OnLongClickListener { action(); true } })
+            itemView.isLongClickable = options != null
             overflow.setOnClickListener(options?.let { action -> View.OnClickListener { action() } })
             itemView.contentDescription = card.accessibilityLabel
             itemView.importantForAccessibility = if (card.loading) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

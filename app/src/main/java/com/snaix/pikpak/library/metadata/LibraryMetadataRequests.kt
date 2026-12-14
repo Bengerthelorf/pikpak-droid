@@ -7,7 +7,7 @@ import com.snaix.pikpak.library.metatube.DeviceSource
 import com.snaix.pikpak.library.metatube.MetaTubeFailure
 import com.snaix.pikpak.library.theporndb.ThePornDbFailure
 import com.snaix.pikpak.library.tmdb.TmdbFailure
-import com.snaix.pikpak.settings.appearancePreferences
+import com.snaix.pikpak.library.metatube.SourceCatalog
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,19 +28,21 @@ internal const val METATUBE_LIBRARY_CONCURRENCY = "metatube_library_concurrency"
 internal val metaTubeLibraryConcurrencyOptions = listOf(3, METATUBE_LIBRARY_DEFAULT_LOOKUPS, 8, 12, 16)
 
 internal fun metaTubeLibraryLookups(context: Context): Int =
-    context.appearancePreferences().getString(METATUBE_LIBRARY_CONCURRENCY, null)
+    SourceCatalog.preferences(context).getString(METATUBE_LIBRARY_CONCURRENCY, null)
         ?.toIntOrNull()?.takeIf { it in metaTubeLibraryConcurrencyOptions } ?: METATUBE_LIBRARY_DEFAULT_LOOKUPS
 
 // Metadata scans run on the model's main dispatcher. Only network and storage calls switch dispatchers.
 internal class LibraryMetadataRequests(
-    metaTubeParallelism: Int = METATUBE_LIBRARY_DEFAULT_LOOKUPS,
+    private val metaTubeParallelism: Int = METATUBE_LIBRARY_DEFAULT_LOOKUPS,
     private val current: () -> Boolean,
 ) {
     private val tmdb = Semaphore(TMDB_LIBRARY_LOOKUPS)
     private val metaTube = Semaphore(metaTubeParallelism)
-    private val siteLimits = DeviceSource.entries.associateWith { Semaphore(metaTubeParallelism) }
+    private val siteLimits = mutableMapOf<DeviceSource, Semaphore>()
     private val thePornDb = Semaphore(1)
-    // Only rate-limit deadlines are shared. A failure belongs to this lookup alone.
+    // Only site-wide challenges or long throttles suppress a site for this batch.
+    // Empty results and failures for a particular title never suppress other lookups.
+    private val blocked = mutableSetOf<Pair<LibraryMetadataProvider, DeviceSource?>>()
     private val notBefore = mutableMapOf<Pair<LibraryMetadataProvider, DeviceSource?>, Long>()
 
     suspend fun <T> read(provider: LibraryMetadataProvider, request: suspend () -> T?): T? =
@@ -64,12 +66,14 @@ internal class LibraryMetadataRequests(
             LibraryMetadataProvider.ThePornDb -> thePornDb
             else -> return LibraryLookup(null)
         }
-        fun lanes(site: DeviceSource?) = if (distribute && site != null) siteLimits.getValue(site) else shared
+        fun lanes(site: DeviceSource?) = if (distribute && site != null) siteLimits.getOrPut(site) { Semaphore(metaTubeParallelism) } else shared
         val pending = sites.associateWith { 0 }.toMutableMap()
         val retryAt = mutableMapOf<DeviceSource?, Long>()
         fun readyAt(site: DeviceSource?) = maxOf(retryAt[site] ?: 0L, notBefore[provider to site] ?: 0L)
         var failed = false
         while (current() && pending.isNotEmpty()) {
+            if (pending.keys.removeAll { provider to it in blocked }) failed = true
+            if (pending.isEmpty()) break
             val now = SystemClock.elapsedRealtime()
             val ready = pending.keys.filter { readyAt(it) <= now }
             if (ready.isEmpty()) {
@@ -104,6 +108,9 @@ internal class LibraryMetadataRequests(
                     is ThePornDbFailure -> error.status
                     else -> null
                 }
+                // Never stall a whole library behind a challenge or a long Retry-After.
+                if (status == 401 || status == 403 || (error is MetaTubeFailure && (error.region || error.verification)))
+                    blocked += provider to site
                 if (status == 429) {
                     val seconds = when (error) {
                         is TmdbFailure -> error.retryAfterSeconds
@@ -111,6 +118,7 @@ internal class LibraryMetadataRequests(
                         is MetaTubeFailure -> error.retryAfterSeconds
                         else -> null
                     } ?: 60L
+                    if (seconds > 5L) blocked += provider to site
                     val until = SystemClock.elapsedRealtime() + seconds.coerceIn(1L, 86400L) * 1000L
                     notBefore[provider to site] = maxOf(notBefore[provider to site] ?: 0L, until)
                 }

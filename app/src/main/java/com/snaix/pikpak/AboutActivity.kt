@@ -122,16 +122,6 @@ class AboutActivity : MiniPlayerHostActivity() {
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, context.icon(Symbol.ChevronEnd, currentTextColor), null)
             setOnClickListener { startActivity(Intent(this@AboutActivity, CoreSettingsActivity::class.java)) }
         }
-        findViewById<Button>(R.id.about_design).apply {
-            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, context.icon(Symbol.Info, currentTextColor), null)
-            setOnClickListener {
-                AlertDialog.Builder(this@AboutActivity)
-                    .setTitle(R.string.about_design_title)
-                    .setMessage(R.string.about_design_description)
-                    .setPositiveButton(R.string.ui_ok, null)
-                    .show()
-            }
-        }
         val status = findViewById<TextView>(R.id.about_update_status)
         status.reserveTextLines(1)
         val spinner = findViewById<LoadingIndicator>(R.id.about_update_progress)
@@ -217,14 +207,12 @@ class AboutActivity : MiniPlayerHostActivity() {
             try {
                 val release = (application as DroidApplication).appUpdateChecks.manual()
                 val newer = release.isNewerThan(version.name)
-                val current = version.name.removeSuffix("-test") == release.version
-                if (current) {
-                    glassPanel.setUpdateLabel(getString(R.string.app_update_current, release.version), animate = true)
-                } else {
-                    glassPanel.setUpdateLabel(getString(R.string.app_update_check))
-                    status.text = getString(R.string.app_update_latest, release.version)
-                    status.visibility = View.VISIBLE
+                val label = when {
+                    newer -> R.string.app_update_new_version
+                    version.name.removeSuffix("-test") == release.version -> R.string.app_update_current
+                    else -> R.string.app_update_latest
                 }
+                glassPanel.setUpdateLabel(getString(label, release.version), animate = true)
                 if (newer && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                     !isFinishing && !isInPictureInPictureMode
                 ) showDroidUpdate(release)
