@@ -37,8 +37,8 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.1.14"
+        versionCode = 49
+        versionName = "0.1.14.fix.1"
         ndk.abiFilters += "arm64-v8a"
         val (appId, secret) = danDanPlayCredentials()
         require(appId.isEmpty() == secret.isEmpty()) { "Provide both DanDanPlay application credentials together" }

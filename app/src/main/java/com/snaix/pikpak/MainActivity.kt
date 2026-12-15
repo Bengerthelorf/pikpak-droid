@@ -23,8 +23,6 @@ import com.snaix.pikpak.cloud.readableBytes
 import com.snaix.pikpak.cloud.safeFileName
 import com.snaix.pikpak.drive.Choice
 import com.snaix.pikpak.drive.CloudActions
-import com.snaix.pikpak.library.ui.CornerStatusBadge
-import com.snaix.pikpak.library.ui.libraryDetailSafeInsets
 import com.snaix.pikpak.player.InAppPlayback
 import com.snaix.pikpak.player.MiniPlayerHostActivity
 import com.snaix.pikpak.player.PlaybackAccess
@@ -266,42 +264,8 @@ class MainActivity : MiniPlayerHostActivity() {
         }
     }
 
-    private var recoveryOverlay: FrameLayout? = null
-
-    private fun showRecovery(failed: Boolean) {
-        recoveryOverlay?.let(content::removeView)
-        if (failed && workspace?.hasContentForRecovery() != true) {
-            recoveryOverlay = null
-            model.openRequiredSignIn()
-            showStage(1)
-            return
-        }
-        val overlay = FrameLayout(this).apply {
-            // The retained workspace is read-only until a fresh account stamp is available.
-            isClickable = true
-            val badge = CornerStatusBadge(context).apply { failed(failed) }
-            val target = FrameLayout(context).apply {
-                contentDescription = getString(if (failed) R.string.session_sign_in_action else R.string.session_restoring)
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                addView(badge, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
-                if (failed) {
-                    isFocusable = true
-                    tooltipText = contentDescription
-                    setOnClickListener { if (!appLocked) model.openRequiredSignIn() }
-                }
-            }
-            addView(target, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP))
-            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
-                val safe = insets.getInsets(libraryDetailSafeInsets)
-                view.setPadding(safe.left + dp(8), safe.top + dp(4), safe.right + dp(8), safe.bottom)
-                insets
-            }
-        }
-        content.getChildAt(0)?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        content.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        recoveryOverlay = overlay
-        overlay.requestApplyInsets()
+    private val statusOverlay by lazy {
+        WorkspaceStatusOverlay(this) { if (!appLocked) model.openRequiredSignIn() }
     }
 
     private fun startWorkspace() {
@@ -328,25 +292,34 @@ class MainActivity : MiniPlayerHostActivity() {
         lifecycleScope.launch { InAppPlayback.mini.collect { updateMiniBack() } }
         lifecycleScope.launch {
             model.observe {
-                when {
+                val stage = when {
                     model.signInRequired -> -2
                     model.renewingSession -> -1
                     model.starting -> 0
                     model.signedIn && !model.addingAccount -> 2
                     else -> 1
                 }
-            }.collect { stage ->
-                recoveryOverlay?.let(content::removeView)
-                recoveryOverlay = null
-                content.getChildAt(0)?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                when {
-                    stage == -2 -> showRecovery(failed = true)
-                    stage <= 0 -> {
-                        if (viewStage != 2) showStage(0)
-                        showRecovery(failed = false)
-                    }
-                    else -> showStage(stage)
+                val status = when {
+                    stage == -2 -> WorkspaceStatus.SignIn
+                    stage <= 0 -> WorkspaceStatus.Restoring
+                    stage != 2 || model.page != Page.Library -> null
+                    model.openingPlayback -> WorkspaceStatus.Opening
+                    model.checkingSession -> WorkspaceStatus.Checking
+                    else -> null
                 }
+                stage to status
+            }.collect { (stage, status) ->
+                when {
+                    stage == -2 && workspace?.hasContentForRecovery() != true -> {
+                        model.openRequiredSignIn()
+                        showStage(1)
+                        statusOverlay.bind(content.getChildAt(0), null)
+                        return@collect
+                    }
+                    stage > 0 -> showStage(stage)
+                    viewStage != 2 -> showStage(0)
+                }
+                statusOverlay.bind(content.getChildAt(0), status)
             }
         }
         lifecycleScope.launch {
@@ -485,6 +458,7 @@ class MainActivity : MiniPlayerHostActivity() {
             }
         }
         content.addView(next)
+        content.addView(statusOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (stage == 2) { openPendingTransfer(); showPendingLink(); showPendingFiles() }
         openPendingLauncher()
         openPendingWidget()
