@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ui_about">关于</string>
-    <string name="ui_action_result">操作结果</string>
     <string name="ui_actions">操作</string>
     <string name="ui_add">添加</string>
     <string name="ui_add_favorite">收藏</string>
@@ -108,6 +107,8 @@
     <string name="ui_download_and_verify">下载并验证</string>
     <string name="ui_download_link">下载链接</string>
     <string name="ui_download_to_device">下载到本机</string>
+    <string name="ui_missing_email">请输入邮箱。</string>
+    <string name="ui_missing_password">请输入密码。</string>
     <string name="ui_email">邮箱</string>
     <string name="ui_empty_file">空文件</string>
     <string name="ui_empty_folder">空文件夹</string>
@@ -168,7 +169,6 @@
     <string name="ui_membership_active">有效</string>
     <string name="ui_membership_expired">已过期</string>
     <string name="ui_missing_created_share_link">PikPak 未返回分享链接。请到分享页核对。</string>
-    <string name="ui_missing_credentials">请输入邮箱和密码。</string>
     <string name="ui_modified_detail">修改：%1$s</string>
     <string name="ui_modified_time">修改时间</string>
     <string name="ui_move">移动</string>
@@ -193,6 +193,8 @@
     <string name="ui_no_recent_activity">还没有最近动态</string>
     <string name="ui_no_shared_url">分享内容中没有可用的磁力链接或网址</string>
     <string name="ui_no_shares">还没有分享</string>
+    <string name="ui_open_drive">打开云盘</string>
+    <string name="ui_favorite_name">%1$s，已收藏</string>
     <string name="ui_no_uploads">还没有上传任务</string>
     <string name="ui_normal_speed">正常</string>
     <string name="ui_notification_action_hint">在系统通知中查看和停止缓存</string>
@@ -244,7 +246,7 @@
     <string name="ui_relocate_to">%1$s到…</string>
     <string name="ui_relocated_to">已%1$s到 %2$s</string>
     <string name="ui_relocating">正在%1$s</string>
-    <string name="ui_remember_sign_in">在此设备记住登录，续期失败时自动登录</string>
+    <string name="ui_remember_sign_in">在本机保存密码以便自动登录</string>
     <string name="ui_remove_external_subtitles">移除外挂字幕</string>
     <string name="ui_rename">重命名</string>
     <string name="ui_renaming">正在重命名</string>
@@ -359,9 +361,10 @@
     <string name="drive_playback">播放选项</string>
     <string name="drive_queue_empty">播放队列为空</string>
     <string name="core_setup_needed">安装 PikPak Core</string>
-    <string name="core_setup_description">首次使用会从 GitHub 下载核心，之后直接使用本机保存的版本。</string>
+    <string name="core_setup_description">Core 用于连接云盘。首次使用会从 GitHub 下载并保存在本机。</string>
     <string name="core_checking">正在检查 GitHub 发布版本…</string>
-    <string name="core_downloading">正在下载 %1$s · %2$d%%</string>
+    <string name="core_downloading">正在下载 Core · %1$d%%</string>
+    <string name="core_download_details">版本 %1$s · %2$s</string>
     <string name="core_verifying">正在验证核心…</string>
     <string name="core_restore_version">使用版本 %1$s</string>
 </resources>

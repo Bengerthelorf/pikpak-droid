@@ -40,14 +40,14 @@ private fun saturatedAdd(left: Long, right: Long): Long =
     if (Long.MAX_VALUE - left < right) Long.MAX_VALUE else left + right
 
 internal class DownloadStorage(private val context: Context) {
-    fun check(files: List<CloudFile>, uri: Uri, tree: Boolean, stageRoot: File = context.noBackupFilesDir,
+    fun check(files: List<CloudFile>, uri: Uri?, tree: Boolean, stageRoot: File = context.noBackupFilesDir,
         staged: Long = 0, workers: Int = 1): DownloadSpace {
         val sizes = files.filterNot(CloudFile::folder).map { it.fileSize?.takeIf { size -> size <= Long.MAX_VALUE.toULong() }?.toLong() }
         val known = files.none(CloudFile::folder) && sizes.all { it != null }
         val peak = sizes.filterNotNull().sortedDescending().take(workers).fold(0L, ::saturatedAdd)
         // An SAF provider can keep its old content in place until writing finishes.
         val total = if (known) sizes.filterNotNull().fold(0L, ::saturatedAdd) else null
-        return DownloadSpace(volume(stageRoot), targetVolume(uri, tree),
+        return DownloadSpace(volume(stageRoot), uri?.let { targetVolume(it, tree) },
             peak.takeIf { known || it > 0 }?.let { (it - staged).coerceAtLeast(0) }, total)
     }
 

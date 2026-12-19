@@ -18,7 +18,12 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.snackbar.Snackbar
+import com.snaix.pikpak.account.PrivacyActivity
+import kotlinx.coroutines.flow.combine
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.snaix.pikpak.*
@@ -69,16 +74,18 @@ internal enum class DriveAction(val id: Int, val label: Int, val icon: Symbol) {
 internal class CloudActions(private val context: AppCompatActivity, private val model: CloudModel) {
     private var dialog: android.app.Dialog? = null
     private var childPreview: android.app.Dialog? = null
-    val driveSearch = DriveSearchActions(context, model, this)
-    val batch = BatchMutationActions(context, model, this)
-    val duplicates = DuplicateActions(context, model, this)
-    val driveSpace = DriveSpaceActions(context, model, this)
+    val driveSearch by lazy { DriveSearchActions(context, model, this) }
+    val batch by lazy { BatchMutationActions(context, model, this) }
+    val duplicates by lazy { DuplicateActions(context, model, this) }
+    val driveSpace by lazy { DriveSpaceActions(context, model, this) }
 
     fun showDriveFileTree() = showDriveTree(context, model, this)
-    val screenCatalog = ScreenCatalogActions(context, model, this) { play(it) }
-    val resourcePreviews = ResourcePreviewActions(context, model, this)
-    val library = MediaLibraryActions(context, model, this) { file, resume, allowed ->
-        play(file, libraryResume = resume, allowed = allowed)
+    val screenCatalog by lazy { ScreenCatalogActions(context, model, this) { play(it) } }
+    val resourcePreviews by lazy { ResourcePreviewActions(context, model, this) }
+    val library by lazy {
+        MediaLibraryActions(context, model, this) { file, resume, allowed ->
+            play(file, libraryResume = resume, allowed = allowed)
+        }
     }
     var chooseUpload: (Folder) -> Unit = {}
     var chooseUploadTree: (Folder) -> Unit = {}
@@ -90,7 +97,12 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     var chooseTorrent: () -> Unit = {}
     var chooseLocalZip: () -> Unit = {}
 
+    private fun visible() = !context.isFinishing && !context.isDestroyed &&
+        context.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        context.appPrivacy?.state?.value?.locked != true
+
     fun show(next: android.app.Dialog) {
+        if (context.isDestroyed || context.isFinishing || context.appPrivacy?.state?.value?.locked == true) return
         dismissDialogs()
         dialog = next
         next.show()
@@ -161,9 +173,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     fun retryOpening(retry: () -> Unit): (String) -> Unit {
         val stamp = model.accountSession()
         val route = model.location
-        fun current() = !context.isFinishing && !context.isDestroyed && model.signedIn &&
-            model.location === route && model.accountSession() == stamp &&
-            context.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        fun current() = visible() && model.signedIn && model.location === route && model.accountSession() == stamp
         return { message ->
             if (current()) com.google.android.material.snackbar.Snackbar.make(
                 context.findViewById(android.R.id.content), message,
@@ -172,9 +182,25 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         }
     }
 
-    fun showNotice(message: String) {
-        if (message.length < 45) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-        else result(context.getString(R.string.ui_action_result), message)
+    fun observeNotices(active: () -> Boolean) {
+        val host = context as PrivacyActivity
+        host.lifecycleScope.launch {
+            host.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                model.observe { model.pendingNotice.takeIf { active() } }
+                    .combine(host.privacy.state) { event, state -> event.takeUnless { state.locked } }
+                    .collect { event ->
+                        if (event == null || event !== model.pendingNotice || !visible() || !active()) return@collect
+                        // Stale messages may contain filenames from a previous visit.
+                        if (android.os.SystemClock.elapsedRealtime() - event.createdAt <= 60_000L) {
+                            val window = (childPreview?.takeIf { it.isShowing } ?: dialog?.takeIf { it.isShowing })?.window
+                            val anchor = window?.findViewById<View>(android.R.id.content)
+                                ?: context.findViewById(android.R.id.content)
+                            Snackbar.make(anchor, event.message, Snackbar.LENGTH_LONG).setTextMaxLines(6).show()
+                        }
+                        model.acknowledge(event)
+                    }
+            }
+        }
     }
 
     var captureWorkspaceAnchor: () -> DriveWorkspaceAnchor? = { null }
@@ -221,7 +247,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
             result(title, context.getString(R.string.offline_account_unavailable))
             return
         }
-        fun current() = access == model.playbackAccess() && context.appPrivacy?.state?.value?.locked != true
+        fun current() = visible() && access == model.playbackAccess()
         context.lifecycleScope.launch {
             val downloads = model.offlineDownloads(access).distinctBy { it.uri }
             if (!current()) return@launch
@@ -274,19 +300,6 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     )
 
     fun viewOptions() = driveViewOptions(model)
-
-    fun theme() {
-        if (model.busy != null) return
-        val preferences = context.appearancePreferences()
-        val modes = ThemeMode.entries
-        show(AlertDialog.Builder(context).setTitle(context.getString(R.string.ui_appearance))
-            .setSingleChoiceItems(modes.map(ThemeMode::label).toTypedArray(), preferences.themeMode().ordinal) { dialog, index ->
-                dialog.dismiss()
-                preferences.edit().putString(APPEARANCE_THEME, modes[index].name).apply()
-            }
-            .setNegativeButton(context.getString(R.string.ui_cancel), null)
-            .create())
-    }
 
     fun fileMenu(file: CloudFile) = fileMenu(listOf(file))
 
@@ -541,12 +554,13 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
     fun resumeVideoQueue(queue: VideoQueue) {
         if (!model.signedIn || model.savedVideoQueue?.id != queue.id) return
         val openedAt = android.os.SystemClock.elapsedRealtime()
-        model.openVideo(queue.currentVideo.file(), resume = queue, retry = retryOpening { resumeVideoQueue(queue) }) { episode, saved ->
+        model.openVideo(context, queue.currentVideo.file(), resume = queue, retry = retryOpening { resumeVideoQueue(queue) }) { episode, saved ->
             openQueuedEpisode(episode, saved, openedAt)
         }
     }
 
     private fun openQueuedEpisode(episode: EpisodeMedia, queue: VideoQueue?, openedAt: Long) {
+        if (!visible()) return
         queue?.let { saved -> model.playbackQueueSession()?.let { PlaybackQueueHandoffs.offer(saved, it) } }
         context.startActivity(PlaybackIntents.intent(
             context, episode.video.file(), episode.links, episode.captions, episode.folderPath, episode.start, queue?.id,
@@ -561,7 +575,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
         val openedAt = android.os.SystemClock.elapsedRealtime()
         val retry = retryOpening { if (allowed()) play(file, useFolderCaptions, libraryResume, allowed, restart) }
         if (file.category == FileCategory.Video && model.playbackAccess() != null) {
-            model.openVideo(file, libraryResume = libraryResume, retry = retry, restart = restart) { episode, queue ->
+            model.openVideo(context, file, libraryResume = libraryResume, retry = retry, restart = restart) { episode, queue ->
                 if (allowed()) openQueuedEpisode(episode, queue, openedAt)
             }
             return
@@ -584,8 +598,8 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
                     candidate.name.startsWith("$captionStem.", ignoreCase = true)
             }
         } else emptyList()
-        model.playbackLinks(file, retry) { response, watchStart ->
-            if (!allowed()) return@playbackLinks
+        model.playbackLinks(context, file, retry) { response, watchStart ->
+            if (!visible() || !allowed()) return@playbackLinks
             if (PlaybackSource.from(response).isNotEmpty()) {
                 context.startActivity(PlaybackIntents.intent(
                     context, file, response, captions, folderPath, watchStart, openedAt = openedAt,
@@ -827,7 +841,7 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun followedShares(refresh: Boolean = false) {
         val access = model.playbackAccess() ?: return
-        fun current() = access == model.playbackAccess() && context.appPrivacy?.state?.value?.locked != true
+        fun current() = visible() && access == model.playbackAccess()
         val title = context.getString(R.string.follow_share_list)
         context.lifecycleScope.launch {
             try {
@@ -992,7 +1006,10 @@ internal class CloudActions(private val context: AppCompatActivity, private val 
 
     fun textField(label: String, initial: String = "", type: Int = InputType.TYPE_CLASS_TEXT): DialogField {
         val layout = TextInputLayout(context).apply { hint = label }
-        val edit = TextInputEditText(context).apply { inputType = type; isSingleLine = true; setText(initial) }
+        val edit = TextInputEditText(context).apply {
+            configureSingleLineInput(type)
+            setText(initial)
+        }
         layout.addView(edit)
         return DialogField(layout, edit)
     }

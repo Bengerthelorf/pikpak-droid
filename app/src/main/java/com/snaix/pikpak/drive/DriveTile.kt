@@ -71,14 +71,20 @@ internal class DriveTileHolder(
     private val more = context.borderlessIconButton(Symbol.More)
     private val drag = context.borderlessIconButton(Symbol.Move)
     private val check = AppCompatCheckBox(context).apply { isClickable = false; isFocusable = false }
-    private val name = context.label(size = 14f).apply {
+    private val name = FileNameLabel(context).apply {
+        textSize = 14f
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_HORIZONTAL
         setPaddingRelative(context.dp(2), context.dp(6), context.dp(2), 0)
     }
+    private var description = ""
+    private var compactDetail: String? = null
     private val detail = context.label(size = 12f, secondary = true).apply {
-        maxLines = 1
+        maxLines = 2
+        addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) updateDetail()
+        }
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_HORIZONTAL
     }
@@ -104,9 +110,11 @@ internal class DriveTileHolder(
         itemView.isSelected = row.selected == true
         itemView.isPressed = row.revealed
         itemView.isFocusable = row.action != null
-        itemView.setOnClickListener { row.action?.invoke() }
+        itemView.setOnClickListener(row.action?.let { action -> View.OnClickListener { action() } })
+        itemView.isClickable = row.action != null
         val longClick = row.onLongClick?.let { action -> View.OnLongClickListener { action(); true } }
         itemView.setOnLongClickListener(longClick)
+        itemView.isLongClickable = longClick != null
         if (isPoster != tile.poster) {
             isPoster = tile.poster
             art.layoutParams = art.layoutParams.apply { height = if (isPoster) WRAP_CONTENT else context.dp(100) }
@@ -125,10 +133,12 @@ internal class DriveTileHolder(
                 setStroke(context.dp(1), background)
             }
         }
-        name.text = row.title
-        val description = row.displayDetail()
-        detail.text = description.orEmpty()
-        detail.showWhen(!description.isNullOrBlank())
+        val metadata = row.driveMetadata?.invoke()
+        name.bindName(row.title, metadata != null && !tile.folder, metadata?.starred == true)
+        description = row.detail ?: metadata?.combined().orEmpty()
+        compactDetail = metadata?.size?.takeIf { row.detail == null && it.isNotBlank() }
+        updateDetail()
+        detail.showWhen(description.isNotBlank())
         check.isChecked = row.selected == true
         check.showWhen(row.selected != null)
         more.contentDescription = context.getString(R.string.ui_item_actions, row.title)
@@ -148,6 +158,16 @@ internal class DriveTileHolder(
         thumbnail.isLongClickable = previewLongClick != null
         thumbnail.isClickable = preview != null
         thumbnail.isFocusable = preview != null
+    }
+
+    // Prefer one complete value to an ellipsis in the middle of a date on narrow tiles.
+    private fun updateDetail() {
+        val compact = compactDetail?.takeIf {
+            detail.width > 0 && detail.paint.measureText(description) > detail.width - detail.compoundPaddingStart - detail.compoundPaddingEnd
+        }
+        val shown = compact ?: description
+        if (detail.text != shown) detail.text = shown
+        detail.contentDescription = description.takeIf { shown != it }
     }
 
     fun recycle() {

@@ -62,6 +62,7 @@
         <service android:name=".LibraryCacheService" android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity android:name=".CoreProbeActivity" android:process=":core_probe"
+            android:theme="@style/AppTheme.CoreProbe"
             android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".CoreSettingsActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

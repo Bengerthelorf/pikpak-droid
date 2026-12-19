@@ -34,20 +34,26 @@ internal class TransferRate {
     }
 }
 
-internal fun LocalTransfer.rateText(): String? = bytesPerSecond?.takeIf { status == TransferStatus.Running }?.let { rate ->
+internal fun LocalTransfer.rateText(separator: String = " · "): String? = bytesPerSecond?.takeIf { status == TransferStatus.Running }?.let { rate ->
     val total = progress.byteTotal
     val eta = if (rate > 0 && total != null && total > progress.bytes)
         appString(R.string.transfer_remaining, DateUtils.formatElapsedTime((total - progress.bytes - 1) / rate + 1)) else null
-    listOfNotNull(appString(R.string.transfer_speed, readableBytes(rate)), eta).joinToString(" · ")
+    listOfNotNull(appString(R.string.transfer_speed, readableBytes(rate)), eta).joinToString(separator)
+}
+
+internal fun LocalTransfer.percent(): Int? {
+    if (status != TransferStatus.Running || progress.stage == TransferStage.Preparing ||
+        progress.stage == TransferStage.Finishing) return null
+    return progress.byteTotal?.takeIf { it > 0 }
+        ?.let { (progress.bytes * 100.0 / it).toInt().coerceIn(0, 100) }
 }
 
 internal fun LocalTransfer.notice(): TransferNotice {
     val p = progress
     val stage = p.stage
     val running = status == TransferStatus.Running
-    val network = stage == TransferStage.Downloading || stage == TransferStage.Uploading
-    val percent = p.byteTotal?.takeIf { it > 0 && running && (network || stage == TransferStage.Hashing || stage == TransferStage.Saving) }
-        ?.let { (p.bytes * 100.0 / it).toInt().coerceIn(0, 100) }
+    val network = stage == TransferStage.Uploading || stage == TransferStage.Downloading
+    val percent = percent()
     val shortState = when {
         status == TransferStatus.Pausing -> R.string.transfer_short_pausing
         status == TransferStatus.Cancelling -> R.string.transfer_short_stopping

@@ -361,7 +361,7 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
 }
 
 internal class LibraryCacheProgressPreference(context: Context) : Preference(context) {
-    init { layoutResource = R.layout.library_cache_progress_preference }
+    init { layoutResource = R.layout.oneui_progress_preference }
 
     var progress: LibraryScanProgress? = null
         set(value) {
@@ -372,7 +372,7 @@ internal class LibraryCacheProgressPreference(context: Context) : Preference(con
 
     override fun onBindViewHolder(holder: PreferenceViewHolder) {
         super.onBindViewHolder(holder)
-        val bar = holder.findViewById(R.id.library_cache_progress) as SeslProgressBar
+        val bar = holder.findViewById(R.id.preference_progress) as SeslProgressBar
         val scan = progress
         bar.visibility = if (scan == null) View.GONE else View.VISIBLE
         if (scan != null) bar.bindLibraryScan(scan)

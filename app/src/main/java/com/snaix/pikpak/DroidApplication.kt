@@ -11,8 +11,15 @@ import com.snaix.pikpak.settings.appearancePreferences
 import com.snaix.pikpak.update.AppUpdateChecks
 import com.snaix.pikpak.workspace.CloudModel
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class DroidApplication : Application() {
+    private val coreStarted = CompletableDeferred<Unit>()
+    internal suspend fun awaitCore() = coreStarted.await()
+
     internal val accounts by lazy { AccountSessions(noBackupFilesDir) }
     internal val appPrivacy by lazy { AppPrivacy(this) }
     internal val driveDocuments by lazy { DriveDocumentAccess(this) }
@@ -36,7 +43,21 @@ class DroidApplication : Application() {
         AppLanguages.initialize(this)
         val name = if (Build.VERSION.SDK_INT >= 28) getProcessName()
             else File("/proc/self/cmdline").inputStream().bufferedReader().use { it.readLine()?.substringBefore('\u0000') }
-        if (name != "$packageName:core_probe") CoreRuntime.start(this)
+        if (name == "$packageName:core_probe") {
+            coreStarted.complete(Unit)
+            return
+        }
+        // Hashing and loading the native library can take several frames on cold storage.
+        // Consumers wait for verification before making any JNI call.
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                CoreRuntime.start(this@DroidApplication)
+            } catch (error: Exception) {
+                android.util.Log.w("PikPak", "Core startup failed " + error.javaClass.simpleName)
+            } finally {
+                coreStarted.complete(Unit)
+            }
+        }
         if (name == packageName) WorkspaceWidget.publishPreview(this)
     }
 }

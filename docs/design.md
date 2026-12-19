@@ -6,13 +6,18 @@
 
 | 项目 | 规则 | 实现入口 |
 | --- | --- | --- |
-| 颜色 | 从当前主题取正文、次要文字、强调色、表面和错误色。三星的系统配色覆盖应用于正式包名，其他场景使用同一主题的默认色。 | [AppTheme](../app/src/main/res/values/styles.xml)、[ThemeColors](../app/src/main/java/com/snaix/pikpak/ui/ThemeColors.kt) |
+| 颜色 | 从当前主题取正文、次要文字、强调色、表面和错误色。正式版和 Test 分别注册自己的三星主题资源。启用 One UI 调色板时由系统统一配色。其他 Android 12 及以上设备可在外观设置里选择系统色或默认蓝色。明暗模式单独设置。 | [AppTheme](../app/src/main/res/values/styles.xml)、[ThemeColors](../app/src/main/java/com/snaix/pikpak/ui/ThemeColors.kt) |
 | 图标和点按 | 同一组控件用现有的 One UI 图标。图标可以比触控区域小，独立的触控目标使用至少 48 × 48 dp，并提供描述动作的无障碍名称。 | `Symbol`、`control_touch_size`、`PlaybackControl`。参考 [Android 无障碍指南](https://developer.android.com/guide/topics/ui/accessibility/apps#large-controls) |
 | 间距和形状 | 独立按钮之间用 `action_button_spacing` 的 8 dp 间距。对话框和底部面板的圆角、阴影及按压反馈由组件主题提供。 | `dialogForm`、SESL `AlertDialog`、`SemBottomSheetDialogFragment` |
 | 播放覆盖层 | 视频上的文字和控件保持可读。选中的字幕、画质路由等状态仍读取当前主题的强调色。 | `playback_styles.xml`、[ThemeColors](../app/src/main/java/com/snaix/pikpak/ui/ThemeColors.kt) |
 
 ## 列表和弹窗
 
+- 主页、登录页和无封面的影视详情页使用 One UI 可折叠标题。切换任务和季数使用 SESL 次级页签。状态栏和操作按钮随主题调整对比度。
+- 登录过期时显示独立的重新登录表单。添加账号使用独立的输入状态，返回或取消应回到来源页面。密码默认遮住，离开页面后再次隐藏。密码、令牌和压缩包口令都不进入页面恢复数据。
+- 任务页使用状态文字区分进行中、排队、暂停和失败。进度变化只更新对应的行。大字号下分行显示下载量、速度和剩余时间。空列表提供下一步操作。
+- 显示长文件名时尽量保留扩展名，给辅助功能提供完整名称。ZIP 和种子预览复用可见行，进入子目录后仍显示跨目录选择总数。页面重建后只恢复与源文件内容相符的选择。
+- 单个文件在系统创建文档前确认下载，避免用户取消后留下空文件。文件夹和多项下载选完位置后再确认。系统选择器返回时校验原账号与访问权限，页面重建后继续等待用户决定。
 - 目录名称区负责导航。需要同时支持浏览和多选时，行尾勾选控件有独立的触控区域。行占满列表宽度，分隔线、文字长度和勾选状态都不改变行尾对齐。
 - 选目录和字幕使用 `CloudFolderPicker` 的 SESL 列表。封面选择复用目录路径栏、加载状态和云盘文件行组件。向上按钮和系统返回先回父目录，到根目录后返回关闭弹窗。
 - 加载、空目录和失败各有独立状态。刷新保留可用的缓存内容。需要核实目标才能提交的操作，在读取成功后启用确认。能重试时在当前页提供重试入口。

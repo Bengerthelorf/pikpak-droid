@@ -46,7 +46,12 @@ internal fun PreferenceFragmentCompat.searchPreferences() {
     link(R.string.drawer_quota_selection, SettingsSection.Navigation, com.snaix.pikpak.workspace.DrawerQuotaPreferences.VISIBLE_KEY)
     link(R.string.drawer_quota_density, SettingsSection.Navigation, com.snaix.pikpak.workspace.DrawerQuotaPreferences.DENSITY_KEY)
     link(R.string.app_language_title, SettingsSection.Display, "app_language")
-    link(R.string.workspace_settings_appearance, SettingsSection.Display, APPEARANCE_THEME)
+    link(R.string.settings_light_dark, SettingsSection.Display, APPEARANCE_THEME,
+        getString(R.string.workspace_settings_appearance) + " 主题 主題 theme dark light")
+    if (android.os.Build.VERSION.SDK_INT >= 31) link(
+        if (ctx.hasOneUiPalette()) R.string.settings_one_ui_palette else R.string.settings_system_colors,
+        SettingsSection.Display, APPEARANCE_SYSTEM_COLORS,
+        getString(R.string.settings_palette_system) + " 动态色 動態色 调色板 調色盤 dynamic color palette")
     link(R.string.workspace_settings_thumbnails, SettingsSection.Display, APPEARANCE_THUMBNAILS)
     link(R.string.widget_add, SettingsSection.SystemIntegration, "pin_continue_watching_widget", "widget 小组件 小工具")
     link(R.string.settings_system_integration, SettingsSection.SystemIntegration, "drive_documents")

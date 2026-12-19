@@ -37,8 +37,9 @@ android {
         applicationId = "com.snaix.pikpak"
         minSdk = 26
         targetSdk = 36
-        versionCode = 49
-        versionName = "0.1.14.fix.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 50
+        versionName = "0.1.15"
         ndk.abiFilters += "arm64-v8a"
         val (appId, secret) = danDanPlayCredentials()
         require(appId.isEmpty() == secret.isEmpty()) { "Provide both DanDanPlay application credentials together" }
@@ -99,6 +100,10 @@ configurations.configureEach {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("junit:junit:4.13.2")
+
     implementation("io.github.tribalfs:oneui-design:0.9.20+oneui8") {
         // Optional picker modules share an Android namespace. This app uses the system picker.
         exclude(group = "sesl.androidx.picker", module = "picker-app")

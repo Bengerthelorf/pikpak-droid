@@ -1,6 +1,7 @@
 <resources>
     <string name="library_title">影視庫</string>
     <string name="library_sources">影視目錄</string>
+    <string name="library_no_folders">影視庫中還沒有資料夾</string>
     <string name="library_add">新增目錄</string>
     <string name="library_add_destination">加入影視庫</string>
     <string name="library_use_this_folder">新增此目錄</string>

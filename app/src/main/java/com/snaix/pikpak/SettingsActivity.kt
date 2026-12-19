@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.preference.ListPreference
@@ -121,18 +122,13 @@ class SettingsActivity : MiniPlayerHostActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (CoreRuntime.active == null) {
-            startActivity(Intent(this, MainActivity::class.java))
-            finish()
-            return
-        }
         setContentView(R.layout.workspace_settings)
         findViewById<ToolbarLayout>(R.id.workspace_settings_toolbar).showBackButton(onBackPressedDispatcher::onBackPressed)
         addMenuProvider(object : androidx.core.view.MenuProvider {
             override fun onCreateMenu(menu: android.view.Menu, inflater: android.view.MenuInflater) {
                 if (section != null) return
                 menu.add(R.string.preferences_search).apply {
-                    icon = this@SettingsActivity.icon(Symbol.Search)
+                    icon = this@SettingsActivity.toolbarIcon(Symbol.Search)
                     setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
                     setOnMenuItemClickListener {
                         (supportFragmentManager.findFragmentById(R.id.workspace_settings_preferences) as? WorkspacePreferencesFragment)
@@ -144,9 +140,18 @@ class SettingsActivity : MiniPlayerHostActivity() {
 
             override fun onMenuItemSelected(item: android.view.MenuItem) = false
         })
-        afterAppUnlock {
-            section = intent.settingsSection(this)
-            if (savedInstanceState == null || intent.opensBundledTmdbSettings(this)) showSection() else updateTitle()
+        lifecycleScope.launch {
+            (application as DroidApplication).awaitCore()
+            lifecycle.withResumed {
+                if (CoreRuntime.active == null) {
+                    startActivity(Intent(this@SettingsActivity, MainActivity::class.java))
+                    finish()
+                } else afterAppUnlock {
+                    section = intent.settingsSection(this@SettingsActivity)
+                    if (supportFragmentManager.findFragmentById(R.id.workspace_settings_preferences) == null ||
+                        intent.opensBundledTmdbSettings(this@SettingsActivity)) showSection() else updateTitle()
+                }
+            }
         }
     }
 
@@ -416,12 +421,40 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
         })
         addPreference(ListPreference(context).apply {
             key = APPEARANCE_THEME
-            setTitle(R.string.workspace_settings_appearance)
-            setDialogTitle(R.string.workspace_settings_appearance)
+            setTitle(R.string.settings_light_dark)
+            setDialogTitle(R.string.settings_light_dark)
             entries = ThemeMode.entries.map(ThemeMode::label).toTypedArray()
             entryValues = ThemeMode.entries.map(ThemeMode::name).toTypedArray()
             setDefaultValue(ThemeMode.System.name)
             summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            isIconSpaceReserved = false
+        })
+        if (context.hasOneUiPalette()) addPreference(Preference(context).apply {
+            key = APPEARANCE_SYSTEM_COLORS
+            isPersistent = false
+            isIconSpaceReserved = false
+            setTitle(R.string.settings_one_ui_palette)
+            setSummary(R.string.settings_one_ui_palette_hint)
+            // Some One UI releases expose Wallpaper and style directly. Keep the directions
+            // when the settings panel is missing or unavailable for the current profile.
+            val panel = Intent("android.settings.WALLPAPER_SETTINGS").setPackage("com.android.settings")
+            isSelectable = panel.resolveActivity(context.packageManager) != null
+            setOnPreferenceClickListener {
+                try {
+                    startActivity(panel)
+                } catch (_: ActivityNotFoundException) {
+                    isSelectable = false
+                } catch (_: SecurityException) {
+                    isSelectable = false
+                }
+                true
+            }
+        }) else if (android.os.Build.VERSION.SDK_INT >= 31) addPreference(SwitchPreferenceCompat(context).apply {
+            key = APPEARANCE_SYSTEM_COLORS
+            setTitle(R.string.settings_system_colors)
+            setSummaryOn(R.string.settings_palette_system)
+            setSummaryOff(R.string.settings_palette_blue)
+            setDefaultValue(true)
             isIconSpaceReserved = false
         })
         addPreference(SwitchPreferenceCompat(context).apply {
@@ -528,6 +561,10 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
     override fun onResume() {
         super.onResume()
         findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(requireContext())
+        findPreference<Preference>("app_language")?.let { language ->
+            val selected = AppLanguages.current(requireContext())[0]
+            language.summary = selected?.getDisplayName(selected) ?: getString(R.string.app_language_system)
+        }
         val notifications = findPreference<Preference>(NOTIFICATIONS) ?: return
         val manager = requireContext().getSystemService(NotificationManager::class.java)
         notifications.summary = when {

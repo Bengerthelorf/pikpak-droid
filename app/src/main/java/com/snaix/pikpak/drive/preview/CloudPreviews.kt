@@ -367,7 +367,8 @@ internal class FileThumbnailView(
             params.height = size
             image.layoutParams = params
         }
-        image.scaleType = if (picture == null) ImageView.ScaleType.CENTER_INSIDE else ImageView.ScaleType.CENTER_CROP
+        // One UI icons are 24dp vectors. Scale them to the requested slot on the grid, too.
+        image.scaleType = if (picture == null) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
         image.outlineProvider = if (picture == null) ViewOutlineProvider.BACKGROUND else thumbnailOutline
         image.clipToOutline = picture != null
     }

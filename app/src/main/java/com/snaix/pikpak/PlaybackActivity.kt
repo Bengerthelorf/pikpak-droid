@@ -39,6 +39,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
+import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -46,6 +47,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.AudioAttributes
@@ -79,7 +81,7 @@ import com.snaix.pikpak.player.danmaku.createVideoLayer
 import com.snaix.pikpak.player.video.*
 import com.snaix.pikpak.settings.DeveloperOptions
 import com.snaix.pikpak.settings.appearancePreferences
-import com.snaix.pikpak.settings.applySavedTheme
+import com.snaix.pikpak.settings.appearanceTheme
 import com.snaix.pikpak.transfer.TransferHistory
 import com.snaix.pikpak.transfer.TransferSession
 import com.snaix.pikpak.ui.*
@@ -91,6 +93,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.json.JSONArray
@@ -244,15 +247,7 @@ class PlaybackActivity : PrivacyActivity() {
     private var activeSecondUri: Uri? = null
     private var activeSecondName: String? = null
     private val chooseSecondSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val expected = secondPickerEpisode
-        secondPickerEpisode = null
-        if (uri != null && expected == episodeGeneration.value && ownsPlaybackData()) {
-            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
-            if (!supportsSecondSubtitle(name) || uri == subtitle?.uri) {
-                Toast.makeText(this, R.string.subtitle_second_unsupported, Toast.LENGTH_SHORT).show()
-            } else loadSecondSubtitle(uri, name, remember = true)
-        }
+        receiveDocument(PlayerDocument.Second, uri)
     }
 
     private var playbackAccountSession: AccountSession? = null
@@ -387,14 +382,56 @@ class PlaybackActivity : PrivacyActivity() {
     private var hasPlayed = false
     private val pipSupported get() = !audio && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
+    private enum class PlayerDocument { Caption, Second, Comments }
+    private var commentsPickerEpisode: Long? = null
+    private var pendingDocument: Pair<PlayerDocument, Uri>? = null
     private val chooseSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val episode = subtitlePickerEpisode
-        subtitlePickerEpisode = null
-        if (uri != null && ::player.isInitialized && episode == episodeGeneration.value) importSubtitle(uri)
+        receiveDocument(PlayerDocument.Caption, uri)
+    }
+    // Register all launchers before STARTED. The video layer may be built later after account restoration.
+    private val chooseComments = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        receiveDocument(PlayerDocument.Comments, uri)
+    }
+
+    private fun receiveDocument(kind: PlayerDocument, uri: Uri?) {
+        if (uri == null) return
+        pendingDocument = kind to uri
+        afterAppUnlock { dispatchDocument() }
+    }
+
+    private fun dispatchDocument() {
+        if (!::player.isInitialized || appLocked) return
+        val (kind, uri) = pendingDocument ?: return
+        pendingDocument = null
+        val expected = when (kind) {
+            PlayerDocument.Caption -> subtitlePickerEpisode.also { subtitlePickerEpisode = null }
+            PlayerDocument.Second -> secondPickerEpisode.also { secondPickerEpisode = null }
+            PlayerDocument.Comments -> commentsPickerEpisode.also { commentsPickerEpisode = null }
+        }
+        if (expected != episodeGeneration.value || !ownsPlaybackData()) return
+        if (kind == PlayerDocument.Comments) {
+            videoLayer?.openDocument(uri)
+            return
+        }
+        lifecycleScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                }.getOrNull()
+            }
+            if (expected != episodeGeneration.value || !ownsPlaybackData()) return@launch
+            when {
+                name == null -> Toast.makeText(this@PlaybackActivity, R.string.ui_load_subtitle_failed, Toast.LENGTH_SHORT).show()
+                kind == PlayerDocument.Caption -> importSubtitle(uri, name)
+                !supportsSecondSubtitle(name) || uri == subtitle?.uri ->
+                    Toast.makeText(this@PlaybackActivity, R.string.subtitle_second_unsupported, Toast.LENGTH_SHORT).show()
+                else -> loadSecondSubtitle(uri, name, remember = true)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        applySavedTheme()
         super.onCreate(savedInstanceState)
         if (appLocked) {
             // A restored player must not resolve or start media in a locked process.
@@ -404,6 +441,116 @@ class PlaybackActivity : PrivacyActivity() {
         }
         inPip = isInPictureInPictureMode
         InAppPlayback.takeRecovery()?.let(::setIntent)
+        val snapshot = intent.getBundleExtra(InAppPlayback.EXTRA_RECOVER)
+            ?: savedInstanceState?.getBundle("playerState") ?: savedInstanceState
+        pendingDocument = snapshot?.getString("pendingDocument")?.let { name ->
+            PlayerDocument.entries.firstOrNull { it.name == name }?.let { kind ->
+                snapshot.getString("pendingDocumentUri")?.let { kind to Uri.parse(it) }
+            }
+        }
+        val route = snapshot?.let { BundleCompat.getParcelable(it, "recoveryRoute", Intent::class.java) } ?: intent
+        val expected = route.getStringExtra("accountGeneration")
+        val current = (application as DroidApplication).accounts.current.value
+        if (snapshot != null && expected != null && (current?.generation != expected ||
+                route.getStringExtra("id") != intent.getStringExtra("id") ||
+                (intent.data == null && !intent.hasExtra("sources")))) {
+            restorePlayer(snapshot, route)
+        } else initializePlayer(snapshot)
+    }
+
+    private var restoringPlayback: Bundle? = null
+
+    private fun restorePlayer(snapshot: Bundle, route: Intent) {
+        restoringPlayback = snapshot
+        val app = application as DroidApplication
+        val epoch = privacy.accessEpoch
+        val offline = route.getBooleanExtra("offlineDownload", false)
+        fun available() = !isFinishing && !isDestroyed && !appLocked && privacy.accessEpoch == epoch
+        setContentView(FrameLayout(this).apply {
+            addView(LoadingIndicator(context).apply {
+                contentDescription = getString(R.string.ui_restoring)
+            }, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+        })
+        lifecycleScope.launch {
+            val model = app.cloudModel
+            val stamp = model.awaitSession()
+            lifecycle.withResumed { }
+            val access = model.playbackAccess()
+            if (!available() || stamp == null || stamp.restoreId != route.getStringExtra("restoreId") ||
+                access == null || access.stamp != stamp || snapshot.getString("episodeFile") != route.getStringExtra("id")) {
+                if (available()) Toast.makeText(this@PlaybackActivity, R.string.ui_session_unavailable, Toast.LENGTH_SHORT).show()
+                finish()
+                return@launch
+            }
+            val refreshed = try {
+                PlaybackIntents.restore(this@PlaybackActivity, model, access, route)
+            } catch (error: Exception) {
+                coroutineContext.ensureActive()
+                null
+            }
+            lifecycle.withResumed {
+                if (!available() || model.playbackAccess() != access) {
+                    finish()
+                } else if (refreshed == null) {
+                    // Never fall back to a stale cloud URL or a revoked URI.
+                    showRestoreFailure(snapshot, route, offline)
+                } else {
+                    restoringPlayback = null
+                    setIntent(refreshed)
+                    initializePlayer(snapshot)
+                    if (::player.isInitialized && !isFinishing) {
+                        startVisiblePlayer()
+                        resumePlayer()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showRestoreFailure(snapshot: Bundle, route: Intent, offline: Boolean) {
+        val panel = column().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(32), dp(24), dp(32))
+            addView(ImageView(context).apply {
+                setImageDrawable(context.icon(Symbol.Info, context.accentColor()))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            addFullWidth(label(getString(R.string.ui_play_failed), 20f).apply {
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(16), 0, dp(8))
+                ViewCompat.setAccessibilityHeading(this, true)
+            })
+            val explanation = if (offline) R.string.offline_access_lost else R.string.playback_restore_failed
+            addFullWidth(label(getString(explanation), secondary = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(28))
+            })
+            addFullWidth(primaryAction().apply {
+                setText(R.string.ui_retry_playback)
+                setOnClickListener { if (!appLocked && !isFinishing) restorePlayer(snapshot, route) }
+            })
+            addView(button(getString(R.string.drawer_back)) { finish() }.apply {
+                minimumHeight = context.controlTouchSize
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = resources.getDimensionPixelSize(R.dimen.action_button_spacing)
+            })
+        }
+        setContentView(android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            addView(panel)
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+            panel.addOnLayoutChangeListener { view, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if (right - left != oldRight - oldLeft) view.centerActionColumn(right - left)
+            }
+        })
+    }
+
+    private fun initializePlayer(savedInstanceState: Bundle?) {
         val generation = intent.getStringExtra("accountGeneration")
         if (generation != null) {
             playbackAccountSession = (application as DroidApplication).accounts.current.value
@@ -464,6 +611,7 @@ class PlaybackActivity : PrivacyActivity() {
         readSubtitleOptions()
         if (restored?.getBoolean("subtitlePickerOpen") == true) subtitlePickerEpisode = episodeGeneration.value
         if (restored?.getBoolean("secondPickerOpen") == true) secondPickerEpisode = episodeGeneration.value
+        if (restored?.getBoolean("commentsPickerOpen") == true) commentsPickerEpisode = episodeGeneration.value
         val owner = intent.getStringExtra("watchOwner")
         if (local == null && mediaId.isNotBlank() && owner != null) {
             val verified = intent.getBooleanExtra("reportWatchProgress", false) &&
@@ -600,13 +748,17 @@ class PlaybackActivity : PrivacyActivity() {
         if (restored?.getBoolean("fullscreen") == true) {
             toggleFullscreen(true, restored.getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE))
         }
-        load(selected, position, restored?.getBoolean("playing", true) ?: true)
+        val deadline = restored?.getLong("sleepDeadline")?.takeIf { it > 0L }
+        val timerExpired = deadline != null && deadline <= SystemClock.elapsedRealtime()
+        if (deadline != null && !timerExpired) scheduleSleep(deadline)
+        load(selected, position, !timerExpired && (restored?.getBoolean("playing", true) ?: true))
         if (restored?.getBoolean("upscaleRepark") == true) InAppPlayback.park(this)
         if (cloudSubtitle == null && savedCaptionId != null && savedCaptionName != null) {
             attachCloudSubtitle(CloudSubtitle(savedCaptionId, savedCaptionName), preferSidecar, remember = false)
         } else restoreCloudSubtitle()
         onBackPressedDispatcher.addCallback(this, fullscreenBack)
         onBackPressedDispatcher.addCallback(this, lockedBack)
+        dispatchDocument()
     }
 
     private fun attachQueue(linked: PlaybackQueueSession, id: String) {
@@ -790,6 +942,8 @@ class PlaybackActivity : PrivacyActivity() {
         fetchingSubtitle = false
         subtitlePickerEpisode = null
         secondPickerEpisode = null
+        commentsPickerEpisode = null
+        pendingDocument = null
         secondSubtitleJob?.cancel()
         secondSubtitle?.track = null
         activeSecondName = null
@@ -1015,7 +1169,7 @@ class PlaybackActivity : PrivacyActivity() {
                     reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
                     resumeOnStart = false
                     episodeJob?.cancel()
-                    stopBackgroundAudio(pause = false)
+                    stopBackgroundAudio(pause = false, clearTimer = false)
                 }
             }
 
@@ -1062,12 +1216,15 @@ class PlaybackActivity : PrivacyActivity() {
             videoLayer?.save(this)
             skipState.save(this)
             putString("episodeFile", mediaId)
+            if (playbackAccountSession != null) putParcelable("recoveryRoute", PlaybackIntents.recoveryRoute(intent))
             putBoolean("subtitlePickerOpen", subtitlePickerEpisode == episodeGeneration.value)
             putBoolean("secondPickerOpen", secondPickerEpisode == episodeGeneration.value)
+            putBoolean("commentsPickerOpen", commentsPickerEpisode == episodeGeneration.value)
             putString("activeSecondUri", activeSecondUri?.toString())
             putString("activeSecondName", activeSecondName)
             putLong("position", playbackPosition())
             putBoolean("playing", wantsPlayback)
+            sleepAt?.let { putLong("sleepDeadline", it) }
             putBoolean("skipSavedRoute", skipSavedRoute)
             putString("videoPreset", videoPreset.name)
             putInt("frameMultiplier", frameMultiplier)
@@ -1093,7 +1250,14 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putAll(rebuildingPlayback ?: playbackSnapshot())
+        // Keep our snapshot separate from the window and ActivityResultRegistry bundles.
+        // A recreation during link resolution must not replay framework state from an older host.
+        val snapshot = restoringPlayback?.let(::Bundle) ?: rebuildingPlayback ?: playbackSnapshot()
+        pendingDocument?.let { (kind, uri) ->
+            snapshot.putString("pendingDocument", kind.name)
+            snapshot.putString("pendingDocumentUri", uri.toString())
+        }
+        outState.putBundle("playerState", snapshot)
         super.onSaveInstanceState(outState)
     }
 
@@ -1233,6 +1397,10 @@ class PlaybackActivity : PrivacyActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (::player.isInitialized) startVisiblePlayer()
+    }
+
+    private fun startVisiblePlayer() {
         diagnosticsForeground = true
         refreshDiagnostics()
         returnFromMini()
@@ -1254,6 +1422,10 @@ class PlaybackActivity : PrivacyActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::player.isInitialized) resumePlayer()
+    }
+
+    private fun resumePlayer() {
         videoLayer?.foreground(!compactVideo)
         window.decorView.post { applySavedRouting() }
         exitingPip = false
@@ -1279,7 +1451,7 @@ class PlaybackActivity : PrivacyActivity() {
 
     internal fun resumeVisiblePlayback() {
         setHiddenVideo(false)
-        if (::player.isInitialized && resumeOnStart) {
+        if (::player.isInitialized && !reconcileSleepTimer() && resumeOnStart) {
             resumeOnStart = false
             player.play()
         }
@@ -1556,9 +1728,10 @@ class PlaybackActivity : PrivacyActivity() {
         installSourceListener(sourceRevision, episodeGeneration.value)
         updateDurationVisibility()
         val canPlay = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || isInPictureInPictureMode ||
-            InAppPlayback.hostIsVisible(this)
-        resumeOnStart = autoPlay && !canPlay
-        player.playWhenReady = autoPlay && canPlay
+            InAppPlayback.hostIsVisible(this) || backgroundAudioActive()
+        val play = autoPlay && !reconcileSleepTimer()
+        resumeOnStart = play && !canPlay
+        player.playWhenReady = play && canPlay
         player.prepare()
         updateDownloadPriority()
     }
@@ -1776,9 +1949,7 @@ class PlaybackActivity : PrivacyActivity() {
         }
     }
 
-    private fun importSubtitle(uri: Uri) {
-        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
+    private fun importSubtitle(uri: Uri, name: String) {
         val mime = subtitleMime(name)
         if (mime == null) {
             Toast.makeText(this, getString(R.string.ui_subtitle_file_types), Toast.LENGTH_SHORT).show()
@@ -2089,7 +2260,7 @@ class PlaybackActivity : PrivacyActivity() {
     private fun showPlayer() {
         // Controls drawn over the video use night resources even on a light workspace.
         // Keep the Activity as the base so the display, density and window services stay intact.
-        val mediaContext = ContextThemeWrapper(this, R.style.AppTheme).apply {
+        val mediaContext = ContextThemeWrapper(this, appearanceTheme()).apply {
             applyOverrideConfiguration(Configuration().apply { uiMode = Configuration.UI_MODE_NIGHT_YES })
         }
         playerRoot = FrameLayout(mediaContext).apply { setBackgroundColor(Color.BLACK) }
@@ -2136,9 +2307,18 @@ class PlaybackActivity : PrivacyActivity() {
         applyCaptionAppearance(playerSurface)
         videoOutput(playerSurface)
         if (!audio) {
-            val layer = createVideoLayer(this, playerSurface, mediaName, mediaId, playbackAccount, offlinePlayback) { launching ->
-                launchingAnotherScreen = launching
+            val layer = createVideoLayer(this, playerSurface, mediaName, mediaId, playbackAccount, offlinePlayback) {
+                commentsPickerEpisode = episodeGeneration.value
+                launchingAnotherScreen = true
                 updatePipParams()
+                try {
+                    chooseComments.launch(arrayOf("text/xml", "application/xml", "application/octet-stream"))
+                } catch (_: RuntimeException) {
+                    commentsPickerEpisode = null
+                    launchingAnotherScreen = false
+                    updatePipParams()
+                    Toast.makeText(this, R.string.danmaku_failed, Toast.LENGTH_SHORT).show()
+                }
             }
             videoLayer = layer
             secondSubtitle = SecondSubtitleOverlay(player, { subtitleOptions }) { top, bottom ->
@@ -2422,13 +2602,12 @@ class PlaybackActivity : PrivacyActivity() {
         }
     }
 
-    private fun stopBackgroundAudio(pause: Boolean) {
+    private fun stopBackgroundAudio(pause: Boolean, clearTimer: Boolean = true) {
         val lease = backgroundAudio
         backgroundAudio = null
         if (lease != null) BackgroundAudio.release(this, lease)
         if (lease != null && ::player.isInitialized) player.setWakeMode(C.WAKE_MODE_NONE)
-        playbackHandler.removeCallbacks(sleep)
-        sleepAt = null
+        if (clearTimer) cancelSleep()
         if (pause && ::player.isInitialized) {
             resumeOnStart = false
             episodeJob?.cancel()
@@ -2439,12 +2618,35 @@ class PlaybackActivity : PrivacyActivity() {
         updatePipParams()
     }
 
+    private fun cancelSleep() {
+        playbackHandler.removeCallbacks(sleep)
+        sleepAt = null
+    }
+
+    // Handler delays count uptime. Reconcile with elapsed time after deep sleep before
+    // starting foreground, mini-player or replacement media playback.
+    private fun reconcileSleepTimer(): Boolean {
+        val deadline = sleepAt ?: return false
+        if (deadline <= SystemClock.elapsedRealtime()) {
+            stopBackgroundAudio(pause = true)
+            return true
+        }
+        scheduleSleep(deadline)
+        return false
+    }
+
+    private fun scheduleSleep(deadline: Long) {
+        playbackHandler.removeCallbacks(sleep)
+        sleepAt = deadline
+        playbackHandler.postDelayed(sleep, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+    }
+
     private fun audioControls() {
         if (appLocked || isFinishing || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val active = backgroundAudioActive()
         val options = buildList {
             add(getString(if (active) R.string.audio_background_off else R.string.audio_background_on) to {
-                if (active) stopBackgroundAudio(pause = !playbackIsVisible())
+                if (active) stopBackgroundAudio(pause = !playbackIsVisible(), clearTimer = false)
                 else {
                     val selected = session
                     if (selected != null && player.playWhenReady &&
@@ -2465,16 +2667,10 @@ class PlaybackActivity : PrivacyActivity() {
             })
             for (minutes in listOf(15, 30, 60)) {
                 add(getString(R.string.audio_sleep, minutes) to {
-                    playbackHandler.removeCallbacks(sleep)
-                    sleepAt = SystemClock.elapsedRealtime() + minutes * 60_000L
-                    playbackHandler.postDelayed(sleep, minutes * 60_000L)
-                    Unit
+                    scheduleSleep(SystemClock.elapsedRealtime() + minutes * 60_000L)
                 })
             }
-            if (sleepAt != null) add(getString(R.string.audio_sleep_cancel) to {
-                playbackHandler.removeCallbacks(sleep)
-                sleepAt = null
-            })
+            if (sleepAt != null) add(getString(R.string.audio_sleep_cancel) to ::cancelSleep)
         }
         AlertDialog.Builder(this).setTitle(R.string.audio_background)
             .setItems(options.map { it.first }.toTypedArray()) { _, index ->

@@ -147,7 +147,7 @@ internal object InAppPlayback {
     fun saveParkedState(from: MiniPlayerHostActivity): Bundle? {
         val owner = ownerForHost(from) ?: return null
         return Bundle().apply {
-            putParcelable("launch", Intent(owner.intent))
+            putParcelable("launch", PlaybackIntents.recoveryRoute(owner.intent))
             putBundle("playback", owner.playbackSnapshot())
         }
     }

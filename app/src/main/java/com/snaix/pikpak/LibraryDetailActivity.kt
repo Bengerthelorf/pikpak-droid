@@ -1,5 +1,6 @@
 package com.snaix.pikpak
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
@@ -8,6 +9,7 @@ import android.view.View
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -47,6 +49,7 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
     )
 
     private var request: LibraryWindow? = null
+    private var restoring: Bundle? = null
     private lateinit var actions: CloudActions
     private lateinit var detail: LibraryDetailLayout
     private lateinit var list: RecyclerView
@@ -55,12 +58,25 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        val launch = LibraryWindow.from(intent)
-        if (launch == null || !launch.containsCurrentRoute()) {
-            launch?.release()
-            finish()
-            return
+        restoring = LibraryWindow.pendingState(savedInstanceState)
+        LibraryWindow.attach(this, restoring, detail = true) { launch ->
+            showDetail(launch, restoring)
+            restoring = null
         }
+    }
+
+    private var restoredScroll: android.os.Parcelable? = null
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        restoring?.let(outState::putAll)
+        request?.save(outState)
+        if (::list.isInitialized) outState.putParcelable("detailScroll", restoredScroll ?: list.layoutManager?.onSaveInstanceState())
+    }
+
+    private fun showDetail(launch: LibraryWindow, saved: Bundle?) {
+        @Suppress("DEPRECATION")
+        restoredScroll = saved?.getParcelable("detailScroll")
         request = launch
         val model = launch.model
         actions = CloudActions(this, model)
@@ -68,7 +84,11 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
             override fun handleOnBackPressed() = model.cancelOpening()
         }
         onBackPressedDispatcher.addCallback(this, cancelPlayback)
-        lifecycleScope.launch { model.observe { model.openingPlayback }.collect { cancelPlayback.isEnabled = it } }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.observe { model.openingPlayback && launch.isCurrent() }.collect { cancelPlayback.isEnabled = it }
+            }
+        }
         detail = LibraryDetailLayout(this, onBackPressedDispatcher::onBackPressed, ::showOptions)
         detail.setPageTitle(launch.route.title)
         rows = WorkspaceAdapter(lifecycleScope, model.previews, model.folderCovers, onLibraryColors = { key, colors ->
@@ -114,7 +134,9 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
             val hero = items.firstOrNull()?.libraryHero
             val adultMatch = data.library?.let { library -> library.workContaining(fileId)?.let(library::adultMetadata) }
             detail.expectArtwork(hero?.artworkKey)
-            detail.showArtworkBehindHeader(hero != null)
+            detail.bindHeader(hero)
+            WindowCompat.getInsetsController(window, detail).isAppearanceLightStatusBars =
+                hero?.hasArtwork == false && (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
             detail.showLoading(data.busy ?: when {
                 data.adultArtworkLoading -> getText(R.string.library_adult_artwork_loading)
                 data.metadataLoading && adultMatch == null -> getText(R.string.library_metadata_loading_match)
@@ -127,25 +149,22 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
                 hero == null -> listOf(error)
                 else -> listOf(items.first(), error) + items.drop(1)
             }, incremental = true)
+            if (hero != null && !data.loading) restoredScroll?.let {
+                list.layoutManager?.onRestoreInstanceState(it)
+                restoredScroll = null
+            }
             detail.updateHeader(list)
         }
         val formatChanges = LibraryOriginalFormats.changes
         render(snapshot(), formatChanges.value)
         lifecycleScope.launch {
-            model.observe { snapshot().takeIf { launch.containsCurrentRoute() } }
-                .combine(formatChanges) { data, revision -> data to revision }
-                .collect { (state, revision) -> if (state == null) finish() else render(state, revision) }
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                model.observe { model.notice.takeIf { launch.isCurrent() } }.collect { message ->
-                    if (message != null && launch.isCurrent()) {
-                        if (!appLocked) actions.showNotice(message)
-                        model.notice = null
-                    }
-                }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.observe { if (launch.containsCurrentRoute()) snapshot() else null }
+                    .combine(formatChanges) { data, revision -> data to revision }
+                    .collect { (state, revision) -> if (state == null) finish() else render(state, revision) }
             }
         }
+        actions.observeNotices(launch::isCurrent)
     }
 
     private fun showOptions(anchor: View) {

@@ -120,6 +120,7 @@ internal fun appSettingsSections(context: Context, owner: String): List<Personal
         DeviceSettingsSync(context, owner).section(),
         preferencesSection("appearance", prefs, mapOf(
             APPEARANCE_THEME to ThemeMode.System.name, APPEARANCE_THUMBNAILS to true,
+            APPEARANCE_SYSTEM_COLORS to true,
             APPEARANCE_STARTUP_PAGE to "Files", AUTO_APP_UPDATE_CHECK to true,
             DrawerQuotaPreferences.VISIBLE_KEY to DrawerQuotaPreferences.defaultVisible,
             DrawerQuotaPreferences.DENSITY_KEY to "Simple", "drawer_more_expanded" to false,

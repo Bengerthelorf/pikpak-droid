@@ -6,6 +6,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.snaix.pikpak.update.CoreInstall
 import com.snaix.pikpak.update.InstallState
 import android.app.Activity
+import android.content.Context
+import android.view.View
+import androidx.appcompat.widget.SeslProgressBar
+import androidx.preference.PreferenceViewHolder
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
@@ -33,10 +37,39 @@ class CoreSettingsActivity : MiniPlayerHostActivity() {
     }
 }
 
+/** Busy rows show readable status without acting like a disabled retry button. */
+private class CoreProgressPreference(context: Context) : Preference(context) {
+    init {
+        layoutResource = R.layout.oneui_progress_preference
+        isIconSpaceReserved = false
+        isSelectable = false
+    }
+
+    var phase: InstallState = InstallState.Idle
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyChanged()
+        }
+
+    override fun onBindViewHolder(holder: PreferenceViewHolder) {
+        super.onBindViewHolder(holder)
+        val bar = holder.findViewById(R.id.preference_progress) as SeslProgressBar
+        val downloading = phase as? InstallState.Downloading
+        val pending = phase == InstallState.Checking || phase == InstallState.Verifying || phase is InstallState.Probe
+        bar.visibility = if (pending || downloading != null) View.VISIBLE else View.GONE
+        bar.isIndeterminate = pending
+        if (downloading != null) {
+            bar.max = 100
+            bar.progress = downloading.percent
+        }
+    }
+}
+
 class CorePreferences : PreferenceFragmentCompat() {
     private val install by lazy { ViewModelProvider(this)[CoreInstall::class.java] }
     private lateinit var current: Preference
-    private lateinit var checkUpdates: Preference
+    private lateinit var checkUpdates: CoreProgressPreference
     private lateinit var restore: Preference
     private lateinit var close: Preference
     private var expectedVersion: String? = null
@@ -71,7 +104,10 @@ class CorePreferences : PreferenceFragmentCompat() {
             preferenceScreen.addPreference(this)
         }
         current = row("")
-        checkUpdates = row(getString(R.string.ui_check_core_updates), install::check)
+        checkUpdates = CoreProgressPreference(context).apply {
+            setOnPreferenceClickListener { install.check(); true }
+            preferenceScreen.addPreference(this)
+        }
         restore = row("") {
             val target = if (CoreRuntime.pending(context) != CoreRuntime.active) CoreRuntime.active
                 else CoreRuntime.previous(context)
@@ -90,8 +126,9 @@ class CorePreferences : PreferenceFragmentCompat() {
         }
         preferenceScreen.applySummaryColors()
         if (expectedHash != null) install.state.value = InstallState.Verifying
-        if (!CoreRuntime.restartRequired && CoreRuntime.active == null && install.state.value == InstallState.Idle) install.check()
         lifecycleScope.launch {
+            (context.applicationContext as DroidApplication).awaitCore()
+            if (!CoreRuntime.restartRequired && CoreRuntime.active == null && install.state.value == InstallState.Idle) install.check()
             repeatOnLifecycle(Lifecycle.State.RESUMED) { install.state.collect(::render) }
         }
     }
@@ -110,15 +147,23 @@ class CorePreferences : PreferenceFragmentCompat() {
         ).joinToString("\n")
         checkUpdates.title = when (state) {
             InstallState.Checking -> getString(R.string.core_checking)
-            is InstallState.Downloading -> getString(R.string.core_downloading, state.version, state.percent)
+            is InstallState.Downloading -> getString(R.string.core_downloading, state.percent)
             InstallState.Verifying, is InstallState.Probe -> getString(R.string.core_verifying)
             else -> getString(if (active == null) R.string.ui_retry else R.string.ui_check_core_updates)
         }
-        checkUpdates.summary = (state as? InstallState.Message)?.text ?: getString(R.string.ui_core_updates_description)
-        checkUpdates.isEnabled = state == InstallState.Idle || state is InstallState.Message
-        restore.isVisible = active != null && fallback != null && checkUpdates.isEnabled
+        checkUpdates.summary = when (state) {
+            is InstallState.Downloading -> getString(R.string.core_download_details,
+                state.release.version, readableBytes(state.release.size))
+            is InstallState.Message -> state.text
+            InstallState.Idle -> getString(R.string.ui_core_updates_description)
+            else -> null
+        }
+        checkUpdates.phase = state
+        val ready = state == InstallState.Idle || state is InstallState.Message
+        checkUpdates.isSelectable = ready
+        restore.isVisible = active != null && fallback != null && ready
         restore.title = getString(R.string.core_restore_version, fallback?.version.orEmpty())
-        close.isVisible = switching && checkUpdates.isEnabled
+        close.isVisible = switching && ready
         if (CoreRuntime.restartRequired) {
             checkUpdates.isVisible = false
             close.isVisible = true

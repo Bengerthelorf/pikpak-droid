@@ -85,7 +85,7 @@ internal object IncomingFiles {
 
 internal fun MainActivity.previewIncomingFiles(
     selection: IncomingFiles.Selection, session: TransferSession, model: CloudModel, actions: CloudActions,
-    latest: () -> Boolean,
+    latest: () -> Boolean, handled: () -> Unit,
 ) {
     fun current() = latest() && !appLocked && !isFinishing && !isDestroyed && session == model.transferSession() &&
         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -95,7 +95,10 @@ internal fun MainActivity.previewIncomingFiles(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (current()) model.notice = getString(R.string.upload_share_unavailable)
+            if (current()) {
+                handled()
+                model.notice = getString(R.string.upload_share_unavailable)
+            }
             return@launch
         }
         if (!current()) return@launch
@@ -121,6 +124,7 @@ internal fun MainActivity.previewIncomingFiles(
                     if (current()) model.uploadShared(files, folder, session)
                 }.create())
         }
+        handled()
         val route = model.currentFolderRoute()
         val root = getString(R.string.ui_cloud_drive)
         preview(route?.folders?.lastOrNull() ?: Folder("", root), route?.details(root) ?: root)

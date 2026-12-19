@@ -36,10 +36,12 @@ jobs:
           : "${DANDANPLAY_APP_ID:?Missing DANDANPLAY_APP_ID}"
           : "${DANDANPLAY_APP_SECRET:?Missing DANDANPLAY_APP_SECRET}"
           : "${TMDB_API_READ_TOKEN:?Missing TMDB_API_READ_TOKEN}"
-          ./gradlew --no-daemon --no-build-cache :app:assembleRelease
+          ./gradlew --no-daemon --no-build-cache :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
           mkdir dist
           cp app/build/outputs/apk/release/app-release-unsigned.apk dist/PikPak-Droid-arm64-unsigned.apk
           python3 .github/verify-apk.py dist/PikPak-Droid-arm64-unsigned.apk
+          python3 .github/check-theme.py --qa --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
+          python3 .github/check-theme.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" dist/PikPak-Droid-arm64-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: PikPak-Droid-arm64-unsigned-${{ github.sha }}

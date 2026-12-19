@@ -54,7 +54,10 @@ internal data class TransferNoticePolicy(
     }
 }
 
-internal data class TransferRef(val tab: TaskTab, val id: String, val owner: String, val generation: String? = null) {
+internal data class TransferRef(
+    val tab: TaskTab, val id: String, val owner: String, val generation: String? = null,
+    val restoreId: String? = null,
+) {
     val tag get() = "${tab.name}/$owner/$id"
 
     fun notification(context: Context, state: TransferNotice, policy: TransferNoticePolicy = TransferNoticePolicy.read(context)): Notification {
@@ -67,6 +70,7 @@ internal data class TransferRef(val tab: TaskTab, val id: String, val owner: Str
                 .appendPath(tag).appendPath(generation.orEmpty()).build())
             .putExtra("owner", owner).putExtra("tab", tab.name).putExtra("task", id)
             .putExtra(TransferService.ACCOUNT_GENERATION, generation)
+            .putExtra(TransferService.DETAIL_SELECTION, restoreId)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val tap = PendingIntent.getActivity(context, 0, route, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val public = Notification.Builder(context, channel)
@@ -168,7 +172,7 @@ class TransferService : Service() {
             if (watching.isEmpty()) stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        val ref = TransferRef(tab, id, owner, stamp.generation)
+        val ref = TransferRef(tab, id, owner, stamp.generation, stamp.restoreId)
         val initial = TransferNotice(tab.title, getString(R.string.ui_waiting_for_status), null)
         watching.putIfAbsent(ref, initial)
         if (primary == null) {
@@ -257,6 +261,7 @@ class TransferService : Service() {
     companion object {
         internal const val DETAIL = "com.snaix.pikpak.TRANSFER_DETAIL"
         internal const val ACCOUNT_GENERATION = "account_generation"
+        internal const val DETAIL_SELECTION = "detail_selection"
         private const val FRONT = 7410
         private const val SECONDARY = 7411
 

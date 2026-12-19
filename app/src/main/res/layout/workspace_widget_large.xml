@@ -42,7 +42,9 @@
 
                     <ImageView
                         android:id="@+id/widget_entry_one_artwork"
-                        style="@style/WorkspaceWidgetEntryArtwork" />
+                        style="@style/WorkspaceWidgetEntryArtwork"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no" />
 
                     <LinearLayout style="@style/WorkspaceWidgetEntryCaption">
 
@@ -64,7 +66,9 @@
 
                     <ImageView
                         android:id="@+id/widget_entry_two_artwork"
-                        style="@style/WorkspaceWidgetEntryArtwork" />
+                        style="@style/WorkspaceWidgetEntryArtwork"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no" />
 
                     <LinearLayout style="@style/WorkspaceWidgetEntryCaption">
 

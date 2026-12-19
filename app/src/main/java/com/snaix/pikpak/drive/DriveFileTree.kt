@@ -15,6 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.snaix.pikpak.R
+import com.snaix.pikpak.settings.appearanceTheme
 import com.snaix.pikpak.account.appPrivacy
 import com.snaix.pikpak.cloud.CloudFile
 import com.snaix.pikpak.cloud.Folder
@@ -94,7 +95,7 @@ internal fun showDriveTree(activity: AppCompatActivity, model: CloudModel, actio
     val context = activity
     val collator = Collator.getInstance(context.resources.configuration.locales[0])
     val tree = DriveFileTree(root) { a, b -> collator.compare(a.name, b.name) }
-    val dialog = AppCompatDialog(activity, R.style.AppTheme)
+    val dialog = AppCompatDialog(activity, activity.appearanceTheme())
     dialog.supportRequestWindowFeature(Window.FEATURE_NO_TITLE)
     val canvas = DriveMindMapView(context)
     val surface = context.themeColor(android.R.attr.colorBackground, 0xfff7f7fa.toInt())

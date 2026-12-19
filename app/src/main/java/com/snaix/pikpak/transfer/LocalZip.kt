@@ -26,6 +26,9 @@ internal class LocalZip private constructor(
 ) : AutoCloseable {
     private data class Output(val document: DocumentFile, val directory: Boolean)
 
+    fun selection(source: android.net.Uri, paths: Set<String>, name: String) =
+        TransferPickerState.Zip(source, staged.name, staged.length(), paths, name)
+
     override fun close() { staged.delete() }
 
     fun extract(
@@ -136,6 +139,48 @@ internal class LocalZip private constructor(
     }
 
     companion object {
+        private val archiveName = Regex("resource-archive-[-0-9]+[.]zip")
+
+        fun discard(directory: File, name: String) {
+            if (archiveName.matches(name)) File(directory, name).delete()
+        }
+
+        fun reopen(directory: File, draft: TransferPickerState.Zip, checkpoint: () -> Unit): LocalZip {
+            require(archiveName.matches(draft.staged) && resourceComponent(draft.name))
+            val file = File(directory, draft.staged)
+            require(file.isFile && file.length() == draft.size && draft.size in 1..ZIP_INPUT_LIMIT)
+            val members = inspect(file, checkpoint)
+            require(draft.paths.isNotEmpty() && members.mapTo(hashSetOf(), LocalMember::path).containsAll(draft.paths))
+            return LocalZip(file, members)
+        }
+
+        private fun inspect(staged: File, checkpoint: () -> Unit) = ZipFile(staged).use { archive ->
+            require(archive.size() <= ZIP_ENTRIES_LIMIT)
+            val seen = HashSet<String>()
+            val files = mutableListOf<LocalMember>()
+            val directories = mutableListOf<String>()
+            val entries = archive.entries()
+            while (entries.hasMoreElements()) {
+                checkpoint()
+                val entry = entries.nextElement()
+                val path = if (entry.isDirectory) entry.name.removeSuffix("/") else entry.name
+                memberPath(path)
+                require(seen.add(path)) { "Duplicate archive path" }
+                if (entry.isDirectory) directories += path
+                else {
+                    require(entry.size in 0..ZIP_OUTPUT_LIMIT)
+                    files += LocalMember(path, entry.size)
+                }
+            }
+            val names = files.mapTo(hashSetOf(), LocalMember::path)
+            for (directory in directories) {
+                val parts = memberPath(directory)
+                require((1..parts.size).none { parts.take(it).joinToString("/") in names })
+            }
+            resourceTree(files)
+            files
+        }
+
         fun read(input: InputStream, cache: File, checkpoint: () -> Unit): LocalZip {
             val staged = File.createTempFile("resource-archive-", ".zip", cache)
             try {
@@ -153,32 +198,7 @@ internal class LocalZip private constructor(
                         output.write(buffer, 0, read)
                     }
                 }
-                val members = ZipFile(staged).use { archive ->
-                    require(archive.size() <= ZIP_ENTRIES_LIMIT)
-                    val seen = HashSet<String>()
-                    val files = mutableListOf<LocalMember>()
-                    val directories = mutableListOf<String>()
-                    val entries = archive.entries()
-                    while (entries.hasMoreElements()) {
-                        checkpoint()
-                        val entry = entries.nextElement()
-                        val path = if (entry.isDirectory) entry.name.removeSuffix("/") else entry.name
-                        memberPath(path)
-                        require(seen.add(path)) { "Duplicate archive path" }
-                        if (entry.isDirectory) directories += path
-                        else {
-                            require(entry.size in 0..ZIP_OUTPUT_LIMIT)
-                            files += LocalMember(path, entry.size)
-                        }
-                    }
-                    val names = files.mapTo(hashSetOf(), LocalMember::path)
-                    for (directory in directories) {
-                        val parts = memberPath(directory)
-                        require((1..parts.size).none { parts.take(it).joinToString("/") in names })
-                    }
-                    resourceTree(files)
-                    files
-                }
+                val members = inspect(staged, checkpoint)
                 return LocalZip(staged, members)
             } catch (error: Exception) {
                 staged.delete()

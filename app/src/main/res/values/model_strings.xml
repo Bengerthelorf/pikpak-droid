@@ -10,11 +10,11 @@
     <string name="model_opening_share">Opening share</string>
     <string name="model_upload_files">Upload files</string>
     <string name="model_file_count">Files: %1$d</string>
-    <string name="model_picker_lost">The file selection could not be restored. Start the transfer again.</string>
+    <string name="picker_reselect">Couldn’t restore your selection. Select the file or folder again.</string>
+    <string name="picker_grant_lost">Access expired. Select the file or folder again.</string>
     <string name="model_transfer_not_started">The transfer did not start. Sign in, then try again.</string>
-    <string name="model_transfer_busy">Wait for the current operation to finish, then start the transfer again.</string>
     <string name="model_upload_folder">Upload folder</string>
-    <string name="model_account_changed">The account has changed. Choose a download location again.</string>
+    <string name="model_account_changed">The account changed. Start this action again.</string>
     <string name="model_item_count">Items: %1$d</string>
     <string name="model_transfer_queue_full">Complete or cancel an existing transfer before adding more.</string>
     <string name="model_transfer_requires_signin">Sign in, then start the transfer again.</string>
@@ -55,6 +55,7 @@
     <string name="model_read_file_failed">Could not read the selected file.</string>
     <string name="model_transfer_cache_failed">Could not create the transfer cache.</string>
     <string name="model_fallback_filename">PikPak file</string>
+    <string name="model_tab_cloud_short">Cloud</string>
     <string name="model_tab_cloud">Cloud downloads</string>
     <string name="model_tab_device">Downloads</string>
     <string name="model_tab_upload">Uploads</string>

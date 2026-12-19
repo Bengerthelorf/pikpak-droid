@@ -28,17 +28,28 @@ internal object LauncherShortcuts {
         return id.takeIf { it in generic || it.startsWith(PIN) && it.length <= 64 }
     }
 
+    @Synchronized
     fun publish(context: Context) {
-        val manager = context.getSystemService(ShortcutManager::class.java) ?: return
-        val shortcuts = listOf(
-            DRIVE to R.string.ui_cloud_drive,
-            RESUME to R.string.launcher_resume,
-            DOWNLOAD to R.string.ui_new_cloud_download,
-        )
-        val available = (manager.maxShortcutCountPerActivity - manager.manifestShortcuts.size).coerceAtLeast(0)
-        runCatching { manager.addDynamicShortcuts(shortcuts.take(available).map { (id, label) ->
-            info(context, id, label).build()
-        }) }
+        try {
+            val manager = context.getSystemService(ShortcutManager::class.java) ?: return
+            val available = (manager.maxShortcutCountPerActivity - manager.manifestShortcuts.size).coerceAtLeast(0)
+            val shortcuts = listOf(
+                DRIVE to R.string.ui_cloud_drive,
+                RESUME to R.string.launcher_resume,
+                DOWNLOAD to R.string.ui_new_cloud_download,
+            ).take(available)
+            val existing = manager.dynamicShortcuts.associateBy { it.id }
+            val changed = shortcuts.mapNotNull { (id, label) ->
+                val old = existing[id]
+                val intent = old?.intent
+                if (old?.isEnabled == true && old.shortLabel?.toString() == context.getString(label) &&
+                    intent != null && read(intent) == id && intent.component == request(context, id).component) null
+                else info(context, id, label).build()
+            }
+            if (changed.isNotEmpty()) manager.addDynamicShortcuts(changed)
+        } catch (_: RuntimeException) {
+            // OEM launchers can reject queries as well as writes while the user is locked.
+        }
     }
 
     fun canPin(context: Context): Boolean =

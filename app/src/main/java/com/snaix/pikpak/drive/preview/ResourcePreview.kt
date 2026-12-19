@@ -8,7 +8,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.lifecycleScope
 import com.snaix.pikpak.R
@@ -19,15 +18,20 @@ import com.snaix.pikpak.drive.CloudActions
 import com.snaix.pikpak.player.PlaybackAccess
 import com.snaix.pikpak.share.*
 import com.snaix.pikpak.transfer.LocalZip
-import com.snaix.pikpak.transfer.ZipOutputError
+import com.snaix.pikpak.transfer.TransferPickerState
 import com.snaix.pikpak.ui.*
 import com.snaix.pikpak.workspace.CloudModel
-import java.util.concurrent.atomic.AtomicReference
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -77,45 +81,6 @@ internal class ResourcePreviewActions(
                 throw error
             } catch (error: Exception) {
                 if (dialog.isShowing && current(access)) showError(body, error)
-            }
-        }
-        dialog.setOnDismissListener { job.cancel() }
-    }
-
-    fun torrent(uri: Uri, access: PlaybackAccess) {
-        if (!current(access)) return
-        val body = activity.column()
-        val dialog = panel(R.string.resource_torrent_preview, body)
-        actions.show(dialog)
-        val job = activity.lifecycleScope.launch {
-            load(body)
-            try {
-                val members = withContext(Dispatchers.IO) {
-                    val accessCheck = resourceCheckpoint()
-                    val input = activity.contentResolver.openInputStream(uri) ?: error("Unavailable user document")
-                    input.use { readTorrent(it, accessCheck) }
-                }
-                if (!dialog.isShowing || !current(access)) return@launch
-                body.removeAllViews()
-                body.message(R.string.resource_torrent_local_only)
-                val summary = activity.label()
-                body.addFullWidth(summary)
-                val selected = linkedSetOf<String>()
-                fun count() {
-                    summary.text = activity.getString(R.string.resource_selection_count, selected.size, members.size)
-                }
-                count()
-                body.nodes(resourceTree(members), selected) { path, checked ->
-                    if (checked) selected.add(path) else selected.remove(path)
-                    count()
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (dialog.isShowing && current(access)) {
-                    body.removeAllViews()
-                    body.message(if (error is UnsupportedTorrent) R.string.resource_torrent_version else R.string.resource_invalid_torrent)
-                }
             }
         }
         dialog.setOnDismissListener { job.cancel() }
@@ -218,111 +183,86 @@ internal class ResourcePreviewActions(
         loadDirectory()
     }
 
-    fun localZip(uri: Uri, name: String?, access: PlaybackAccess, choose: (LocalZip, Set<String>, String) -> Unit) {
-        if (!current(access)) return
-        val body = activity.column()
-        val dialog = panel(R.string.resource_local_zip, body)
+    // Retain the source draft until this dialog is actually closed. If the host is paused,
+    // the resumed owner revalidates the source and binds the saved indexes to its own views.
+    suspend fun selectMembers(
+        uri: Uri, name: String?, archive: Boolean, access: PlaybackAccess, state: MemberSelection,
+    ): TransferPickerState.Zip? {
+        if (!current(access)) return null
+        val answer = CompletableDeferred<Boolean>()
+        val picker = MemberPicker(activity, archive, name, state) { answer.complete(true) }
+        val dialog = picker.dialog
+        dialog.setOnDismissListener { answer.complete(false) }
         actions.show(dialog)
-        val source = AtomicReference<LocalZip?>()
-        val folderName = name?.substringBeforeLast('.')?.take(100)?.takeIf(::resourceComponent)
-            ?.let { activity.getString(R.string.resource_zip_output_name, it) }
-            ?: activity.getString(R.string.resource_zip_output_default)
-        val job = activity.lifecycleScope.launch {
-            load(body)
-            try {
-                val archive = withContext(Dispatchers.IO) {
-                    val checkpoint = resourceCheckpoint()
-                    val input = activity.contentResolver.openInputStream(uri) ?: error("Unavailable user document")
-                    input.use { LocalZip.read(it, activity.cacheDir, checkpoint).also(source::set) }
-                }
-                if (!dialog.isShowing || !current(access)) return@launch
-                body.removeAllViews()
-                if (archive.members.isEmpty()) body.message(R.string.resource_empty)
-                else {
-                    val selected = linkedSetOf<String>()
-                    val export = activity.button(activity.getString(R.string.resource_zip_choose_destination)) {
-                        if (current(access) && selected.isNotEmpty() && source.compareAndSet(archive, null)) {
-                            dialog.dismiss()
-                            choose(archive, selected.toSet(), folderName)
+        if (!dialog.isShowing) return null
+        var staged: LocalZip? = null
+        try {
+            return coroutineScope {
+                val load = launch {
+                    try {
+                        val (identity, tree, slots) = withContext(Dispatchers.IO) {
+                            val checkpoint = resourceCheckpoint()
+                            val input = activity.contentResolver.openInputStream(uri) ?: error("Unavailable document")
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            val members = DigestInputStream(input, digest).use { stream ->
+                                if (archive) LocalZip.read(stream, activity.cacheDir, checkpoint)
+                                    .also { staged = it }.members
+                                else readTorrent(stream, checkpoint)
+                            }
+                            Triple(digest.digest(), resourceTree(members), members.indices.associateBy { members[it].path })
                         }
-                    }.apply { isEnabled = false }
-                    body.addFullWidth(export)
-                    body.nodes(resourceTree(archive.members), selected) { path, checked ->
-                        if (checked) selected.add(path) else selected.remove(path)
-                        export.isEnabled = selected.isNotEmpty()
+                        if (dialog.isShowing && current(access)) picker.display(identity, tree, slots)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        if (dialog.isShowing && current(access)) picker.message(when {
+                            error is SecurityException -> R.string.picker_grant_lost
+                            archive -> R.string.resource_zip_unsupported
+                            error is UnsupportedTorrent -> R.string.resource_torrent_version
+                            else -> R.string.resource_invalid_torrent
+                        })
                     }
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                if (dialog.isShowing && current(access)) {
-                    body.removeAllViews()
-                    body.message(R.string.resource_zip_unsupported)
+                try {
+                    if (!answer.await() || !current(access)) return@coroutineScope null
+                    val zip = checkNotNull(staged)
+                    val paths = state.checked.mapTo(linkedSetOf()) { zip.members[it].path }
+                    val folder = name?.substringBeforeLast('.')?.take(100)?.takeIf(::resourceComponent)
+                        ?.let { activity.getString(R.string.resource_zip_output_name, it) }
+                        ?: activity.getString(R.string.resource_zip_output_default)
+                    zip.selection(uri, paths, folder).also { staged = null }
+                } finally {
+                    load.cancel()
+                    dialog.dismiss()
                 }
             }
-        }
-        job.invokeOnCompletion { if (it != null) source.getAndSet(null)?.close() }
-        dialog.setOnDismissListener {
-            job.cancel()
-            source.getAndSet(null)?.close()
+        } finally {
+            // coroutineScope joins the reader before deleting a partly delivered archive.
+            staged?.close()
         }
     }
 
-    fun extractZip(zip: LocalZip, selected: Set<String>, name: String, uri: Uri, access: PlaybackAccess) {
-        val target = runCatching { DocumentFile.fromTreeUri(activity, uri) }.getOrNull()
-        if (!current(access) || target == null) {
-            zip.close()
-            return
+    // The picker owns the staged archive until the user accepts the destination. Cancelling
+    // this coroutine on pause dismisses only the dialog, so a recreated host can ask again.
+    suspend fun confirmExtraction(selected: Set<String>, name: String, uri: Uri, access: PlaybackAccess): DocumentFile? {
+        val (target, label) = withContext(Dispatchers.IO) {
+            val folder = checkNotNull(DocumentFile.fromTreeUri(activity.applicationContext, uri))
+            if (!folder.canWrite()) throw SecurityException()
+            folder to folder.name.orEmpty()
         }
-        var started = false
-        val confirmation = AlertDialog.Builder(activity).setTitle(R.string.resource_local_zip)
-            .setMessage(activity.getString(R.string.resource_zip_target, name, target.name.orEmpty(), selected.size))
-            .setNegativeButton(R.string.ui_cancel, null)
-            .setPositiveButton(R.string.resource_zip_extract) { _, _ ->
-                if (current(access)) {
-                    started = true
-                    performZipExport(zip, selected, name, target, access)
-                }
-            }.create()
-        confirmation.setOnDismissListener { if (!started) zip.close() }
-        actions.show(confirmation)
-    }
-
-    private fun performZipExport(zip: LocalZip, selected: Set<String>, name: String,
-        target: DocumentFile, access: PlaybackAccess) {
-        val body = activity.column()
-        val status = activity.label(activity.getString(R.string.resource_archive_progress, 0))
-        body.addFullWidth(status)
-        val progress = panel(R.string.resource_local_zip, body)
-        actions.show(progress)
-        val job = activity.lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val checkpoint = resourceCheckpoint()
-                    zip.extract(selected, target, name, activity.contentResolver, {
-                        checkpoint()
-                        if (!current(access)) throw CancellationException()
-                    }) { percent ->
-                        activity.runOnUiThread {
-                            if (progress.isShowing) status.text = activity.getString(R.string.resource_archive_progress, percent)
-                        }
-                    }
-                }
-                if (progress.isShowing && current(access)) status.setText(R.string.resource_zip_done)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                val partial = (error as? ZipOutputError)?.partialOutput == true
-                if (progress.isShowing && current(access)) {
-                    status.setText(if (partial) R.string.resource_zip_partial else R.string.resource_zip_failed)
-                } else if (partial && current(access)) {
-                    model.notice = activity.getString(R.string.resource_zip_partial)
-                }
-            } finally {
-                zip.close()
-            }
+        if (!current(access)) return null
+        val accepted = suspendCancellableCoroutine { result ->
+            val dialog = AlertDialog.Builder(activity).setTitle(R.string.resource_zip_extract)
+                .setMessage(activity.resources.getQuantityString(R.plurals.resource_zip_target, selected.size, name, label, selected.size))
+                .setNegativeButton(R.string.ui_cancel, null)
+                .setPositiveButton(R.string.resource_zip_action) { _, _ ->
+                    if (result.isActive) result.resume(true)
+                }.create()
+            dialog.setOnDismissListener { if (result.isActive) result.resume(false) }
+            result.invokeOnCancellation { activity.runOnUiThread { dialog.dismiss() } }
+            actions.show(dialog)
         }
-        progress.setOnDismissListener { job.cancel() }
+        return target.takeIf { accepted && current(access) }
     }
 
     private fun panel(title: Int, body: LinearLayout) = AlertDialog.Builder(activity).setTitle(title)
@@ -374,13 +314,10 @@ internal fun LinearLayout.message(value: String) {
     addFullWidth(context.label(value, 14f).apply { setPadding(0, context.dp(5), 0, context.dp(5)) })
 }
 
-internal fun LinearLayout.nodes(
-    rows: List<ResourceNode>, selected: Set<String>? = null, onChecked: (String, Boolean) -> Unit = { _, _ -> },
-) {
+private fun LinearLayout.nodes(rows: List<ResourceNode>) {
     for (row in rows) {
         val label = row.size?.let { "${row.name}  ·  ${android.text.format.Formatter.formatFileSize(context, it)}" } ?: row.name
         val column = this
-        val path = row.path
         if (row.folder) {
             val children = context.column().apply {
                 setPaddingRelative(context.dp(14), 0, 0, 0)
@@ -389,19 +326,12 @@ internal fun LinearLayout.nodes(
             var populated = false
             addFullWidth(context.button(label) {
                 if (!populated) {
-                    children.nodes(row.children, selected, onChecked)
+                    children.nodes(row.children)
                     populated = true
                 }
                 children.showWhen(children.visibility != View.VISIBLE)
             }.apply { isEnabled = row.children.isNotEmpty() })
             column.addFullWidth(children)
-        } else if (path != null && selected != null) {
-            addFullWidth(AppCompatCheckBox(context).apply {
-                text = label
-                isChecked = path in selected
-                minHeight = context.controlTouchSize
-                setOnCheckedChangeListener { _, checked -> onChecked(path, checked) }
-            })
         } else column.message(label)
     }
 }

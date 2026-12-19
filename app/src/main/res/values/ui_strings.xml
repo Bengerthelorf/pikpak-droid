@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ui_about">About</string>
-    <string name="ui_action_result">Result</string>
     <string name="ui_actions">Actions</string>
     <string name="ui_add">Add</string>
     <string name="ui_add_favorite">Add to favorites</string>
@@ -108,6 +107,8 @@
     <string name="ui_download_and_verify">Download and verify</string>
     <string name="ui_download_link">Download link</string>
     <string name="ui_download_to_device">Download to device</string>
+    <string name="ui_missing_email">Enter your email.</string>
+    <string name="ui_missing_password">Enter your password.</string>
     <string name="ui_email">Email</string>
     <string name="ui_empty_file">Empty file</string>
     <string name="ui_empty_folder">Empty folder</string>
@@ -168,7 +169,6 @@
     <string name="ui_membership_active">Active</string>
     <string name="ui_membership_expired">Expired</string>
     <string name="ui_missing_created_share_link">PikPak did not return a share link. Check the Shares page.</string>
-    <string name="ui_missing_credentials">Enter your email and password.</string>
     <string name="ui_modified_detail">Modified: %1$s</string>
     <string name="ui_modified_time">Date modified</string>
     <string name="ui_move">Move</string>
@@ -193,6 +193,8 @@
     <string name="ui_no_recent_activity">No recent activity</string>
     <string name="ui_no_shared_url">The shared text has no usable URL or magnet link.</string>
     <string name="ui_no_shares">No shares yet</string>
+    <string name="ui_open_drive">Open drive</string>
+    <string name="ui_favorite_name">%1$s, favorite</string>
     <string name="ui_no_uploads">No uploads yet</string>
     <string name="ui_normal_speed">Normal</string>
     <string name="ui_notification_action_hint">View and stop caching from notifications</string>
@@ -244,7 +246,7 @@
     <string name="ui_relocate_to">%1$s to…</string>
     <string name="ui_relocated_to">%1$s complete · %2$s</string>
     <string name="ui_relocating">In progress: %1$s</string>
-    <string name="ui_remember_sign_in">Remember my sign-in and sign in again if the session expires</string>
+    <string name="ui_remember_sign_in">Save password on this device for automatic sign-in</string>
     <string name="ui_remove_external_subtitles">Remove external subtitles</string>
     <string name="ui_rename">Rename</string>
     <string name="ui_renaming">Renaming</string>
@@ -359,9 +361,10 @@
     <string name="drive_playback">Playback</string>
     <string name="drive_queue_empty">The playback queue is empty</string>
     <string name="core_setup_needed">Set up PikPak Core</string>
-    <string name="core_setup_description">The app downloads Core from GitHub once and keeps it on this device.</string>
+    <string name="core_setup_description">Core connects the app to your drive. It downloads once from GitHub and stays on this device.</string>
     <string name="core_checking">Checking GitHub releases…</string>
-    <string name="core_downloading">Downloading %1$s · %2$d%%</string>
+    <string name="core_downloading">Downloading Core · %1$d%%</string>
+    <string name="core_download_details">Version %1$s · %2$s</string>
     <string name="core_verifying">Verifying Core…</string>
     <string name="core_restore_version">Use version %1$s</string>
 </resources>

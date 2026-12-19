@@ -2,6 +2,7 @@ package com.snaix.pikpak.workspace
 
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Parcelable
 import android.text.TextUtils
 import android.util.LruCache
@@ -69,6 +70,9 @@ import com.snaix.pikpak.share.ListedShare
 import com.snaix.pikpak.transfer.LocalTransfer
 import com.snaix.pikpak.transfer.TaskTab
 import com.snaix.pikpak.transfer.TransferStatus
+import com.snaix.pikpak.transfer.TransferAction
+import com.snaix.pikpak.transfer.TransferSession
+import com.snaix.pikpak.transfer.allows
 import com.snaix.pikpak.ui.*
 import dev.oneuiproject.oneui.layout.NavDrawerLayout
 import dev.oneuiproject.oneui.layout.ToolbarLayout
@@ -87,6 +91,7 @@ internal class WorkspaceView(
     private val model: CloudModel,
     private val actions: CloudActions,
     private val window: LibraryWindow? = null,
+    savedWindow: Bundle? = null,
 ) {
     val root: NavDrawerLayout = activity.layoutInflater.inflate(R.layout.workspace, null) as NavDrawerLayout
     val host = FrameLayout(activity).apply {
@@ -194,12 +199,30 @@ internal class WorkspaceView(
     private var awaitingRestoredRows: WorkspaceLocation? = null
     private var activeLocation: WorkspaceLocation? = null
     private var activeDriveOwner: String? = null
+    private var windowScroll = savedWindow?.getBundle("libraryScroll")
     private var pendingScroll: RowAnchor? = null
     private var requestedAnchor: RowAnchor? = null
     private var lastReveal: FileReveal? = null
     private var activePresentation: DrivePresentation? = null
     private var tasks: WorkspaceTasks? = null
-    private var taskMenuState: Pair<TaskTab, Boolean>? = null
+    private data class TaskMenu(
+        val tab: TaskTab, val enabled: Boolean, val session: TransferSession?,
+        val pause: Boolean, val retry: Boolean,
+    )
+    private var taskMenuState: TaskMenu? = null
+
+    private fun updateTaskMenu(data: ScreenData) {
+        val state = data.taskTab?.let { tab ->
+            val session = if (tab == TaskTab.Download) model.transferSession() else null
+            TaskMenu(tab, data.busy == null, session,
+                session != null && data.localTransfers.any { it.allows(TransferAction.Pause) },
+                session != null && data.localTransfers.any { it.allows(TransferAction.Retry) })
+        }
+        if (taskMenuState != state) {
+            taskMenuState = state
+            activity.invalidateOptionsMenu()
+        }
+    }
     private var searchToolbar: Toolbar? = null
     private var activeSearchView: SearchView? = null
     private var backMotionView: View? = null
@@ -356,8 +379,12 @@ internal class WorkspaceView(
                 root.setDrawerOpen(false)
                 activity.startActivity(Intent(activity, SettingsActivity::class.java))
             }
-            root.findViewById<View>(dev.oneuiproject.oneui.design.R.id.oui_des_drawer_header_button)
-                ?.contentDescription = settingsLabel
+            root.findViewById<android.widget.ImageButton>(dev.oneuiproject.oneui.design.R.id.oui_des_drawer_header_button)?.apply {
+                contentDescription = settingsLabel
+                imageTintList = context.contentTextColors(secondary = true)
+                minimumWidth = activity.controlTouchSize
+                minimumHeight = activity.controlTouchSize
+            }
         }
         drawer.setNavigationItemSelectedListener { menu ->
             if (!menu.isVisible || activity.appPrivacy?.state?.value?.locked == true) return@setNavigationItemSelectedListener false
@@ -386,44 +413,51 @@ internal class WorkspaceView(
         }
     }
 
-    // Renewal clears the model before the request finishes. Inspect the retained list,
-    // including cached library shelves that can render before the full index is ready.
-    fun hasContentForRecovery(): Boolean = when (activeLocation?.page) {
-        null -> false
-        Page.Files, Page.Library -> list.isLaidOut && list.childCount > 0 && rows.hasWorkspaceContent()
-        else -> true
-    }
+    private var scannedEntries: List<CloudFile>? = null
+    private var scanTotal = 0
+    private var scanPending = 0
 
-    private fun currentData() = ScreenData(
-        model.location, model.visibleEntries,
-        model.records, model.drawerAccount.takeIf { model.page == Page.Account }, model.selected, model.query,
-        model.loading, model.loadError, model.busy, model.showThumbnails, model.listingPresentation, model.coverRevision,
-        startupPage = model.startupPage, opening = model.openingPlayback,
-        scanTotal = model.entries.count { it.folderStats != null },
-        scanPending = model.entries.count { it.folderStats == FolderStats.Pending },
-        syncingFolderIndex = model.syncingFolderIndex, hasDriveListing = model.hasDriveListing,
-        taskTab = model.taskTab.takeIf { model.page == Page.Tasks },
-        searchScope = model.location.search?.scope,
-        searchFilters = model.location.search?.filters,
-        searchFiltersSupported = model.searchFiltersSupported,
-        searchStatus = model.searchStatus,
-        savedVideoQueue = model.savedVideoQueue, watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
-        fileReveal = model.fileReveal,
-        firstPage = model.firstLibraryPage?.takeIf { it.owner == model.driveActivityOwner() },
-        library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
-        libraryScanProgress = model.libraryScanProgress.takeIf { model.page == Page.Library },
-        excludedCategories = model.excludedCategories,
-        libraryFilter = model.libraryCategory to model.libraryLabel,
-        libraryRandomSeed = model.libraryRandomSeed.takeIf { model.page == Page.Library },
-        libraryTerm = model.libraryTerm.takeIf { model.page == Page.Library }.orEmpty(),
-        libraryBrowseSort = model.libraryBrowseSort to model.libraryBrowseDescending,
-        libraryNsfwOrganization = model.libraryNsfwOrganization.takeIf { model.location.libraryBrowse.isNsfwBrowse },
-        libraryNsfwExpanded = model.libraryNsfwExpanded,
-        libraryNsfwInWatching = model.libraryNsfwInWatching,
-        libraryNsfwFilter = model.libraryNsfwFilter,
-        driveOwner = model.driveActivityOwner(),
-        localTransfers = if (model.page == Page.Tasks) model.localTransfers else emptyList(),
-    )
+    private fun currentData(): ScreenData {
+        val source = model.entries.takeIf { model.page == Page.Files || model.page == Page.Favorites }
+        if (source !== scannedEntries) {
+            scannedEntries = source
+            scanTotal = 0
+            scanPending = 0
+            source?.forEach { file ->
+                if (file.folderStats != null) scanTotal++
+                if (file.folderStats == FolderStats.Pending) scanPending++
+            }
+        }
+        return ScreenData(
+            model.location, model.visibleEntries,
+            model.records, model.drawerAccount.takeIf { model.page == Page.Account }, model.selected, model.query,
+            model.loading, model.loadError, model.busy, model.showThumbnails, model.listingPresentation, model.coverRevision,
+            startupPage = model.startupPage, opening = model.openingPlayback,
+            scanTotal = scanTotal, scanPending = scanPending,
+            syncingFolderIndex = model.syncingFolderIndex, hasDriveListing = model.hasDriveListing,
+            taskTab = model.taskTab.takeIf { model.page == Page.Tasks },
+            searchScope = model.location.search?.scope,
+            searchFilters = model.location.search?.filters,
+            searchFiltersSupported = model.searchFiltersSupported,
+            searchStatus = model.searchStatus,
+            savedVideoQueue = model.savedVideoQueue, watchRecords = model.watchRecords, cachedWatchRecords = model.cachedWatchRecords, nextWatchPage = model.nextWatchPage,
+            fileReveal = model.fileReveal,
+            firstPage = model.firstLibraryPage?.takeIf { it.owner == model.driveActivityOwner() },
+            library = model.library?.takeIf { model.page == Page.Library && it.owner == model.driveActivityOwner() },
+            libraryScanProgress = model.libraryScanProgress.takeIf { model.page == Page.Library },
+            excludedCategories = model.excludedCategories,
+            libraryFilter = model.libraryCategory to model.libraryLabel,
+            libraryRandomSeed = model.libraryRandomSeed.takeIf { model.page == Page.Library },
+            libraryTerm = model.libraryTerm.takeIf { model.page == Page.Library }.orEmpty(),
+            libraryBrowseSort = model.libraryBrowseSort to model.libraryBrowseDescending,
+            libraryNsfwOrganization = model.libraryNsfwOrganization.takeIf { model.location.libraryBrowse.isNsfwBrowse },
+            libraryNsfwExpanded = model.libraryNsfwExpanded,
+            libraryNsfwInWatching = model.libraryNsfwInWatching,
+            libraryNsfwFilter = model.libraryNsfwFilter,
+            driveOwner = model.driveActivityOwner(),
+            localTransfers = if (model.page == Page.Tasks) model.localTransfers else emptyList(),
+        )
+    }
 
     private fun render(data: ScreenData) {
         if (window != null && !window.containsCurrentRoute()) {
@@ -442,6 +476,12 @@ internal class WorkspaceView(
         }
         val previousData = latestScreen
         latestScreen = data
+        updateTaskMenu(data)
+        if (data.taskTab != null && previousData != null && previousData.copy(localTransfers = data.localTransfers) == data) {
+            taskPanel().render(data.taskTab, data.records, data.localTransfers, data.loading, data.error, data.showThumbnails)
+            renderWorkspaceProgress(data)
+            return
+        }
         val scan = data.libraryScanProgress
         val previousScan = previousData?.libraryScanProgress
         if (previousData != null && data.location.page == Page.Library &&
@@ -486,6 +526,7 @@ internal class WorkspaceView(
             location.search == null && data.query.isBlank() && pendingScroll == null
         ) visibleAnchor() else null
         if (locationChanged) {
+            fileRows = emptyMap()
             cancelPaneDrag()
             restoreBackMotion(animate = false)
             val previous = activeLocation
@@ -512,6 +553,13 @@ internal class WorkspaceView(
             previewListing = null
             if (root.isActionMode) root.endActionMode()
             if (root.isSearchMode) root.endSearchMode()
+            if (window != null && window.route === location) windowScroll?.let { state ->
+                windowScroll = null
+                val anchor = RowAnchor(state.getInt("row").coerceAtLeast(0), state.getInt("offset"),
+                    state.getString("file"), state.getString("group"), state.getString("shelf"))
+                scrollPositions[location] = WorkspaceScroll(anchor, state.getBoolean("expanded"),
+                    state.getBoolean("grid"), state.getInt("limit").coerceIn(60, 100_000))
+            }
             val saved = scrollPositions[location]
             pendingScroll = if (restoredListing) null else saved?.let {
                 if (it.grid == wantsGrid) it.anchor
@@ -571,11 +619,6 @@ internal class WorkspaceView(
             enabled = data.entries.isNotEmpty(),
             checked = data.entries.isNotEmpty() && data.entries.all { it.id in data.selected },
         )
-        val currentTaskMenu = taskTab?.let { it to (data.busy == null) }
-        if (currentTaskMenu != taskMenuState) {
-            taskMenuState = currentTaskMenu
-            activity.invalidateOptionsMenu()
-        }
         if (taskTab != null) {
             taskPanel().render(taskTab, data.records, data.localTransfers, data.loading, data.error, data.showThumbnails)
             return
@@ -687,6 +730,21 @@ internal class WorkspaceView(
         activity.layoutInflater.inflate(R.layout.workspace_tasks, pages, false),
         activity.lifecycleScope, model, actions,
     ).also { tasks = it }
+
+    internal fun saveLibraryScroll(out: Bundle) {
+        if (window == null || !window.containsCurrentRoute()) return
+        val anchor = pendingScroll ?: visibleAnchor() ?: return
+        out.putBundle("libraryScroll", Bundle().apply {
+            putInt("row", anchor.position)
+            putInt("offset", anchor.offset)
+            putString("file", anchor.fileId)
+            putString("group", anchor.groupKey)
+            putString("shelf", anchor.shelfKey)
+            putBoolean("grid", layout === gridLayout)
+            putBoolean("expanded", root.isExpanded)
+            putInt("limit", libraryLimit)
+        })
+    }
 
     internal fun saveActiveWorkspaceAnchor() {
         val target = activeLocation ?: return
@@ -827,7 +885,15 @@ internal class WorkspaceView(
             Page.Tasks -> when (model.taskTab) {
                 TaskTab.Cloud -> menu.entry(appString(R.string.ui_new_cloud_download), Symbol.Plus, icon = true, enabled = model.busy == null) { actions.addTask() }
                 TaskTab.Upload -> menu.entry(appString(R.string.ui_upload_to_cloud), Symbol.Plus, icon = true, enabled = model.busy == null, action = actions::newUpload)
-                TaskTab.Download -> Unit
+                TaskTab.Download -> taskMenuState?.let { state ->
+                    val session = state.session ?: return@let
+                    if (state.pause) menu.entry(appString(R.string.transfer_pause_all), Symbol.Pause, icon = true) {
+                        model.pauseDownloads(session)
+                    }
+                    if (state.retry) menu.entry(appString(R.string.transfer_retry_failed), Symbol.Refresh) {
+                        model.retryFailedDownloads(session)
+                    }
+                }
             }
             Page.Library -> {
                 val browse = route.libraryBrowse
@@ -964,7 +1030,7 @@ internal class WorkspaceView(
         showAsAction: Int = if (icon) MenuItem.SHOW_AS_ACTION_IF_ROOM else MenuItem.SHOW_AS_ACTION_NEVER,
         action: () -> Unit,
     ) {
-        val drawable = activity.icon(glyph)
+        val drawable = if (showAsAction == MenuItem.SHOW_AS_ACTION_NEVER) activity.icon(glyph) else activity.toolbarIcon(glyph)
         add(title).apply {
             this.icon = drawable
             isEnabled = enabled
@@ -1124,6 +1190,15 @@ internal class WorkspaceView(
         return folderPane.beginDrag(file, source)
     }
 
+    private data class FileRowOptions(
+        val presentation: DrivePresentation,
+        val thumbnails: Boolean,
+        val covers: Int,
+        val canDrag: Boolean,
+    )
+    private var fileRowOptions: FileRowOptions? = null
+    private var fileRows = emptyMap<String, Pair<CloudFile, WorkspaceRow>>()
+
     private fun items(data: ScreenData): List<WorkspaceRow> = buildList {
         val page = data.location.page
         val errorRow = data.error?.let {
@@ -1193,26 +1268,40 @@ internal class WorkspaceView(
                 }
                 val useTiles = page == Page.Files && data.presentation.view == DriveView.Icons
                 val presentation = data.presentation
+                val options = FileRowOptions(presentation, data.showThumbnails, if (useTiles) data.coverRevision else 0,
+                    folderPane.visibility == View.VISIBLE && data.busy == null)
+                val previous = if (options == fileRowOptions) fileRows else emptyMap()
+                val updated = HashMap<String, Pair<CloudFile, WorkspaceRow>>(data.entries.size)
                 val sections = if (page == Page.Files) data.presentation.sections(data.entries)
                     else listOf(DriveSection(null, data.entries))
                 for (section in sections) {
                     section.label?.let { add(WorkspaceRow(it, appString(R.string.ui_items_count, section.entries.size), section = true)) }
                     for (file in section.entries) {
+                        val selected = if (data.selected.isEmpty()) null else file.id in data.selected
+                        val revealed = data.fileReveal?.id == file.id
+                        // The page owns callbacks. Keep the same instances while a folder scan updates other rows.
+                        val cached = previous[file.id]
+                        if (cached != null && cached.first == file && cached.second.selected == selected &&
+                            cached.second.revealed == revealed) {
+                            updated[file.id] = cached
+                            add(cached.second)
+                            continue
+                        }
                         val thumbnail = if (data.showThumbnails && !file.folder && file.thumbnail != null) {
                             PreviewFile(file, canRefreshLink = page == Page.Files || page == Page.Favorites)
                         } else null
                         val previewThumbnail = if (thumbnail != null && data.selected.isEmpty() && page != Page.Trash) {
                             { actions.quickPreview(file) }
                         } else null
-                        add(WorkspaceRow(
+                        val row = WorkspaceRow(
                             file.name, icon = file.typeSymbol,
                             fileId = file.id,
-                            revealed = data.fileReveal?.id == file.id,
-                            selected = if (data.selected.isEmpty()) null else file.id in data.selected,
+                            revealed = revealed,
+                            selected = selected,
                             onLongClick = { model.select(file) },
                             overflow = if (data.selected.isEmpty()) ({ actions.fileMenu(file) }) else null,
-                            drag = if (folderPane.visibility == View.VISIBLE && !file.folder && data.selected.isEmpty() &&
-                                data.busy == null) ({ source -> startPaneDrag(file, source) }) else null,
+                            drag = if (options.canDrag && !file.folder && selected == null)
+                                ({ source -> startPaneDrag(file, source) }) else null,
                             driveMetadata = { presentation.rowMetadata(file) },
                             thumbnail = thumbnail,
                             previewThumbnail = previewThumbnail,
@@ -1220,9 +1309,13 @@ internal class WorkspaceView(
                                 if (file.folder && data.showThumbnails) model.folderCover(file) else null,
                                 data.coverRevision,
                             ) else null,
-                        ) { actions.openFile(file) })
+                        ) { actions.openFile(file) }
+                        updated[file.id] = file to row
+                        add(row)
                     }
                 }
+                fileRowOptions = options
+                fileRows = updated
                 if (data.entries.isEmpty() && (!filteredSearch || status?.complete == true) &&
                     (data.hasDriveListing || (data.error == null && !data.loading))) {
                     val (title, icon) = when {
@@ -1233,10 +1326,10 @@ internal class WorkspaceView(
                         page == Page.Favorites -> R.string.ui_no_favorites to Symbol.Star
                         else -> R.string.ui_no_files to Symbol.Empty
                     }
-                    add(WorkspaceRow(appString(title), icon = icon))
                     if (page == Page.Files && data.query.isBlank() && !filteredSearch) {
-                        add(WorkspaceRow(appString(R.string.ui_add), icon = Symbol.Plus, action = actions::create))
-                    }
+                        add(WorkspaceRow(appString(title), icon = icon, emptyAction = appString(R.string.ui_add),
+                            action = actions::create))
+                    } else add(WorkspaceRow(appString(title), icon = icon))
                 }
             }
             Page.Tasks -> Unit
@@ -1288,7 +1381,7 @@ internal class WorkspaceView(
                 val bandwidthExpiry = account?.bandwidthExpiry?.take(10)?.let { appString(R.string.ui_expires_on, it) }
                 if (!account?.bandwidth.isNullOrEmpty() || bandwidthExpiry != null) {
                     add(WorkspaceRow(appString(R.string.ui_transfer_quota), bandwidthExpiry, section = true))
-                    account?.bandwidth?.forEach { (kind, quota) ->
+                    account.bandwidth.forEach { (kind, quota) ->
                         val remaining = quota.remaining
                         val detail = if (remaining != null && quota.limit != null) {
                             appString(R.string.ui_quota_remaining_of_total, readableBytes(remaining), readableBytes(quota.limit))

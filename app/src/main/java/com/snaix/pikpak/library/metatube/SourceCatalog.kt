@@ -1,6 +1,7 @@
 package com.snaix.pikpak.library.metatube
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.content.SharedPreferences
 import android.util.AtomicFile
 import com.snaix.pikpak.DroidApplication
@@ -55,10 +56,10 @@ internal object SourceCatalog {
     const val MAX_CUSTOM = 64
     private const val ASSET_FOLDER = "metadata/sources"
     private val idPattern = Regex("[a-z][a-z0-9_-]{0,31}")
-    private lateinit var app: Context
+    private lateinit var assets: AssetManager
     private val bundledFiles by lazy {
-        app.assets.list(ASSET_FOLDER).orEmpty().filter { it.endsWith(".json") }.associate { file ->
-            file.removeSuffix(".json") to app.assets.open("$ASSET_FOLDER/$file").bufferedReader().use { it.readText() }
+        assets.list(ASSET_FOLDER).orEmpty().filter { it.endsWith(".json") }.associate { file ->
+            file.removeSuffix(".json") to assets.open("$ASSET_FOLDER/$file").bufferedReader().use { it.readText() }
         }.also { require(it.keys.containsAll(listOf("javbus", "jav321", "missav"))) }
     }
     private val originals by lazy {
@@ -76,7 +77,7 @@ internal object SourceCatalog {
     private val changed = MutableStateFlow(0L)
     val changes = changed.asStateFlow()
 
-    fun initialize(context: Context) { app = context.applicationContext }
+    fun initialize(context: Context) { assets = context.applicationContext.assets }
     fun original(id: String): DeviceSource = originals.getValue(id)
     fun bundled(context: Context): Map<String, String> = bundledFiles
     private fun owner(context: Context) =

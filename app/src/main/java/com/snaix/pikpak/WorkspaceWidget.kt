@@ -102,7 +102,8 @@ internal object WorkspaceWidget {
                 val manager = AppWidgetManager.getInstance(context)
                 val provider = ComponentName(context, WorkspaceWidgetProvider::class.java)
                 val home = android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
-                val info = manager.installedProviders.firstOrNull { it.provider == provider } ?: return@launch
+                val info = manager.getInstalledProvidersForPackage(context.packageName, android.os.Process.myUserHandle())
+                    .firstOrNull { it.provider == provider } ?: return@launch
                 if (info.generatedPreviewCategories and home == 0) manager.setWidgetPreview(provider, home, preview(context))
             }
         }
@@ -110,20 +111,23 @@ internal object WorkspaceWidget {
 
     fun refresh(context: Context, screenOff: Boolean = false) {
         val app = context.applicationContext as? DroidApplication ?: return
-        val manager = AppWidgetManager.getInstance(app)
-        val ids = manager.getAppWidgetIds(ComponentName(app, WorkspaceWidgetProvider::class.java))
-        if (ids.isNotEmpty()) update(app, manager, ids, screenOff) else {
-            pending?.cancel()
-            WidgetRoutes(app).clear()
-        }
+        update(app, AppWidgetManager.getInstance(app), intArrayOf(), screenOff)
     }
 
     fun update(app: DroidApplication, manager: AppWidgetManager, changed: IntArray, screenOff: Boolean = false): Job {
         pending?.cancel()
         return scope.launch {
-            val ids = (changed.toList() + manager.getAppWidgetIds(ComponentName(app, WorkspaceWidgetProvider::class.java)).toList())
-                .distinct()
+            // Skip the redundant main-thread lookup on every session update. Lock and
+            // screen-off events still redact immediately before returning to the caller.
+            val provider = ComponentName(app, WorkspaceWidgetProvider::class.java)
+            val installed = if (screenOff || app.appPrivacy.state.value.locked) manager.getAppWidgetIds(provider)
+                else withContext(Dispatchers.IO) { manager.getAppWidgetIds(provider) }
+            val ids = (changed.toList() + installed.toList()).distinct()
             val routes = WidgetRoutes(app)
+            if (ids.isEmpty()) {
+                routes.clear()
+                return@launch
+            }
             fun locked() = screenOff || app.appPrivacy.state.value.locked ||
                 app.getSystemService(KeyguardManager::class.java).isDeviceLocked ||
                 !app.getSystemService(PowerManager::class.java).isInteractive

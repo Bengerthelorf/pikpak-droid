@@ -54,8 +54,13 @@ internal data class DrivePresentation(
             .putString("drive_sort", sort.name).putBoolean("drive_descending", descending).apply()
     }
 
-    fun sorted(entries: List<CloudFile>, query: String): List<CloudFile> =
-        entries.filter { it.name.contains(query.trim(), ignoreCase = true) }.sortedWith(fileOrder())
+    fun sorted(entries: List<CloudFile>, query: String): List<CloudFile> {
+        val term = query.trim()
+        val result = if (term.isEmpty()) entries.toMutableList()
+            else entries.filterTo(mutableListOf()) { it.name.contains(term, ignoreCase = true) }
+        result.sortWith(fileOrder())
+        return result
+    }
 
     fun fileOrder(): Comparator<CloudFile> {
         val order = when (sort) {
@@ -144,13 +149,10 @@ internal data class DrivePresentation(
             file.folderStats != null || grouping == DriveGrouping.ContentModified -> file.contentModifiedAt
             else -> file.modifiedAt
         }
-        val date = listOfNotNull(
-            timestamp?.atZone(zone)?.toLocalDate()?.toString() ?: if (sort == FileSort.ContentModified &&
-                file.folderStats is FolderStats.Complete && !file.folderStats.isEmpty
-            ) appString(R.string.ui_unavailable_timestamp) else null,
-            if (file.starred) appString(R.string.ui_favorited) else null,
-        ).joinToString(" · ")
-        return DriveRowMetadata(date, file.sizeDescription())
+        val date = timestamp?.atZone(zone)?.toLocalDate()?.toString() ?: if (sort == FileSort.ContentModified &&
+            file.folderStats is FolderStats.Complete && !file.folderStats.isEmpty
+        ) appString(R.string.ui_unavailable_timestamp) else ""
+        return DriveRowMetadata(date, file.sizeDescription(), file.starred)
     }
 
     companion object {
@@ -167,8 +169,12 @@ internal data class DrivePresentation(
     }
 }
 
-internal data class DriveRowMetadata(val date: String, val size: String) {
-    fun combined() = listOf(size, date).filter(String::isNotBlank).joinToString(" · ")
+internal data class DriveRowMetadata(val date: String, val size: String, val starred: Boolean = false) {
+    fun combined(separator: String = " · ") = when {
+        size.isBlank() -> date
+        date.isBlank() -> size
+        else -> size + separator + date
+    }
 }
 
 internal data class DriveSection(val label: String?, val entries: List<CloudFile>)

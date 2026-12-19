@@ -59,11 +59,10 @@ internal fun PreferenceGroup.metadataAction(id: String, label: Int, action: () -
     }.also { addPreference(it) }
 
 internal fun Context.metadataConnectionField(variation: Int, hint: Int) = AppCompatEditText(this).apply {
-    inputType = InputType.TYPE_CLASS_TEXT or variation
     imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    configureSingleLineInput(InputType.TYPE_CLASS_TEXT or variation)
     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
     isSaveEnabled = false
-    setSingleLine()
     setHint(hint)
     filters = arrayOf(InputFilter.LengthFilter(4096))
 }

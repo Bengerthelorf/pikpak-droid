@@ -32,13 +32,19 @@ internal data class AccountProfile(
     val legacy: Boolean = false,
 )
 
-internal data class AccountSession(val account: AccountProfile, val generation: String)
+internal data class AccountSession(
+    val account: AccountProfile,
+    // Every authentication invalidates live requests, provider URIs and notification actions.
+    val generation: String,
+    // Only correlates saved UI with the current selection. Never authorize work with it.
+    val restoreId: String = generation,
+)
 
 internal typealias AccountCore = (operation: String, file: File, email: String?, password: String?) -> Any?
 
 /** Serializes native authentication and binds operations to the account generation that issued them. */
 internal class AccountSessions(private val directory: File) {
-    private data class Registry(val selected: String?, val profiles: List<AccountProfile>)
+    private data class Registry(val selected: String?, val profiles: List<AccountProfile>, val restoreId: String? = null)
     private val metadataLock = Any()
     private val registry = AtomicFile(File(directory, "accounts-v1.json"))
     private val sessions = File(directory, "pikpak-accounts")
@@ -88,7 +94,7 @@ internal class AccountSessions(private val directory: File) {
                 core("init", File(sessions, "empty.json"), null, null)
                 return@transition null
             }
-        activate(profile, history, core)
+        activate(profile, history, core, restoring = true)
     }
 
     fun select(id: String, history: TransferHistory, core: AccountCore): AccountSession =
@@ -163,6 +169,7 @@ internal class AccountSessions(private val directory: File) {
 
     private fun activate(
         profile: AccountProfile, history: TransferHistory, core: AccountCore, requireSession: Boolean = false,
+        restoring: Boolean = false,
     ): AccountSession? {
         val path = file(profile)
         if (profile.legacy && !path.exists()) {
@@ -176,17 +183,20 @@ internal class AccountSessions(private val directory: File) {
         if (!restored && requireSession) throw CloudError("auth", appString(R.string.account_sign_in_again))
         val owner = if (restored) coreOwner(path, core) else null
         if (profile.coreOwner != null && owner != null && profile.coreOwner != owner) throw TransferOwnerChanged()
-        val result = commit(profile.copy(coreOwner = owner ?: profile.coreOwner), history)
+        val result = commit(profile.copy(coreOwner = owner ?: profile.coreOwner), history, restoring && restored)
         return result.takeIf { restored }
     }
 
-    private fun commit(profile: AccountProfile, history: TransferHistory): AccountSession {
+    private fun commit(profile: AccountProfile, history: TransferHistory, restoring: Boolean = false): AccountSession {
         history.activate(profile.dataScope)
         val saved = read()
-        if (saved.selected != profile.id || saved.profiles.firstOrNull { it.id == profile.id } != profile) {
-            write(Registry(profile.id, saved.profiles.filterNot { it.id == profile.id } + profile))
+        val previous = saved.profiles.firstOrNull { it.id == saved.selected }
+        // A switch back to the same account, a new login or a failed restoration must not revive an old picker.
+        val restoreId = saved.restoreId?.takeIf { restoring && previous == profile } ?: UUID.randomUUID().toString()
+        if (saved.restoreId != restoreId) {
+            write(Registry(profile.id, saved.profiles.filterNot { it.id == profile.id } + profile, restoreId))
         }
-        return AccountSession(profile, UUID.randomUUID().toString())
+        return AccountSession(profile, UUID.randomUUID().toString(), restoreId)
     }
 
     private fun recoverOnFailure(
@@ -218,11 +228,11 @@ internal class AccountSessions(private val directory: File) {
         return Registry(json.stringOrNull("selected"), json.getJSONArray("profiles").objects().map {
             val id = UUID.fromString(it.getString("id")).toString()
             AccountProfile(id, it.stringOrNull("email"), it.getString("scope"), it.stringOrNull("owner"), it.optBoolean("legacy"))
-        })
+        }, json.stringOrNull("restoreId")?.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) })
     }
 
     private fun write(saved: Registry) = synchronized(metadataLock) {
-        val json = JSONObject().put("selected", saved.selected).put("profiles", JSONArray(saved.profiles.map {
+        val json = JSONObject().put("selected", saved.selected).put("restoreId", saved.restoreId).put("profiles", JSONArray(saved.profiles.map {
             JSONObject().put("id", it.id).put("email", it.email).put("scope", it.dataScope)
                 .put("owner", it.coreOwner).put("legacy", it.legacy)
         }))

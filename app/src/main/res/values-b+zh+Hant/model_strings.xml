@@ -10,11 +10,11 @@
     <string name="model_opening_share">正在讀取分享</string>
     <string name="model_upload_files">上傳檔案</string>
     <string name="model_file_count">%1$d 個檔案</string>
-    <string name="model_picker_lost">無法還原檔案選擇。請重新發起傳輸。</string>
+    <string name="picker_reselect">無法還原選取項目，請重新選擇檔案或資料夾。</string>
+    <string name="picker_grant_lost">存取權限已失效，請重新選擇檔案或資料夾。</string>
     <string name="model_transfer_not_started">傳輸未開始。請在登入後重新發起。</string>
-    <string name="model_transfer_busy">有操作正在進行。請等待完成後重新發起傳輸。</string>
     <string name="model_upload_folder">上傳資料夾</string>
-    <string name="model_account_changed">帳號已變更，請重新選擇下載位置。</string>
+    <string name="model_account_changed">帳號已切換，請重新操作。</string>
     <string name="model_item_count">%1$d 個項目</string>
     <string name="model_transfer_queue_full">傳輸任務過多。請完成或取消現有任務後再新增。</string>
     <string name="model_transfer_requires_signin">請登入後重新發起傳輸。</string>
@@ -55,6 +55,7 @@
     <string name="model_read_file_failed">無法讀取所選檔案。</string>
     <string name="model_transfer_cache_failed">無法建立傳輸快取。</string>
     <string name="model_fallback_filename">PikPak 檔案</string>
+    <string name="model_tab_cloud_short">雲端</string>
     <string name="model_tab_cloud">雲端下載</string>
     <string name="model_tab_device">本機下載</string>
     <string name="model_tab_upload">上傳</string>

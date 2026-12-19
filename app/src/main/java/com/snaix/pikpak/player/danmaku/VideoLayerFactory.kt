@@ -1,11 +1,8 @@
 package com.snaix.pikpak.player.danmaku
 
-import android.content.ActivityNotFoundException
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.media3.ui.PlayerView
 import com.snaix.pikpak.PlaybackActivity
 import com.snaix.pikpak.R
@@ -16,27 +13,21 @@ private data class LoadedComments(val items: List<DanmakuComment>) : VideoLayerS
 
 internal fun createVideoLayer(
     activity: PlaybackActivity, surface: PlayerView, title: String, fileId: String,
-    owner: String?, offline: Boolean, leavingPlayer: (Boolean) -> Unit,
+    owner: String?, offline: Boolean, pickDocument: () -> Unit,
 ): VideoLayer {
     val overlay = DanmakuOverlay(surface.context, activity.miniPlayer)
     overlay.attachTo(surface)
     lateinit var controller: PlaybackDanmaku
     var pickerGeneration = 0L
-    val picker = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && pickerGeneration == controller.generation) controller.openXml(uri)
-    }
     controller = PlaybackDanmaku(activity, overlay, title, fileId, owner, offline = offline) {
         pickerGeneration = controller.generation
-        leavingPlayer(true)
-        try {
-            picker.launch(arrayOf("text/xml", "application/xml", "application/octet-stream"))
-        } catch (_: ActivityNotFoundException) {
-            leavingPlayer(false)
-            Toast.makeText(activity, R.string.danmaku_failed, Toast.LENGTH_SHORT).show()
-        }
+        pickDocument()
     }
     return object : VideoLayer {
         override val view = overlay
+        override fun openDocument(uri: android.net.Uri) {
+            if (pickerGeneration == controller.generation) controller.openXml(uri)
+        }
         override fun foreground(active: Boolean) = overlay.foreground(active)
         override fun drawingRate() = overlay.drawingRate()
         override fun changeMedia(title: String, fileId: String) = controller.changeMedia(title, fileId)

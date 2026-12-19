@@ -79,7 +79,8 @@ internal class MediaLibraryActions(
             return@buildList
         }
         if (data.sources.isEmpty()) {
-            add(WorkspaceRow(text(R.string.library_add), text(R.string.library_intro), Symbol.Folder, action = ::add))
+            add(WorkspaceRow(text(R.string.library_no_folders), text(R.string.library_intro), Symbol.Folder,
+                emptyAction = text(R.string.library_add), action = ::add))
             return@buildList
         }
         val excluded = model.excludedCategories
@@ -827,7 +828,8 @@ internal class MediaLibraryActions(
                     slot.part.lastEpisode?.let { text(R.string.screen_episode_range, first, it) }
                         ?: text(R.string.screen_episode_value, first)
                 }
-                val info = listOfNotNull(episodeNumber.takeIf { episode?.name != null }, duration).joinToString(" · ")
+                val episodeTitle = episode?.name?.takeIf(String::isNotBlank)
+                val info = listOfNotNull(episodeNumber.takeIf { episodeTitle != null }, duration).joinToString(" · ")
                 val state = when {
                     position != null && progress == null && saved.fileId != resume?.fileId -> elapsedPlaybackTime(position)
                     position == null && slot.versions.any { version ->
@@ -840,8 +842,12 @@ internal class MediaLibraryActions(
                 val art = episode?.still?.takeIf { showTmdbImages }?.let { TmdbPoster(data.owner, it, model.tmdbClient, TmdbArt.Still) }
                 val preview = slot.versions.firstNotNullOfOrNull { it.file.takeIf { file -> file.thumbnail != null } }
                     ?.let { PreviewFile(it, canRefreshLink = false) }.takeIf { thumbnails }
-                LibraryEpisodeCard(id, episode?.name ?: label, details, art, preview, progress,
-                    position?.let { text(R.string.library_resume_at, elapsedPlaybackTime(it)) })
+                val resumeLabel = position?.let { text(R.string.library_resume_at, elapsedPlaybackTime(it)) }
+                // The active season is already shown above the shelf. Keep it in TalkBack's label.
+                val title = episodeTitle ?: episodeNumber?.takeIf { seasons.size > 1 } ?: label
+                val spoken = listOfNotNull(label, episodeTitle, duration, count, state, resumeLabel)
+                    .filter(String::isNotBlank).distinct().joinToString(", ")
+                LibraryEpisodeCard(id, title, details, art, preview, progress, resumeLabel, spoken)
             }
             fun playEpisode(id: String) {
                 val slot = byId[id] ?: return

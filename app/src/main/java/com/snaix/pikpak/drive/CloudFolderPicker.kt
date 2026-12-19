@@ -320,11 +320,18 @@ private class CloudFolderRows(
     override fun getItemId(position: Int) = position.toLong()
 
     @SuppressLint("PrivateResource") // Use the row supplied by SESL for dialog lists.
+    private fun newLabel(parent: ViewGroup) =
+        (LayoutInflater.from(context).inflate(Sesl.layout.sesl_select_dialog_item, parent, false) as TextView).apply {
+            setSingleLine(false)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            compoundDrawablePadding = context.dp(12)
+        }
+
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-        fun newLabel() = LayoutInflater.from(context).inflate(Sesl.layout.sesl_select_dialog_item, parent, false) as TextView
-        val view = convertView ?: if (exclusion == null) newLabel() else context.row().apply {
+        val view = convertView ?: if (exclusion == null) newLabel(parent) else context.row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            val label = newLabel()
+            val label = newLabel(parent)
             val check = AppCompatCheckBox(context).apply {
                 isFocusable = false
                 isFocusableInTouchMode = false
@@ -343,10 +350,6 @@ private class CloudFolderRows(
             setOnClickListener { toggleExclusion(file.id) }
         }
         row.text = labels[position]
-        row.setSingleLine(false)
-        row.maxLines = 2
-        row.ellipsize = TextUtils.TruncateAt.END
-        row.compoundDrawablePadding = context.dp(12)
         val leading = context.icon(file.typeSymbol, row.currentTextColor)
             ?.apply { setBounds(0, 0, context.dp(22), context.dp(22)) }
         val trailing = if (file.folder) context.icon(Symbol.ChevronEnd, row.currentTextColor)?.apply {

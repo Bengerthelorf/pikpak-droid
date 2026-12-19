@@ -13,19 +13,17 @@ import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.os.BundleCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import com.snaix.pikpak.account.LoginView
-import com.snaix.pikpak.cloud.CloudFile
 import com.snaix.pikpak.cloud.containsPikPakShare
-import com.snaix.pikpak.cloud.readableBytes
-import com.snaix.pikpak.cloud.safeFileName
 import com.snaix.pikpak.drive.Choice
 import com.snaix.pikpak.drive.CloudActions
 import com.snaix.pikpak.player.InAppPlayback
 import com.snaix.pikpak.player.MiniPlayerHostActivity
-import com.snaix.pikpak.player.PlaybackAccess
 import com.snaix.pikpak.player.PlaybackIntents
 import com.snaix.pikpak.settings.appearancePreferences
 import com.snaix.pikpak.share.IncomingLinks
@@ -50,47 +48,7 @@ class MainActivity : MiniPlayerHostActivity() {
     private var pendingWidget: Intent? = null
     private var widgetRequest = 0L
     private var pendingLauncherOwner: String? = null
-    private var pickerGeneration: String? = null
-    private var resourcePickerAccess: PlaybackAccess? = null
-    private data class ZipSelection(val zip: LocalZip, val paths: Set<String>, val name: String, val access: PlaybackAccess)
-    private var zipSelection: ZipSelection? = null
-
-    private val torrentResource = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val access = resourcePickerAccess.also { resourcePickerAccess = null }
-        if (uri != null && access != null) afterAppUnlock {
-            if (model.playbackAccess() == access) actions.resourcePreviews.torrent(uri, access)
-        }
-    }
-    private val zipResource = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val access = resourcePickerAccess.also { resourcePickerAccess = null }
-        if (uri != null && access != null) afterAppUnlock {
-            if (model.playbackAccess() == access) actions.resourcePreviews.localZip(uri, queryName(uri), access) { zip, paths, name ->
-                zipSelection?.zip?.close()
-                zipSelection = ZipSelection(zip, paths, name, access)
-                try {
-                    zipTarget.launch(null)
-                } catch (_: RuntimeException) {
-                    zipSelection = null
-                    zip.close()
-                    model.notice = getString(R.string.ui_picker_failed)
-                }
-            }
-        }
-    }
-    private val zipTarget = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val selection = zipSelection ?: return@registerForActivityResult
-        if (uri == null) {
-            zipSelection = null
-            selection.zip.close()
-        } else afterAppUnlock {
-            if (zipSelection === selection) {
-                zipSelection = null
-                if (model.playbackAccess() == selection.access) {
-                    actions.resourcePreviews.extractZip(selection.zip, selection.paths, selection.name, uri, selection.access)
-                } else selection.zip.close()
-            }
-        }
-    }
+    private val pickers = WorkspacePickers(this)
 
     internal fun askTransferNotifications() {
         val permission = android.Manifest.permission.POST_NOTIFICATIONS
@@ -111,12 +69,13 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private lateinit var actions: CloudActions
     private lateinit var content: FrameLayout
-    private lateinit var transferPicker: TransferPickerState
     private var workspace: WorkspaceView? = null
     private var login: LoginView? = null
-    private var viewStage = -1
+    private enum class Stage { Restoring, SignIn, AddAccount, Workspace }
+    private var viewStage: Stage? = null
+    private val waitingForScreen get() = viewStage == null || viewStage == Stage.Restoring
     private val pendingLinks = ArrayDeque<String>()
-    private data class PendingFiles(val files: IncomingFiles.Selection, val owner: String, val session: TransferSession?)
+    private data class PendingFiles(val files: IncomingFiles.Selection, val owner: String, val restoreId: String?)
     private var pendingFiles: PendingFiles? = null
     private var fileShareRevision = 0L
     private var incomingDialog: AlertDialog? = null
@@ -131,49 +90,6 @@ class MainActivity : MiniPlayerHostActivity() {
         }
     }
 
-    private val upload = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val target = transferPicker.takeUpload()
-        val generation = takePickerGeneration()
-        if (uris.isNotEmpty()) completeTransferPicker(generation) {
-            askTransferNotifications()
-            model.finishTransferPicker(target) { model.upload(uris, it) }
-        }
-    }
-    private val uploadTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val target = transferPicker.takeUpload()
-        val generation = takePickerGeneration()
-        if (uri != null) completeTransferPicker(generation) {
-            askTransferNotifications()
-            model.finishTransferPicker(target) { model.uploadTree(uri, it) }
-        }
-    }
-    private val save = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val selection = transferPicker.takeDownloadSelection()
-        val generation = takePickerGeneration()
-        if (uri != null) completeTransferPicker(generation) {
-            model.finishTransferPicker(selection?.files?.singleOrNull()) {
-                confirmDownload(listOf(it), uri, tree = false, selection?.accountScope)
-            }
-        }
-    }
-    private val saveTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val selection = transferPicker.takeDownloadSelection()
-        val generation = takePickerGeneration()
-        if (uri != null) completeTransferPicker(generation) {
-            model.finishTransferPicker(selection?.takeIf { it.files.isNotEmpty() }) {
-                confirmDownload(it.files, uri, tree = true, it.accountScope)
-            }
-        }
-    }
-    private val restoreDownloadAccess = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val key = transferPicker.takeDownloadAccess()
-        val generation = takePickerGeneration()
-        if (uri != null) completeTransferPicker(generation) {
-            model.finishTransferPicker(key) { selected ->
-                model.transferSession()?.let { model.restoreTransferAccess(selected, uri, it) }
-            }
-        }
-    }
     private val hash = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) afterAppUnlock {
             model.calculateHash(uri) { value ->
@@ -190,32 +106,49 @@ class MainActivity : MiniPlayerHostActivity() {
         }
     }
 
+    private var installingCore = false
     private val installCore = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (CoreRuntime.active == null) finish()
-        else if (!::content.isInitialized) openWorkspace(null)
+        lifecycleScope.launch {
+            (application as DroidApplication).awaitCore()
+            installingCore = false
+            if (CoreRuntime.active == null) finish() else model.restoreSession()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val installing = savedInstanceState?.getBoolean("installingCore") == true
-        if (CoreRuntime.active == null) {
-            if (!installing) installCore.launch(Intent(this, CoreSettingsActivity::class.java))
-            return
+        // Restore picker state before onStart can deliver an Activity Result, even on a cold start.
+        installingCore = savedInstanceState?.getBoolean("installingCore") == true
+        openWorkspace(savedInstanceState)
+        if (!installingCore) lifecycleScope.launch {
+            (application as DroidApplication).awaitCore()
+            lifecycle.withResumed {
+                if (CoreRuntime.active == null && !isFinishing && !installingCore) {
+                    installingCore = true
+                    installCore.launch(Intent(this@MainActivity, CoreSettingsActivity::class.java))
+                }
+            }
         }
-        openWorkspace(savedInstanceState.takeUnless { installing })
     }
 
     private fun openWorkspace(savedInstanceState: Bundle?) {
-        transferPicker = TransferPickerState(cacheDir, savedInstanceState)
-        pickerGeneration = savedInstanceState?.getString("pickerGeneration")
+        pickers.restore(savedInstanceState)
         enableEdgeToEdge()
-        pendingTransfer = savedInstanceState?.getParcelable("pendingTransfer")
+        pendingTransfer = savedInstanceState?.let { BundleCompat.getParcelable(it, "pendingTransfer", Intent::class.java) }
             ?: intent.takeIf { savedInstanceState == null && it.action == TransferService.DETAIL }
         if (savedInstanceState != null) {
             savedInstanceState.getStringArrayList("pendingLinks")?.let(pendingLinks::addAll)
             restoredIncomingDialog = savedInstanceState.getBundle("incomingDialog")
             pendingLauncher = savedInstanceState.getString("pendingLauncher")
             pendingLauncherOwner = savedInstanceState.getString("pendingLauncherOwner")
+            pendingWidget = savedInstanceState.getString("pendingWidget")?.let {
+                Intent(WorkspaceWidget.ACTION, Uri.parse(it))
+            }
+            savedInstanceState.getString("incomingOwner")?.let { owner ->
+                val uris = savedInstanceState.getStringArrayList("incomingUris")?.map(Uri::parse)
+                if (uris.isNullOrEmpty()) model.notice = getString(R.string.upload_share_unavailable)
+                else pendingFiles = PendingFiles(IncomingFiles.Selection(uris), owner, savedInstanceState.getString("incomingSelection"))
+            }
         }
         content = object : FrameLayout(this) {
             private var externalText = false
@@ -240,7 +173,7 @@ class MainActivity : MiniPlayerHostActivity() {
         val deadline = android.os.SystemClock.uptimeMillis() + 350L
         content.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (!appLocked && viewStage <= 0 && model.starting &&
+                if (!appLocked && waitingForScreen && model.starting &&
                     android.os.SystemClock.uptimeMillis() < deadline) {
                     content.postInvalidateOnAnimation()
                     return false
@@ -258,15 +191,14 @@ class MainActivity : MiniPlayerHostActivity() {
             }
             startWorkspace()
         }
-        LauncherShortcuts.publish(this)
+        // Reading and publishing shortcuts crosses Binder and can block cold starts.
+        lifecycleScope.launch(Dispatchers.IO) { LauncherShortcuts.publish(this@MainActivity) }
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             if (!acceptWidget(intent) && !acceptLauncher(intent)) acceptLinkIntent(intent)
         }
     }
 
-    private val statusOverlay by lazy {
-        WorkspaceStatusOverlay(this) { if (!appLocked) model.openRequiredSignIn() }
-    }
+    private val statusOverlay by lazy { WorkspaceStatusOverlay(this) }
 
     private fun startWorkspace() {
         actions = createActions()
@@ -282,9 +214,7 @@ class MainActivity : MiniPlayerHostActivity() {
                     fileShareRevision++
                     restoredIncomingDialog = null
                     actions.dismissDialogs()
-                    resourcePickerAccess = null
-                    zipSelection?.zip?.close()
-                    zipSelection = null
+                    pickers.accountChanged()
                 }
                 previous = current
             }
@@ -293,32 +223,21 @@ class MainActivity : MiniPlayerHostActivity() {
         lifecycleScope.launch {
             model.observe {
                 val stage = when {
-                    model.signInRequired -> -2
-                    model.renewingSession -> -1
-                    model.starting -> 0
-                    model.signedIn && !model.addingAccount -> 2
-                    else -> 1
+                    model.renewingSession || model.starting || CoreRuntime.active == null -> Stage.Restoring
+                    model.addingAccount -> Stage.AddAccount
+                    model.signedIn -> Stage.Workspace
+                    else -> Stage.SignIn
                 }
                 val status = when {
-                    stage == -2 -> WorkspaceStatus.SignIn
-                    stage <= 0 -> WorkspaceStatus.Restoring
-                    stage != 2 || model.page != Page.Library -> null
+                    stage == Stage.Restoring -> WorkspaceStatus.Restoring
+                    stage != Stage.Workspace || model.page != Page.Library -> null
                     model.openingPlayback -> WorkspaceStatus.Opening
                     model.checkingSession -> WorkspaceStatus.Checking
                     else -> null
                 }
                 stage to status
             }.collect { (stage, status) ->
-                when {
-                    stage == -2 && workspace?.hasContentForRecovery() != true -> {
-                        model.openRequiredSignIn()
-                        showStage(1)
-                        statusOverlay.bind(content.getChildAt(0), null)
-                        return@collect
-                    }
-                    stage > 0 -> showStage(stage)
-                    viewStage != 2 -> showStage(0)
-                }
+                if (stage != Stage.Restoring || viewStage != Stage.Workspace) showStage(stage)
                 statusOverlay.bind(content.getChildAt(0), status)
             }
         }
@@ -335,14 +254,7 @@ class MainActivity : MiniPlayerHostActivity() {
                 else model.reloadCachedFolderStats()
             }
         }
-        lifecycleScope.launch {
-            model.observe { model.notice.takeIf { model.location.libraryFileId == null && model.location.libraryBrowse == null } }.collect { message ->
-                if (message != null) {
-                    if (!appLocked) actions.showNotice(message)
-                    model.notice = null
-                }
-            }
-        }
+        actions.observeNotices { model.location.libraryFileId == null && model.location.libraryBrowse == null }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 launch {
@@ -357,6 +269,11 @@ class MainActivity : MiniPlayerHostActivity() {
         }
     }
 
+    override fun onPause() {
+        login?.maskPassword()
+        super.onPause()
+    }
+
     override fun onStop() {
         workspace?.saveActiveWorkspaceAnchor()
         super.onStop()
@@ -364,15 +281,18 @@ class MainActivity : MiniPlayerHostActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (!::transferPicker.isInitialized) {
-            outState.putBoolean("installingCore", true)
-            return
-        }
+        outState.putBoolean("installingCore", installingCore)
         outState.putParcelable("pendingTransfer", pendingTransfer)
         outState.putString("pendingLauncher", pendingLauncher)
         outState.putString("pendingLauncherOwner", pendingLauncherOwner)
-        outState.putString("pickerGeneration", pickerGeneration)
-        transferPicker.saveInstanceState(outState)
+        pendingWidget?.dataString?.takeIf { it.length <= 1024 }?.let { outState.putString("pendingWidget", it) }
+        pendingFiles?.let { request ->
+            outState.putString("incomingOwner", request.owner)
+            outState.putString("incomingSelection", request.restoreId)
+            val uris = request.files.uris.map(Uri::toString)
+            if (uris.sumOf(String::length) <= 64 * 1024) outState.putStringArrayList("incomingUris", ArrayList(uris))
+        }
+        pickers.save(outState)
         outState.putStringArrayList("pendingLinks", ArrayList(pendingLinks))
         outState.putBundle("incomingDialog", incomingDialog?.takeIf { it.isShowing }?.onSaveInstanceState() ?: restoredIncomingDialog)
     }
@@ -409,6 +329,7 @@ class MainActivity : MiniPlayerHostActivity() {
 
     override fun onAppLocked() {
         super.onAppLocked()
+        login?.maskPassword()
         fileShareRevision++
         workspace?.cancelPaneDrag()
         // Keep the incoming link queued if the app locks while its dialog is open.
@@ -420,18 +341,17 @@ class MainActivity : MiniPlayerHostActivity() {
     }
 
     override fun onDestroy() {
+        if (::actions.isInitialized) actions.dismissDialogs()
+        login?.dispose()
         workspace?.dispose()
         incomingDialog?.setOnDismissListener(null)
         incomingDialog?.dismiss()
-        if (isFinishing && ::transferPicker.isInitialized) transferPicker.clear()
-        zipSelection?.zip?.close()
-        zipSelection = null
         super.onDestroy()
     }
 
-    private fun showStage(stage: Int) {
+    private fun showStage(stage: Stage) {
         if (viewStage == stage) return
-        if (viewStage == 2 && stage == 1) {
+        if (viewStage == Stage.Workspace && stage != Stage.Restoring) {
             InAppPlayback.closeCloudPlayback()
             closeHostedMini()
         }
@@ -443,117 +363,36 @@ class MainActivity : MiniPlayerHostActivity() {
         login = null
         content.removeAllViews()
         val next = when (stage) {
-            0 -> FrameLayout(this).apply {
+            Stage.Restoring -> FrameLayout(this).apply {
                 addView(android.widget.ImageView(context).apply {
                     setImageResource(applicationInfo.icon)
                 }, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
             }
-            1 -> {
-                login = LoginView(this, model, actions)
+            Stage.SignIn, Stage.AddAccount -> {
+                // A new account must never inherit an email, password visibility or consent
+                // to store a password from the previous sign-in form.
+                login = LoginView(this, model, actions, adding = stage == Stage.AddAccount)
                 login!!.root
             }
-            else -> {
+            Stage.Workspace -> {
                 workspace = WorkspaceView(this, model, actions)
                 workspace!!.host
             }
         }
         content.addView(next)
         content.addView(statusOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        if (stage == 2) { openPendingTransfer(); showPendingLink(); showPendingFiles() }
+        if (stage == Stage.Workspace) { openPendingTransfer(); showPendingLink(); showPendingFiles() }
         openPendingLauncher()
         openPendingWidget()
     }
 
     private fun createActions() = CloudActions(this, model).apply {
-        chooseUpload = { folder -> launchTransferPicker {
-            transferPicker.saveUpload(folder)
-            upload.launch(arrayOf("*/*"))
-        } }
-        chooseUploadTree = { folder -> launchTransferPicker {
-            transferPicker.saveUpload(folder)
-            uploadTree.launch(null)
-        } }
-        chooseSave = { file -> launchTransferPicker {
-            transferPicker.saveDownload(listOf(file), model.transferAccountScope())
-            save.launch(safeFileName(file.name))
-        } }
-        chooseTree = { files -> launchTransferPicker {
-            transferPicker.saveDownload(files, model.transferAccountScope())
-            saveTree.launch(null)
-        } }
-        chooseTransferAccess = { key -> launchTransferPicker {
-            transferPicker.saveDownloadAccess(key)
-            restoreDownloadAccess.launch(null)
-        } }
+        pickers.bind(this)
         chooseHash = { hash.launch(arrayOf("*/*")) }
         chooseLocalVideo = { localVideo.launch(arrayOf("video/*")) }
-        chooseTorrent = { openResourcePicker(torrentResource, arrayOf("application/x-bittorrent", "application/octet-stream")) }
-        chooseLocalZip = { openResourcePicker(zipResource, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
     }
 
-    private fun openResourcePicker(picker: androidx.activity.result.ActivityResultLauncher<Array<String>>, types: Array<String>) {
-        if (appLocked) return
-        resourcePickerAccess = model.playbackAccess() ?: return
-        try {
-            picker.launch(types)
-        } catch (_: RuntimeException) {
-            resourcePickerAccess = null
-            model.notice = getString(R.string.ui_picker_failed)
-        }
-    }
-
-    private fun confirmDownload(files: List<CloudFile>, uri: Uri, tree: Boolean, account: String?) {
-        val session = model.transferSession()
-        if (session == null || session.accountScope != account) {
-            model.notice = getString(R.string.model_account_changed)
-            return
-        }
-        lifecycleScope.launch {
-            val plan = model.previewDownloadSpace(files, uri, tree)
-            if (appLocked || model.transferSession() != session || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
-            fun line(label: Int, value: Long?) = getString(label) + " · " +
-                (value?.let(::readableBytes) ?: getString(R.string.transfer_space_unknown))
-            val summary = listOfNotNull(
-                line(R.string.transfer_stage_free, plan.staging?.free),
-                if (plan.sharedVolume) getString(R.string.transfer_target_shared) else line(R.string.transfer_target_free, plan.target?.free),
-                line(R.string.transfer_stage_peak, plan.stagingPeak),
-                line(R.string.transfer_target_needed, plan.targetBytes),
-                line(R.string.transfer_shared_peak, plan.sharedPeak).takeIf { plan.sharedVolume },
-                getString(R.string.transfer_folder_estimate).takeIf { files.any(CloudFile::folder) },
-                getString(R.string.transfer_space_exhausted).takeIf { plan.insufficient },
-            ).joinToString("\n")
-            val dialog = AlertDialog.Builder(this@MainActivity).setTitle(R.string.ui_download_to_device)
-                .setMessage(summary).setNegativeButton(R.string.ui_cancel, null)
-            if (!plan.insufficient) dialog.setPositiveButton(R.string.ui_start_download) { _, _ ->
-                if (!appLocked && model.transferSession() == session) {
-                    askTransferNotifications()
-                    model.exportPicked(files, uri, tree, account)
-                }
-            }
-            actions.show(dialog.create())
-        }
-    }
-
-    private fun launchTransferPicker(launch: () -> Unit) {
-        if (appLocked) return
-        pickerGeneration = model.accountSession()?.generation
-        try {
-            launch()
-        } catch (_: Exception) {
-            transferPicker.clear()
-            pickerGeneration = null
-            model.notice = getString(R.string.ui_picker_failed)
-        }
-    }
-
-    private fun takePickerGeneration(): String? = pickerGeneration.also { pickerGeneration = null }
-
-    private fun completeTransferPicker(generation: String?, action: () -> Unit) = afterAppUnlock {
-        if (generation != null && generation == model.accountSession()?.generation) action()
-        else model.notice = getString(R.string.model_account_changed)
-    }
-
-    private fun queryName(uri: Uri) = runCatching {
+    internal fun queryName(uri: Uri) = runCatching {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
     }.getOrNull()
@@ -579,7 +418,7 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private fun openPendingWidget() {
         val request = pendingWidget ?: return
-        if (appLocked || !::actions.isInitialized || model.starting || model.busy != null || viewStage <= 0 ||
+        if (appLocked || !::actions.isInitialized || model.starting || model.busy != null || waitingForScreen ||
             !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         pendingWidget = null
         val access = model.playbackAccess()
@@ -589,14 +428,14 @@ class MainActivity : MiniPlayerHostActivity() {
             !appLocked && privacy.accessEpoch == privacyEpoch && model.playbackAccess() == access &&
             !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked && !isFinishing && !isDestroyed
         if (!allowed()) return
-        if (viewStage != 2 || access == null) return
+        if (viewStage != Stage.Workspace || access == null) return
         fun unavailable() {
             WorkspaceWidget.refresh(this)
             model.notice = getString(R.string.launcher_unavailable)
         }
         val fileId = WorkspaceWidget.resolve(this, request, access, locked = false) ?: return unavailable()
         val profile = access.stamp?.account ?: return
-        model.opening({
+        model.opening(this, {
             withContext(Dispatchers.IO) { WidgetLibrary(application).find(profile, fileId) }
         }) { entry ->
             if (!allowed()) return@opening
@@ -617,17 +456,18 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private fun openPendingLauncher() {
         val id = pendingLauncher ?: return
-        if (appLocked || !::actions.isInitialized || model.starting || model.busy != null || viewStage <= 0 ||
+        if (appLocked || !::actions.isInitialized || model.starting || model.busy != null || waitingForScreen ||
             !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val owner = pendingLauncherOwner
         pendingLauncher = null
         pendingLauncherOwner = null
         val stamp = model.accountSession()
-        if (!model.signedIn || viewStage != 2 || stamp == null || owner != null && owner != stamp.account.id) {
+        if (!model.signedIn || viewStage != Stage.Workspace || stamp == null || owner != null && owner != stamp.account.id) {
             Toast.makeText(this, R.string.launcher_unavailable, Toast.LENGTH_SHORT).show()
             return
         }
-        fun allowed() = !appLocked && model.isCurrentAccount(stamp) && !isFinishing && !isDestroyed
+        fun allowed() = !appLocked && model.isCurrentAccount(stamp) && !isFinishing && !isDestroyed &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         when (id) {
             LauncherShortcuts.DRIVE -> model.open(Page.Files)
             LauncherShortcuts.RESUME -> actions.resumeFromLauncher(::allowed)
@@ -644,13 +484,17 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private fun openPendingTransfer() {
         val request = pendingTransfer ?: return
-        if (appLocked || model.starting || !model.signedIn || viewStage != 2) return
+        if (appLocked || model.starting || !model.signedIn || viewStage != Stage.Workspace ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         pendingTransfer = null
         val owner = request.getStringExtra("owner") ?: return
         val id = request.getStringExtra("task") ?: return
         val tab = TaskTab.entries.find { it.name == request.getStringExtra("tab") } ?: return
-        if (owner != model.transferAccountScope() ||
-            request.getStringExtra(TransferService.ACCOUNT_GENERATION) != model.accountSession()?.generation) return
+        val stamp = model.accountSession() ?: return
+        // Only the read-only detail route can survive a process restart. Pause and resume
+        // actions must still match the live generation and transfer control revision.
+        if (owner != model.transferAccountScope() || (request.getStringExtra(TransferService.ACCOUNT_GENERATION) != stamp.generation &&
+            request.getStringExtra(TransferService.DETAIL_SELECTION) != stamp.restoreId)) return
         model.selectTaskTab(tab)
         model.open(Page.Tasks)
         actions.transferDetails(tab, id)
@@ -669,7 +513,7 @@ class MainActivity : MiniPlayerHostActivity() {
                     afterAppUnlock { model.notice = getString(R.string.upload_share_account_needed) }
                     return
                 }
-                pendingFiles = PendingFiles(files, owner, session)
+                pendingFiles = PendingFiles(files, owner, model.accountSession()?.restoreId)
                 fileShareRevision++
                 afterAppUnlock { showPendingFiles() }
                 return
@@ -681,16 +525,19 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private fun showPendingFiles() {
         val request = pendingFiles ?: return
-        if (appLocked || !::actions.isInitialized || model.starting || viewStage != 2 || model.busy != null ||
+        if (appLocked || !::actions.isInitialized || model.starting || viewStage != Stage.Workspace || model.busy != null ||
             !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        pendingFiles = null
         val active = model.transferSession()
-        if (active == null || request.owner != active.accountScope || (request.session != null && active != request.session)) {
+        if (active == null || request.owner != active.accountScope ||
+            request.restoreId != null && model.accountSession()?.restoreId != request.restoreId) {
+            pendingFiles = null
             model.notice = getString(R.string.model_account_changed)
             return
         }
-        val revision = fileShareRevision
-        previewIncomingFiles(request.files, active, model, actions) { fileShareRevision == revision }
+        val revision = ++fileShareRevision
+        previewIncomingFiles(request.files, active, model, actions,
+            latest = { fileShareRevision == revision },
+            handled = { if (fileShareRevision == revision) pendingFiles = null })
     }
 
     private fun queueLink(link: String?): Boolean {
@@ -711,7 +558,7 @@ class MainActivity : MiniPlayerHostActivity() {
 
     private fun showPendingLink() {
         val link = pendingLinks.firstOrNull() ?: return
-        if (appLocked || viewStage != 2 || !model.signedIn || model.busy != null || incomingDialog != null ||
+        if (appLocked || viewStage != Stage.Workspace || !model.signedIn || model.busy != null || incomingDialog != null ||
             !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isFinishing || isDestroyed) return
         val dialog = (if (containsPikPakShare(link)) actions.openShare(link) else actions.addTask(initial = link)) ?: return
         incomingDialog = dialog

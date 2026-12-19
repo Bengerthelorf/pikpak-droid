@@ -26,6 +26,18 @@ GitHub Actions 发布构建要求仓库 Secret `TMDB_API_READ_TOKEN`。本地可
 
 真机测试使用 **PikPak-Droid Test**，包名为 `com.snaix.pikpak.qa`。工作区的 `build-android` 通过 `PIKPAK_DROID_TEST_KEYSTORE` 选择固定的测试签名。后续使用同一测试密钥签出的 APK 覆盖安装，以保留测试版数据。
 
+## 测试与主题验证
+
+```sh
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+python3 .github/check-theme.py --qa --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
+python3 .github/check-theme.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+检查脚本读取 APK 中的 Manifest、资源表和编译后的 XML，核对目标包名和 SESL 声明。更新版本时同步检查 [正式版](../app/src/main/res/xml/oneui_theme_meta.xml) 和 [Test](../app/src/debug/res/xml/oneui_theme_meta.xml) 的版本标记。Release 会缩短资源文件名，不能按 APK 内的文件路径判断主题是否存在。保留 [资源压缩规则](../app/src/main/res/raw/pikpak_theme_keep.xml)，因为系统通过字符串名称查找这份 XML。
+
+在独立 ARM64 测试设备上运行 `./gradlew :app:connectedDebugAndroidTest`，检查日夜配色、主按钮对比度、跨进程状态、账号切换、密码遮罩、系统文件选择器草稿、播放路由和列表复用。CI 执行 JVM 测试并编译仪器测试，真机交互仍需单独验证。
+
 ## 自动打包
 
 推送到 `master`、推送 `v*` 标签或在 [Android APK](https://github.com/Bengerthelorf/pikpak-droid/actions/workflows/android.yml) 手动运行即可打包。下载名称含 **arm64-signed** 的产物，内含可安装的 APK 和 SHA-256 校验文件，保留 14 天。流程不会自动发布 GitHub Release。公开仓库的构建产物也可被下载。

@@ -23,6 +23,12 @@
     <string name="workspace_settings_title">Settings</string>
     <string name="workspace_settings_back">Back</string>
     <string name="workspace_settings_appearance">Appearance</string>
+    <string name="settings_light_dark">Light and dark mode</string>
+    <string name="settings_one_ui_palette">One UI color palette</string>
+    <string name="settings_one_ui_palette_hint">Change in Settings → Wallpaper and style → Color palette</string>
+    <string name="settings_system_colors">Use system colors</string>
+    <string name="settings_palette_system">Follow the system color palette</string>
+    <string name="settings_palette_blue">Use the default blue</string>
     <string name="workspace_settings_thumbnails">File thumbnails</string>
     <string name="workspace_settings_thumbnails_description">Include folder covers</string>
     <string name="workspace_settings_folder_stats">Calculate folder statistics</string>

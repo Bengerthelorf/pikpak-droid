@@ -4,6 +4,8 @@
     <string name="resource_torrent_preview">查看本機種子</string>
     <string name="resource_torrent_local_only">勾選僅用於在本機核對範圍。</string>
     <string name="resource_whole_download">開始雲端下載將儲存整個資源。</string>
+    <string name="resource_select_all">全選檔案</string>
+    <string name="resource_select_folder">全選此資料夾</string>
     <string name="resource_selection_count">已選 %1$d 項，共 %2$d 項</string>
     <string name="resource_torrent_version">此預覽支援 BitTorrent v1 種子。</string>
     <string name="resource_invalid_torrent">種子格式無效或超出預覽範圍。</string>
@@ -28,9 +30,14 @@
     <string name="resource_zip_output_default">解壓縮檔案</string>
     <string name="resource_zip_choose_destination">選擇解壓縮位置</string>
     <string name="resource_zip_extract">解壓縮所選檔案</string>
-    <string name="resource_zip_target">在「%2$s」中建立「%1$s」，並解壓縮所選的 %3$d 個檔案？</string>
+    <string name="resource_zip_action">解壓縮</string>
+    <plurals name="resource_zip_target">
+        <item quantity="other">在「%2$s」中建立「%1$s」，並解壓縮所選的 %3$d 個檔案？</item>
+    </plurals>
     <string name="resource_zip_unsupported">ZIP 無效、已加密或超出本機處理限制。</string>
     <string name="resource_zip_done">所選檔案已解壓縮。</string>
+    <string name="resource_zip_stopped">解壓縮已停止。請重新選擇 ZIP 檔案後再試。</string>
+    <string name="resource_zip_interrupted">請先檢查目標資料夾，部分檔案可能已經解壓縮。</string>
     <string name="resource_zip_failed">解壓縮失敗。請檢查 ZIP 和所選資料夾。</string>
     <string name="resource_zip_partial">解壓縮已停止，所選資料夾中可能仍有部分檔案。</string>
 </resources>

@@ -12,6 +12,7 @@ internal interface VideoLayer {
     fun foreground(active: Boolean) = Unit
     fun drawingRate(): Int? = null
     fun changeMedia(title: String, fileId: String)
+    fun openDocument(uri: android.net.Uri)
     fun reserveCaptions(top: Int, bottom: Int) = Unit
     fun attachTo(surface: PlayerView?)
     fun createControl(parent: ViewGroup): View

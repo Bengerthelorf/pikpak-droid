@@ -1,6 +1,7 @@
 <resources>
     <string name="library_title">Media library</string>
     <string name="library_sources">Library folders</string>
+    <string name="library_no_folders">No folders in your library</string>
     <string name="library_add">Add folder</string>
     <string name="library_add_destination">Add to media library</string>
     <string name="library_use_this_folder">Add this folder</string>

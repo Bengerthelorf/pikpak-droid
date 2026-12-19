@@ -1,3 +1,4 @@
 <resources>
+    <color name="app_blue">#96B8FF</color>
     <color name="app_accent">@color/sesl_primary_dark_color_dark</color>
 </resources>

@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import com.snaix.pikpak.workspace.CloudModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.snaix.pikpak.*
 import com.snaix.pikpak.cloud.*
 import com.snaix.pikpak.library.*
@@ -26,6 +29,46 @@ internal object PlaybackIntents {
             .putExtra("audio", download.audio)
             .putExtra("playbackAccountScope", access.owner)
             .putExtra("accountGeneration", access.stamp?.generation)
+            .putExtra("restoreId", access.stamp?.restoreId)
+
+    // A saved activity or mini host needs the current episode, never its temporary links,
+    // previous watch-history authorization, folder listings or subtitle download response.
+    fun recoveryRoute(source: Intent) = Intent().apply {
+        data = source.data
+        flags = source.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+        for (key in listOf("id", "name", "videoQueue", "playbackParent", "accountGeneration",
+                "restoreId", "playbackAccountScope")) putExtra(key, source.getStringExtra(key))
+        putExtra("audio", source.getBooleanExtra("audio", false))
+        putExtra("offlineDownload", source.getBooleanExtra("offlineDownload", false))
+    }
+
+    @Suppress("DEPRECATION")
+    suspend fun restore(
+        context: PlaybackActivity, model: CloudModel, access: PlaybackAccess, route: Intent,
+    ): Intent? {
+        val id = route.getStringExtra("id")?.takeIf(String::isNotBlank) ?: return null
+        val stamp = access.stamp ?: return null
+        if (route.getStringExtra("restoreId") != stamp.restoreId ||
+            route.getStringExtra("playbackAccountScope") != access.owner || stamp.account.dataScope != access.owner ||
+            model.playbackAccess() != access) return null
+        val refreshed = if (route.getBooleanExtra("offlineDownload", false)) {
+            val download = model.offlineDownloads(access).firstOrNull { it.fileId == id && it.uri == route.data }
+                ?: return null
+            if (!withContext(Dispatchers.IO) { download.canOpen(context.contentResolver) }) return null
+            offlineIntent(context, download, access)
+        } else {
+            if (route.data != null) return null
+            val video = QueueVideo(id, route.getStringExtra("name").orEmpty(), route.getStringExtra("playbackParent"))
+            val media = model.resolveRestoredMedia(access, video, route.getBooleanExtra("audio", false)) ?: return null
+            intent(context, media.video.file(), media.links, media.captions, media.folderPath, media.start,
+                route.getStringExtra("videoQueue"), cacheVersion = media.cacheVersion)
+        }
+        if (model.playbackAccess() != access) return null
+        context.intent.getParcelableExtra<android.content.ComponentName>(InAppPlayback.EXTRA_HOST)?.let {
+            refreshed.putExtra(InAppPlayback.EXTRA_HOST, it)
+        }
+        return refreshed
+    }
 
     internal fun intent(
         context: Context, file: CloudFile, response: JSONObject,
@@ -41,7 +84,11 @@ internal object PlaybackIntents {
             .putExtra("videoQueue", queueId)
             .putExtra("playbackOpenedAt", openedAt ?: android.os.SystemClock.elapsedRealtime())
             .putExtra("playbackCacheVersion", cacheVersion)
-            .putExtra("accountGeneration", (context.applicationContext as? DroidApplication)?.accounts?.current?.value?.generation)
+            .apply {
+                val stamp = (context.applicationContext as? DroidApplication)?.accounts?.current?.value
+                putExtra("accountGeneration", stamp?.generation)
+                putExtra("restoreId", stamp?.restoreId)
+            }
             .putExtra("watchOwner", watchStart.owner)
             .putExtra("watchBaseline", watchStart.baselineMs ?: -1L)
             .putExtra("watchLookup", watchStart.lookupTicket)

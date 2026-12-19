@@ -1,19 +1,35 @@
 <resources>
     <style name="AppTheme" parent="OneUITheme">
         <item name="colorAccent">@color/app_accent</item>
+        <item name="colorPrimary">?attr/colorAccent</item>
+        <item name="colorPrimaryDark">?attr/colorAccent</item>
         <item name="colorControlActivated">?attr/colorAccent</item>
         <item name="android:colorAccent">?attr/colorAccent</item>
     </style>
-    <!-- The package's One UI overlay supplies the palette when available. -->
+    <!-- Keep the existing verification progress visible while JNI runs in its own process. -->
+    <style name="AppTheme.CoreProbe">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <style name="AppTheme.Blue">
+        <item name="colorAccent">@color/app_blue</item>
+    </style>
+    <color name="app_blue">#315EBF</color>
+    <!-- Use the SESL default on devices without a system palette. -->
     <color name="app_accent">@color/sesl_primary_dark_color_light</color>
     <style name="Widget.PikPak.LoadingIndicator" parent="Widget.AppCompat.ProgressBar">
         <item name="android:indeterminate">true</item>
+        <item name="android:indeterminateTint">?attr/colorPrimary</item>
     </style>
     <dimen name="control_touch_size">48dp</dimen>
     <dimen name="action_button_spacing">8dp</dimen>
     <declare-styleable name="WorkspaceText">
         <attr name="android:textColorPrimary" />
         <attr name="android:textColorSecondary" />
+        <attr name="actionMenuTextColor" />
     </declare-styleable>
     <color name="launcher_background">#3268E6</color>
     <style name="Widget.PikPak.AboutLink" parent="Widget.AppCompat.Button.Borderless">

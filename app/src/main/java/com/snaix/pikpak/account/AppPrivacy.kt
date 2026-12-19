@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -47,6 +48,12 @@ import com.snaix.pikpak.R
 import com.snaix.pikpak.TransferService
 import com.snaix.pikpak.WorkspaceWidget
 import com.snaix.pikpak.player.InAppPlayback
+import com.snaix.pikpak.settings.APPEARANCE_SYSTEM_COLORS
+import com.snaix.pikpak.settings.APPEARANCE_THEME
+import com.snaix.pikpak.settings.appearancePreferences
+import com.snaix.pikpak.settings.appearanceTheme
+import com.snaix.pikpak.settings.applySavedTheme
+import com.snaix.pikpak.settings.themeMode
 import com.snaix.pikpak.ui.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,6 +184,16 @@ abstract class PrivacyActivity : AppCompatActivity() {
     internal val privacy get() = (application as DroidApplication).appPrivacy
     protected val privateMode get() = privacy.state.value.enabled
     internal val appLocked get() = privacy.state.value.locked
+    private var palette = 0
+    private val appearanceChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == APPEARANCE_THEME || key == APPEARANCE_SYSTEM_COLORS) refreshAppearance()
+    }
+
+    private fun refreshAppearance() {
+        if (isFinishing || isDestroyed) return
+        if (appearanceTheme() != palette) recreate() else applySavedTheme()
+    }
+
     private val deferred = ArrayDeque<() -> Unit>()
     private var cover: ComponentDialog? = null
     private var contentVisibility: Int? = null
@@ -191,7 +208,16 @@ abstract class PrivacyActivity : AppCompatActivity() {
         if (pending != null && pending == challenge) finishChallenge(result.resultCode == Activity.RESULT_OK)
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        // Apply both choices on the first configuration, including when returning from Settings.
+        // Applying night mode after a palette-driven recreation would create the activity twice.
+        delegate.localNightMode = newBase.appearancePreferences().themeMode().nightMode
+        super.attachBaseContext(newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        palette = appearanceTheme()
+        setTheme(palette)
         protectSnapshots()
         super.onCreate(savedInstanceState)
         lifecycleScope.launch { privacy.state.collect(::renderPrivacy) }
@@ -206,8 +232,15 @@ abstract class PrivacyActivity : AppCompatActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        appearancePreferences().registerOnSharedPreferenceChangeListener(appearanceChanges)
+        refreshAppearance()
         renderPrivacy(privacy.state.value)
         drainDeferred()
+    }
+
+    override fun onPause() {
+        appearancePreferences().unregisterOnSharedPreferenceChangeListener(appearanceChanges)
+        super.onPause()
     }
 
     override fun onStop() {

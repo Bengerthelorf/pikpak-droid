@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -16,15 +15,14 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import androidx.appcompat.widget.AppCompatButton
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.tabs.TabLayout
 import com.snaix.pikpak.R
 import com.snaix.pikpak.account.appPrivacy
 import com.snaix.pikpak.drive.Choice
@@ -55,6 +53,7 @@ internal data class LibraryHero(
     val expectsPoster: Boolean = false,
     val fileId: String? = null,
 ) {
+    val hasArtwork = expectsPoster || adultCover != null || selectedHero != null || poster != null || backdrop != null
     val artworkKey = LibraryHeroArtworkKey(fileId, poster, backdrop, selectedHero, adultCover)
 
     fun primaryArtwork(landscape: Boolean) =
@@ -151,14 +150,7 @@ internal class LibraryWorkHeroHolder(
         addView(neutralFade, FrameLayout.LayoutParams(MATCH_PARENT, context.dp(19), Gravity.BOTTOM))
         addView(caption, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
     }
-    private val playShape = GradientDrawable().apply { cornerRadius = context.dp(16).toFloat() }
-    private val play = AppCompatButton(context).apply {
-        isAllCaps = false
-        background = RippleDrawable(ColorStateList.valueOf(Color.TRANSPARENT), playShape, null)
-        setPaddingRelative(context.dp(15), context.dp(6), context.dp(15), context.dp(6))
-        minimumHeight = context.controlTouchSize
-        maxLines = 2
-    }
+    private val play = container.primaryAction().apply { maxLines = 2 }
     private val progress = context.libraryProgressBar()
     private val resumeTime = context.label(size = 13f, secondary = true)
     private val resume = context.column().apply {
@@ -181,13 +173,19 @@ internal class LibraryWorkHeroHolder(
     }.apply {
         addView(formats, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
-    private val seasons = context.row()
-    private val seasonStrip = HorizontalScrollView(context).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(seasons)
-    }
     private var latestSeasons = emptyList<Choice>()
-    private var seasonTitles = emptyList<Pair<String, Boolean?>>()
+    private var bindingSeasons = false
+    private val seasonStrip = TabLayout(context).apply {
+        seslSetSubTabStyle()
+        minimumHeight = context.controlTouchSize
+        addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                if (!bindingSeasons) latestSeasons.getOrNull(tab.position)?.action?.invoke()
+            }
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+        })
+    }
     private var currentFormats = emptyList<String>()
     private val actions = context.column().apply {
         setPadding(context.dp(16), context.dp(6), context.dp(16), context.dp(4))
@@ -236,7 +234,7 @@ internal class LibraryWorkHeroHolder(
             palette = null
             applyColors()
         }
-        if (artworkType == null) frame.background = context.libraryPosterBackground(info.title).apply { cornerRadius = 0f }
+        frame.showWhen(info.hasArtwork)
         artwork.bind(primaryArt, fallbackArt)
         alternateArtwork.setImageBitmap(info.adultCover)
         alternateArtwork.showWhen(info.adultCover != null)
@@ -265,22 +263,31 @@ internal class LibraryWorkHeroHolder(
                 })
             }
         }
-        seasonStrip.showWhen(info.seasons.size > 1)
-        latestSeasons = info.seasons
-        val titles = info.seasons.map { it.title to it.selected }
-        if (seasonTitles == titles) return
-        seasonTitles = titles
-        seasons.removeAllViews()
-        titles.forEachIndexed { index, (title, selected) ->
-            seasons.addView(context.button(title) { latestSeasons.getOrNull(index)?.action?.invoke() }.apply {
-                minimumHeight = context.controlTouchSize
-                isSelected = selected == true
-                if (isSelected) setTextColor(context.accentColor())
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = context.dp(4) })
-        }
-        val selected = titles.indexOfFirst { it.second == true }
-        if (selected >= 0) seasons.post {
-            seasons.getChildAt(selected)?.let { seasonStrip.scrollTo(it.left - context.dp(8), 0) }
+        bindSeasons(info.seasons)
+    }
+
+    private fun bindSeasons(options: List<Choice>) {
+        seasonStrip.showWhen(options.size > 1)
+        val rebuild = options.map { it.title } != latestSeasons.map { it.title }
+        latestSeasons = options
+        if (options.size <= 1) return
+        bindingSeasons = true
+        try {
+            if (rebuild) {
+                seasonStrip.removeAllTabs()
+                val config = context.resources.configuration
+                seasonStrip.tabMode = if (options.size > 3 || config.fontScale > 1.2f || config.screenWidthDp < 360)
+                    TabLayout.MODE_SCROLLABLE else TabLayout.MODE_FIXED
+                options.forEach { option ->
+                    seasonStrip.addTab(seasonStrip.newTab().setText(option.title), false)
+                }
+            }
+            val index = options.indexOfFirst { it.selected == true }
+            if (index >= 0 && seasonStrip.selectedTabPosition != index) {
+                seasonStrip.selectTab(seasonStrip.getTabAt(index))
+            }
+        } finally {
+            bindingSeasons = false
         }
     }
 
@@ -318,12 +325,6 @@ internal class LibraryWorkHeroHolder(
             else context.contentTextColors()?.defaultColor ?: Color.WHITE)
         subtitle.setTextColor(if (colors == null) 0xffe5e5e7.toInt()
             else context.contentTextColors(secondary = true)?.defaultColor ?: Color.WHITE)
-        val button = colors?.let { ColorUtils.blendARGB(Color.WHITE, it.surface, .07f) } ?: context.accentColor()
-        val ink = colors?.header ?: if (ColorUtils.calculateContrast(Color.BLACK, button) >
-            ColorUtils.calculateContrast(Color.WHITE, button)) Color.BLACK else Color.WHITE
-        playShape.setColor(button)
-        play.setTextColor(ink)
-        (play.background as RippleDrawable).setColor(ColorStateList.valueOf(ColorUtils.setAlphaComponent(ink, 34)))
         return colors
     }
 

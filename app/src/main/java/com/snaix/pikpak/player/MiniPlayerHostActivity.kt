@@ -3,7 +3,6 @@ package com.snaix.pikpak.player
 import android.app.PictureInPictureParams
 import android.app.PictureInPictureUiState
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -27,9 +26,6 @@ import androidx.media3.ui.PlayerView
 import com.snaix.pikpak.PlaybackActivity
 import com.snaix.pikpak.R
 import com.snaix.pikpak.account.PrivacyActivity
-import com.snaix.pikpak.settings.APPEARANCE_THEME
-import com.snaix.pikpak.settings.appearancePreferences
-import com.snaix.pikpak.settings.applySavedTheme
 import com.snaix.pikpak.ui.dp
 import com.snaix.pikpak.ui.showWhen
 import kotlinx.coroutines.Job
@@ -37,9 +33,6 @@ import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 abstract class MiniPlayerHostActivity : PrivacyActivity() {
-    private val themeChanges = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == APPEARANCE_THEME || key == null) applySavedTheme()
-    }
     internal var playbackTaskId = -1
         private set
     private var owner: PlaybackActivity? = null
@@ -69,7 +62,6 @@ abstract class MiniPlayerHostActivity : PrivacyActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        applySavedTheme()
         super.onCreate(savedInstanceState)
         // Android may move this activity alone into a new task for PiP, leaving the decoder
         // in the original task. Keep the association across that move and activity recreation.
@@ -79,8 +71,6 @@ abstract class MiniPlayerHostActivity : PrivacyActivity() {
 
     override fun onStart() {
         super.onStart()
-        appearancePreferences().registerOnSharedPreferenceChangeListener(themeChanges)
-        applySavedTheme()
         if (!appLocked) InAppPlayback.hostStarted(this)
         observation = lifecycleScope.launch {
             InAppPlayback.mini.collect { parked ->
@@ -121,7 +111,6 @@ abstract class MiniPlayerHostActivity : PrivacyActivity() {
     }
 
     override fun onStop() {
-        appearancePreferences().unregisterOnSharedPreferenceChangeListener(themeChanges)
         observation?.cancel()
         observation = null
         if ((isInPictureInPictureMode || leavingPip) && !isChangingConfigurations &&

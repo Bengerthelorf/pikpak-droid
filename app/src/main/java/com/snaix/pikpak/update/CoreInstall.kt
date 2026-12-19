@@ -18,7 +18,7 @@ internal sealed interface InstallState {
     data object Idle : InstallState
     data object Checking : InstallState
     data class Available(val release: CoreRelease) : InstallState
-    data class Downloading(val version: String, val percent: Int) : InstallState
+    data class Downloading(val release: CoreRelease, val percent: Int) : InstallState
     data class Probe(val release: CoreRelease) : InstallState
     data object Verifying : InstallState
     data class Message(val text: String) : InstallState
@@ -60,16 +60,16 @@ internal class CoreInstall(app: Application) : AndroidViewModel(app) {
     }
 
     fun install(release: CoreRelease) {
-        state.value = InstallState.Downloading(release.version, 0)
+        state.value = InstallState.Downloading(release, 0)
         run { download(release) }
     }
 
     private fun download(release: CoreRelease): InstallState {
-        state.value = InstallState.Downloading(release.version, 0)
+        state.value = InstallState.Downloading(release, 0)
         CoreRuntime.download(context, release) { bytes ->
             val percent = (100 * bytes / release.size).toInt()
             if ((state.value as? InstallState.Downloading)?.percent != percent)
-                state.value = InstallState.Downloading(release.version, percent)
+                state.value = InstallState.Downloading(release, percent)
         }
         return InstallState.Probe(release)
     }
@@ -77,6 +77,8 @@ internal class CoreInstall(app: Application) : AndroidViewModel(app) {
     fun verified(version: CoreVersion) {
         state.value = InstallState.Verifying
         run {
+            // A probe result may outlive this process. Finish verifying the previous selection first.
+            context.awaitCore()
             CoreRuntime.select(context, version)
             if (CoreRuntime.active == null) {
                 CoreRuntime.start(context)

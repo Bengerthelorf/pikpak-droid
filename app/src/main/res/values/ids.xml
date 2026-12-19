@@ -9,6 +9,9 @@
     <item name="selection_save_share" type="id" />
     <item name="incoming_link" type="id" />
     <item name="login_email" type="id" />
+    <item name="login_add_email" type="id" />
+    <item name="login_add_remember" type="id" />
+    <item name="login_remember" type="id" />
     <item name="login_password" type="id" />
     <item name="incoming_description" type="id" />
     <item name="drawer_group_chevron" type="id" />

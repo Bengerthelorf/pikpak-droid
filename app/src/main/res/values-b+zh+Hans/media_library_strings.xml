@@ -1,6 +1,7 @@
 <resources>
     <string name="library_title">影视库</string>
     <string name="library_sources">影视目录</string>
+    <string name="library_no_folders">影视库中还没有目录</string>
     <string name="library_add">添加目录</string>
     <string name="library_add_destination">加入影视库</string>
     <string name="library_use_this_folder">添加此目录</string>

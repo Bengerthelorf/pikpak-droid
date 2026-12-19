@@ -24,7 +24,16 @@ internal class PlaybackControlRows(context: Context, attrs: AttributeSet?) : Lin
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val buttons = primaryControls.children + secondaryControls.children
-        val buttonsWidth = buttons.filter { it.visibility != GONE }.sumOf { it.layoutParams.width }
+        // Media3 inserts the seek interval at runtime. At a large font size the number and
+        // arrow need more than 48 dp, even though the remaining icon buttons stay fixed.
+        val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val buttonsWidth = buttons.filter { it.visibility != GONE }.sumOf { child ->
+            if (child.layoutParams.width >= 0) child.layoutParams.width
+            else {
+                child.measure(natural, natural)
+                child.measuredWidth
+            }
+        }
         val availableWidth = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val stacked = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && availableWidth < buttonsWidth
         val nextOrientation = if (stacked) VERTICAL else HORIZONTAL

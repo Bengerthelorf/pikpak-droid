@@ -2,13 +2,18 @@ package com.snaix.pikpak.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.text.InputType
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.MimeTypeMap
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.LinearLayout
 import androidx.annotation.DrawableRes
 import androidx.appcompat.R as SeslResources
@@ -16,6 +21,7 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.AppCompatImageButton
 import androidx.appcompat.widget.AppCompatTextView
+import androidx.core.graphics.ColorUtils
 import com.snaix.pikpak.R
 import com.snaix.pikpak.cloud.CloudFile
 import com.snaix.pikpak.cloud.FileCategory
@@ -125,6 +131,16 @@ internal fun View.confirmHapticFeedback() {
 internal fun Context.icon(symbol: Symbol, color: Int? = null): Drawable? =
     AppCompatResources.getDrawable(this, symbol.drawable)?.mutate()?.apply { if (color != null) setTint(color) }
 
+/** Match SESL's navigation and overflow icons, including Samsung's day/night overlays. */
+internal fun Context.toolbarIcon(symbol: Symbol): Drawable? = icon(symbol)?.apply {
+    val colors = obtainStyledAttributes(R.styleable.WorkspaceText)
+    try {
+        colors.getColorStateList(R.styleable.WorkspaceText_actionMenuTextColor)?.let(::setTintList)
+    } finally {
+        colors.recycle()
+    }
+}
+
 internal fun Context.borderlessIconButton(symbol: Symbol) = AppCompatImageButton(this).apply {
     setImageDrawable(icon(symbol))
     selectableBackground(borderless = true)
@@ -136,6 +152,18 @@ internal fun Context.label(value: CharSequence = "", size: Float = 16f, secondar
         textSize = size
         contentTextColors(secondary)?.let(::setTextColor)
     }
+
+/** setSingleLine installs its own transformation. Applying the input type last
+ * keeps password masking intact on Android and SESL edit controls. */
+internal fun EditText.configureSingleLineInput(type: Int) {
+    setSingleLine()
+    inputType = type
+    if (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+        type and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+        imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        isSaveEnabled = false
+    }
+}
 
 internal fun Context.column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 internal fun Context.row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -149,6 +177,13 @@ internal fun Context.dialogForm(views: List<View>) = column().apply {
     }
 }
 
+/** One UI provides the shape, ripple and text sizes. Tie the ink to the actual fill. */
+internal fun ViewGroup.primaryAction(): AppCompatButton =
+    (LayoutInflater.from(context).inflate(R.layout.oneui_primary_action, this, false) as AppCompatButton).apply {
+        val fill = context.themeColor(SeslResources.attr.colorPrimary, context.accentColor())
+        setTextColor(if (ColorUtils.calculateContrast(Color.WHITE, fill) >= 4.5) Color.WHITE else Color.BLACK)
+    }
+
 internal fun Context.button(title: String, action: () -> Unit): AppCompatButton =
     AppCompatButton(this).apply {
         text = title
@@ -160,6 +195,11 @@ internal fun View.selectableBackground(borderless: Boolean = false) {
     val value = TypedValue()
     val attr = if (borderless) android.R.attr.selectableItemBackgroundBorderless else android.R.attr.selectableItemBackground
     if (context.theme.resolveAttribute(attr, value, true) && value.resourceId != 0) setBackgroundResource(value.resourceId)
+}
+
+internal fun View.centerActionColumn(width: Int) {
+    val inset = maxOf(context.dp(24), (width - context.dp(512)) / 2)
+    setPaddingRelative(inset, paddingTop, inset, paddingBottom)
 }
 
 internal fun ViewGroup.addFullWidth(child: View) = addView(

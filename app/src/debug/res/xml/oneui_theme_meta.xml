@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ThemeMetaData FormatVersion="1.3" GuideVersion="1.4">
+    <AppMetaData Name="PikPak-Droid" TargetApi="26" TargetPackageName="com.snaix.pikpak.qa" VersionCode="50" VersionName="0.1.15-test">
+        <Include RefName="SESL" />
+    </AppMetaData>
+</ThemeMetaData>

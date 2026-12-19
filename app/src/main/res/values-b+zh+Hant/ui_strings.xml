@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ui_about">關於</string>
-    <string name="ui_action_result">操作結果</string>
     <string name="ui_actions">操作</string>
     <string name="ui_add">新增</string>
     <string name="ui_add_favorite">加入收藏</string>
@@ -108,6 +107,8 @@
     <string name="ui_download_and_verify">下載並驗證</string>
     <string name="ui_download_link">下載連結</string>
     <string name="ui_download_to_device">下載到本機</string>
+    <string name="ui_missing_email">請輸入電子郵件。</string>
+    <string name="ui_missing_password">請輸入密碼。</string>
     <string name="ui_email">電子郵件</string>
     <string name="ui_empty_file">空檔案</string>
     <string name="ui_empty_folder">空資料夾</string>
@@ -168,7 +169,6 @@
     <string name="ui_membership_active">有效</string>
     <string name="ui_membership_expired">已過期</string>
     <string name="ui_missing_created_share_link">PikPak 未返回分享連結。請到分享頁核對。</string>
-    <string name="ui_missing_credentials">請輸入電子郵件和密碼。</string>
     <string name="ui_modified_detail">修改：%1$s</string>
     <string name="ui_modified_time">修改時間</string>
     <string name="ui_move">移動</string>
@@ -193,6 +193,8 @@
     <string name="ui_no_recent_activity">還沒有最近動態</string>
     <string name="ui_no_shared_url">分享內容中沒有可用的磁力連結或網址</string>
     <string name="ui_no_shares">還沒有分享</string>
+    <string name="ui_open_drive">開啟雲端硬碟</string>
+    <string name="ui_favorite_name">%1$s，已收藏</string>
     <string name="ui_no_uploads">還沒有上傳任務</string>
     <string name="ui_normal_speed">正常</string>
     <string name="ui_notification_action_hint">在系統通知中查看和停止快取</string>
@@ -244,7 +246,7 @@
     <string name="ui_relocate_to">%1$s到…</string>
     <string name="ui_relocated_to">已%1$s到 %2$s</string>
     <string name="ui_relocating">正在%1$s</string>
-    <string name="ui_remember_sign_in">在這部裝置記住登入，續期失敗時自動登入</string>
+    <string name="ui_remember_sign_in">在這部裝置儲存密碼以便自動登入</string>
     <string name="ui_remove_external_subtitles">移除外掛字幕</string>
     <string name="ui_rename">重命名</string>
     <string name="ui_renaming">正在重命名</string>
@@ -359,9 +361,10 @@
     <string name="drive_playback">播放選項</string>
     <string name="drive_queue_empty">播放佇列是空的</string>
     <string name="core_setup_needed">安裝 PikPak Core</string>
-    <string name="core_setup_description">首次使用會從 GitHub 下載核心，之後直接使用本機儲存的版本。</string>
+    <string name="core_setup_description">Core 用於連接雲端硬碟。首次使用時會從 GitHub 下載並儲存在這部裝置。</string>
     <string name="core_checking">正在檢查 GitHub 發行版本…</string>
-    <string name="core_downloading">正在下載 %1$s · %2$d%%</string>
+    <string name="core_downloading">正在下載 Core · %1$d%%</string>
+    <string name="core_download_details">版本 %1$s · %2$s</string>
     <string name="core_verifying">正在驗證核心…</string>
     <string name="core_restore_version">使用版本 %1$s</string>
 </resources>

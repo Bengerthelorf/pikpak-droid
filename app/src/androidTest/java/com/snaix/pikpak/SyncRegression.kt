@@ -6,6 +6,9 @@ import com.snaix.pikpak.library.tmdb.TmdbCatalog
 import com.snaix.pikpak.library.metatube.MetaTubeConfigStore
 import com.snaix.pikpak.library.metatube.MetaTubeConnection
 import com.snaix.pikpak.library.metatube.SourceCatalog
+import com.snaix.pikpak.settings.APPEARANCE_SYSTEM_COLORS
+import com.snaix.pikpak.settings.APPEARANCE_THEME
+import com.snaix.pikpak.settings.ThemeMode
 import com.snaix.pikpak.settings.appearancePreferences
 import com.snaix.pikpak.cloud.Gateway
 import com.snaix.pikpak.drive.preview.digestKey
@@ -212,6 +215,32 @@ private class SettingsFixture(context: Context) : ContextWrapper(context) {
     override fun getSharedPreferences(name: String, mode: Int) =
         baseContext.getSharedPreferences("$owner-$name", mode)
     override fun getNoBackupFilesDir() = File(baseContext.noBackupFilesDir, owner).apply { mkdirs() }
+}
+
+internal fun paletteSettingsRegression(context: Context) {
+    val source = SettingsFixture(context)
+    val target = SettingsFixture(context)
+    fun appearance(device: SettingsFixture) =
+        appSettingsSections(device, device.owner).single { it.name == "appearance" }
+    val key = APPEARANCE_SYSTEM_COLORS
+    val prefs = target.appearancePreferences()
+    check(prefs.edit().putString(APPEARANCE_THEME, ThemeMode.Dark.name).commit())
+    val receiver = appearance(target)
+    val default = receiver.snapshot().getValue(key)
+    check(default.getBoolean("value"))
+    check(source.appearancePreferences().edit().putBoolean(key, false).commit())
+    val blue = appearance(source).snapshot().getValue(key)
+    receiver.validate(key, blue)
+    check(runCatching { receiver.validate(key, JSONObject().put("value", "false")) }.isFailure)
+    receiver.apply(mapOf(key to PersonalEdit(default, blue)))
+    check(!prefs.getBoolean(key, true))
+    // The snapshot is stale after the user switches back while a restore is pending.
+    check(prefs.edit().putBoolean(key, true).commit())
+    receiver.apply(mapOf(key to PersonalEdit(blue, null)))
+    check(prefs.contains(key) && prefs.getBoolean(key, false))
+    receiver.apply(mapOf(key to PersonalEdit(default, null)))
+    check(!prefs.contains(key) && receiver.snapshot().getValue(key).getBoolean("value"))
+    check(prefs.getString(APPEARANCE_THEME, null) == ThemeMode.Dark.name)
 }
 
 private fun settingsRegression(ctx: Context, drive: TestDrive, sourceOwner: String, api: SyncAccess,

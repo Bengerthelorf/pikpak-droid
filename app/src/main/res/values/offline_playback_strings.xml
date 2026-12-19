@@ -3,4 +3,5 @@
     <string name="offline_account_unavailable">Open your saved account to see its device downloads.</string>
     <string name="offline_no_downloads">Completed audio and video downloads will appear here.</string>
     <string name="offline_access_lost">File access was lost or the device copy changed.</string>
+    <string name="playback_restore_failed">Check your connection and try again.</string>
 </resources>

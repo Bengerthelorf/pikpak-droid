@@ -4,7 +4,9 @@
     <string name="resource_torrent_preview">Inspect a local torrent</string>
     <string name="resource_torrent_local_only">Selections are only for checking the contents on this device.</string>
     <string name="resource_whole_download">Starting this cloud download saves the entire resource.</string>
-    <string name="resource_selection_count">Selected %1$d of %2$d files</string>
+    <string name="resource_select_all">Select all files</string>
+    <string name="resource_select_folder">Select this folder</string>
+    <string name="resource_selection_count">Selected %1$d of %2$d</string>
     <string name="resource_torrent_version">This preview supports BitTorrent v1 metadata.</string>
     <string name="resource_invalid_torrent">The torrent is invalid or outside the preview limits.</string>
     <string name="resource_empty">No items were returned.</string>
@@ -26,11 +28,17 @@
     <string name="resource_local_zip">Open a local ZIP</string>
     <string name="resource_zip_output_name">%1$s extracted</string>
     <string name="resource_zip_output_default">Extracted files</string>
-    <string name="resource_zip_choose_destination">Choose extraction folder</string>
+    <string name="resource_zip_choose_destination">Choose folder</string>
     <string name="resource_zip_extract">Extract selected files</string>
-    <string name="resource_zip_target">Create %1$s inside %2$s and extract %3$d selected files there?</string>
+    <string name="resource_zip_action">Extract</string>
+    <plurals name="resource_zip_target">
+        <item quantity="one">Create “%1$s” in “%2$s” and extract %3$d file there?</item>
+        <item quantity="other">Create “%1$s” in “%2$s” and extract %3$d files there?</item>
+    </plurals>
     <string name="resource_zip_unsupported">The ZIP is invalid, encrypted, or outside the local limits.</string>
     <string name="resource_zip_done">Selected files extracted.</string>
+    <string name="resource_zip_stopped">Extraction stopped. Choose the ZIP again to retry.</string>
+    <string name="resource_zip_interrupted">Check the destination folder before retrying. Some files may already have been extracted.</string>
     <string name="resource_zip_failed">Extraction failed. Check the ZIP and the chosen directory.</string>
     <string name="resource_zip_partial">Extraction stopped and some output may remain in the chosen directory.</string>
 </resources>

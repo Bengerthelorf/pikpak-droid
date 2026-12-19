@@ -118,7 +118,10 @@ class AboutActivity : MiniPlayerHostActivity() {
             setOnClickListener { openGithub(DroidReleases.REPOSITORY_URL) }
         }
         findViewById<Button>(R.id.about_core).apply {
-            text = getString(R.string.about_core_version, CoreRuntime.active?.description ?: getString(R.string.core_setup_needed))
+            lifecycleScope.launch {
+                (application as DroidApplication).awaitCore()
+                text = getString(R.string.about_core_version, CoreRuntime.active?.description ?: getString(R.string.core_setup_needed))
+            }
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, context.icon(Symbol.ChevronEnd, currentTextColor), null)
             setOnClickListener { startActivity(Intent(this@AboutActivity, CoreSettingsActivity::class.java)) }
         }
