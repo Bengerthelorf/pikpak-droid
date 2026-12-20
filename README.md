@@ -1,62 +1,100 @@
 <div align="center">
 
-<img src="assets/icon.svg" width="100" height="100" alt="PikPak-Droid 图标">
+<img src="assets/icon.svg" width="88" height="88" alt="PikPak-Droid 图标">
 
 # PikPak-Droid
 
-采用原生 One UI 界面的第三方 PikPak 安卓客户端。浏览云盘、播放视频，也能从其他应用接收磁力链接。
+采用原生 One UI 界面的第三方 PikPak Android 客户端。按文件夹浏览云盘，按海报选片，跨设备续播。
 
-**[下载 0.1.15 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.15/PikPak-Droid-0.1.15-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.15) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
+**[下载 0.1.15 APK](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.15/PikPak-Droid-0.1.15-arm64.apk)** · [版本说明](https://github.com/Bengerthelorf/pikpak-droid/releases/tag/v0.1.15) · [SHA-256 校验值](https://github.com/Bengerthelorf/pikpak-droid/releases/download/v0.1.15/SHA256SUMS)
 
-| 云盘 | 侧边栏 | 播放器 |
-| :---: | :---: | :---: |
-| <img src="assets/screenshots/drive.png" width="238" alt="云盘的文件夹封面和媒体缩略图"> | <img src="assets/screenshots/drawer.png" width="238" alt="侧边栏中的收藏与存储空间"> | <img src="assets/screenshots/player.png" width="238" alt="视频播放画面与原生播放控件"> |
+Android 8.0 及以上 · ARM64 · 简体中文、繁體中文、English
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/drive-dark.webp">
+  <img src="assets/screenshots/drive.png" width="32%" alt="云盘图标视图中的文件夹封面、视频和照片">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/library-dark.webp">
+  <img src="assets/screenshots/library.webp" width="32%" alt="影视库首页的最近观看、类型和电影海报">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/episodes-dark.webp">
+  <img src="assets/screenshots/episodes.webp" width="32%" alt="《苍穹浩瀚》详情页的续播进度、剧季和分集">
+</picture>
 
 </div>
 
-## 功能
+## 快速上手
 
-- **浏览云盘**　切换列表与图标视图，自选文件夹封面，按类型、大小或时间分组。打开子目录后返回，会停在之前浏览的位置。
-- **影视库**　从云盘选取影视目录，用 TMDB 配对海报和影片资料。按电影、剧集、动漫、综艺、演唱会和纪录片浏览，可隐藏不想显示的分类。未匹配的视频仍可播放，也可以在详情里跳过自动匹配。同一作品的分段和不同片源可在详情页选择。MetaTube 支持用 JSON 添加本机资料来源。来源规则与查询设置可通过自己的 PikPak 网盘同步。[自定义来源指南](docs/custom-metadata-sources.md)
-- **设置与数据同步**　通过同一 PikPak 账号同步应用设置、影视库来源开关、MetaTube 规则、服务地址与令牌，以及文件的颜色与备注、手选文件夹封面、影视库目录与手动配对、自定义筛选、播放书签、片头片尾和弹幕校准。可选明文或整份 JSON 加密。明文备份中勾选的令牌可直接读取。换机接续加密备份时需要密码。可在「设置 → 同步」选择同步范围、开关自动同步、查看上次成功时间及恢复冲突副本。
-- **继续观看**　从影视库或桌面小组件接着播放。可在设置中选择启动时打开云盘或影视库。点按小组件后，云盘提示正在获取链接，影视库右上角显示加载状态，按返回可取消。长按影视库的继续观看卡片，可以从头播放、在本机标记为已看完或移出本机列表。
-- **查找文件**　搜索整个云盘或当前文件夹。已缓存的目录会先显示，后台刷新时仍可继续浏览。搜索结果中的文件夹可直接进入真实路径，文件菜单的「查看所在目录」会定位到对应文件。
-- **整理文件**　长按文件或文件夹可多选，直接移动、复制、创建分享或移到垃圾桶。单项菜单的「编辑」可以重命名、修改文件标签与备注，或选择文件夹封面。
-- **缓存和云盘活动**　分别建立目录缓存和图片缓存，预览缓存会先保存目录结构。「关于」按已缓存文件的创建日期展示活动热力图。
-- **应用内更新**　在「关于 → 检查更新」下载新版 APK。应用会显示下载进度，验证 APK 后打开 Android 安装确认。自动检查可在设置中开关。
-- **播放队列**　在视频的「⋮ → 播放选项」中添加视频或查看当前队列。已有队列也可以从观看历史打开。在播放器的队列中可调整顺序、移除其他视频或开启自动连播。
-- **播放视频**　切换画质、音轨和字幕，字幕可从手机或云盘选取。双击左右两侧跳转，下滑收为可拖动的小窗，返回桌面可继续画中画播放。长按画面可临时加速。画质面板分别选择片源和本机处理目标，显示实际运行的模型和尺寸。实拍使用 MuLUT，轻档降低模型处理尺寸，画质档按选定尺寸重建。动画使用 Anime4K CNN。1080p 及以下 SDR 片源可选 2～4 倍运动插帧，输出受屏幕刷新率限制。
-- **播放记录**　从侧边栏查看 PikPak 云端记录。内置播放器按文件上报进度，再次打开时读取同账号在其他客户端留下的断点。
-- **弹幕**　点播放控件中字幕左边的弹幕图标，即可搜索弹弹play、导入本机 XML 或使用兼容服务。播放已配对的影视库作品时，默认用资料库片名自动查找弹幕，跳过 NSFW 和未分类作品。可在播放器设置中关闭自动查询。设置与播放器共用弹幕显示选项，包括类型、字号、不透明度、覆盖区域和滚动时间。弹幕会跟随视频进入小窗和系统画中画。前台播放已载入弹幕的视频时会请求 120 Hz，暂停、关闭弹幕或进入小窗时释放请求。系统根据屏幕能力和电源策略决定实际刷新率。[弹弹play 开放弹幕网络](https://www.dandanplay.com)
-- **管理传输**　上传文件和文件夹，把云端文件下载到手机，或从其他应用分享磁力链接以建立云下载任务。点进度通知查看详情。本机网络传输显示速率和当前文件的预计剩余时间，云下载显示服务器报告的进度。
-- **收藏与分享**　从侧边栏直接打开收藏的文件或目录，创建带提取码的分享，也能浏览别人分享的内容并选择转存。
+1. 在手机上打开 APK。首次启动需要联网，应用会从 [pikpaktui 的 GitHub Releases](https://github.com/Bengerthelorf/pikpaktui/releases) 下载并校验 **PikPak Core**。安装完成后，用 PikPak 账号登录。
+2. 点云盘文件夹旁的 **「⋮ → 加入影视库」**，或在首次打开影视库时点「添加目录」。应用会扫描该目录及其子目录，从 TMDB 获取海报和简介。未匹配的视频也能播放。
+3. 下次从影视库的 **「最近观看」** 打开作品，或把 **「继续观看」** 小组件放到桌面。想直接进入影视库，可在「设置 → 首页与导航 → 启动页」选择「影视库」。
 
-## 安装
+## 影视库与播放
 
-需要 **Android 8.0 或更高版本**与 **ARM64** 设备。下载上方 APK，在手机上打开安装，然后用 PikPak 账号登录。支持简体中文、繁體中文和 English。Android 13 及以上可在系统「应用信息 → 语言」中切换。
+- **浏览作品**　按类型找片，或浏览电影、电视剧、动漫、综艺、演唱会和纪录片。详情页可查看演员资料，切换剧季、分集和片源。返回时会保留之前的分类和剧季。
+- **海报与资料**　可以更换海报、修正配对或跳过自动匹配。在「设置 → 影视库 → 目录配对」为不同目录选择资料来源和查询顺序。MetaTube 支持[从 JSON 导入自定义来源](docs/custom-metadata-sources.md)。
+- **手势与连播**　双击画面左右两侧快退或快进，长按临时加速，下滑收为小窗。返回桌面可用系统画中画。点视频旁的「⋮ → 播放选项」加入队列，再调整顺序或开启连播。
+- **字幕与弹幕**　切换音轨，从手机或云盘加载字幕，也可添加第二字幕轨。弹幕支持[弹弹play](https://www.dandanplay.com)、本机 XML 和兼容服务。默认按已配对的片名查询弹幕，跳过 NSFW 和未分类作品。可在「设置 → 播放器」关闭自动加载。
+- **画质与补帧**　片源画质和本机处理分辨率可分别选择。实拍视频可用 MuLUT，动画可用 Anime4K CNN。1080p 及以下的 SDR 片源支持 2～4 倍运动插帧，实际输出受屏幕刷新率限制。
 
-## 云盘核心
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/drawer-dark.webp">
+    <img src="assets/screenshots/drawer.png" width="32%" alt="侧边栏中的影视库、任务、离线库、收藏和容量">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/genres-dark.webp">
+    <img src="assets/screenshots/genres.webp" width="32%" alt="按科幻、动画、冒险等类型浏览影视库">
+  </picture>
+  <img src="assets/screenshots/player.png" width="32%" alt="内置播放器中的快退、快进、弹幕和字幕控件">
+</p>
 
-APK 不含 PikPak Core。首次打开时，应用会从 [pikpaktui 的 GitHub Releases](https://github.com/Bengerthelorf/pikpaktui/releases) 下载最新稳定版 Android ARM64 核心，校验 SHA-256 并在独立进程检查接口。安装成功后自动继续，之后从本机加载。仅使用过旧版内置核心的用户，升级后也需要联网下载一次。
+## 云盘与传输
 
-在「设置 → PikPak Core」检查更新。更新在重启后生效，可切回上一个可用版本。界面和播放器随 APK 更新。
+- **浏览与搜索**　切换列表和图标视图，按类型、大小或时间分组。搜索全盘或当前目录，从结果菜单点「查看所在目录」定位原文件。已缓存的目录会先显示，再在后台刷新。
+- **整理与分享**　长按多选即可移动、复制或分享。「编辑」里可以改名、标色、写备注或选择文件夹封面。分享可设置提取码，也能转存别人分享的文件、关注分享目录的更新。
+- **上传与下载**　上传文件或文件夹，或从其他应用分享磁力链接来创建云下载任务。在「任务」里查看本机传输速率、云下载进度和暂停或失败的原因。下载到手机的音视频可从「离线库」打开。
+- **压缩包与种子**　浏览云端压缩包，将本机 ZIP 中选定的文件解压到指定目录，或预览本机 BitTorrent v1 种子的内容。
 
-## 开源许可
+## 同步与换机
 
-界面使用 [One UI Design](https://github.com/tribalfs/oneui-design) 与 SESL，播放器使用 [AndroidX Media3](https://developer.android.com/media/media3)。项目采用 [Apache License 2.0](LICENSE)。PikPak 和 One UI 商标归各自权利人所有。
+内置播放器会将播放进度保存到 PikPak。用同一账号在其他客户端看过的视频，可以从上次的位置继续播放。长按「最近观看」卡片，可从头播放、在本机标记为已看完或移出本机列表。
+
+要把设置和手动整理的内容带到新手机，进入 **「设置 → 同步」**，在自己的 PikPak 云盘中备份所选数据。同步范围包括文件备注与封面、影视库目录与配对、播放书签、片头片尾、弹幕校准、应用设置和 MetaTube 规则。这里也能开启自动同步、查看上次同步时间和恢复冲突副本。
+
+> 「服务地址与令牌」默认不勾选。**明文备份中的令牌可被直接读取。** 使用加密备份时，请保管好同步密码。换机恢复时需要输入密码，遗忘后无法找回。
+
+## 外观与更新
+
+- 在「设置 → 外观与语言」切换深浅模式和语言。支持 One UI 调色板的三星设备可以跟随系统配色。
+- 在「设置 → 关于 PikPak-Droid」检查应用更新。下载并校验 APK 后，由 Android 确认安装。这里的「云盘活动」按已缓存文件的创建日期显示热力图。
+- APK 不含 PikPak Core。从内置核心的旧版升级也需要联网下载一次。应用会校验 SHA-256，并在独立进程检查接口。之后可在「设置 → PikPak Core」更新或切回上一个可用版本，重启后生效。
 
 ## 开发
 
-[构建 APK](docs/building.md) · [界面规范](docs/design.md) · [影视库索引](docs/library-index.md)
+[构建 APK](docs/building.md) · [界面规范](docs/design.md) · [影视库索引](docs/library-index.md) · [pikpaktui](https://github.com/Bengerthelorf/pikpaktui)
 
-从 [MainActivity](app/src/main/java/com/snaix/pikpak/MainActivity.kt) 看启动和导航。[DroidApplication](app/src/main/java/com/snaix/pikpak/DroidApplication.kt) 持有当前账号和跨页面共享的状态。Android 注册的组件和 JNI 入口保留原类名。
+<details>
+<summary>源码导航</summary>
 
-| 想改什么 | 从哪里看 |
+[MainActivity](app/src/main/java/com/snaix/pikpak/MainActivity.kt) 负责启动与导航，[DroidApplication](app/src/main/java/com/snaix/pikpak/DroidApplication.kt) 持有账号和跨页面共享状态。Android 注册的组件和 JNI 入口保留原类名。
+
+| 模块 | 入口 |
 | --- | --- |
-| 首页、抽屉、页面切换 | [workspace](app/src/main/java/com/snaix/pikpak/workspace) 中的 `WorkspaceView` 组织页面，`WorkspaceAdapter` 渲染列表，`CloudModel` 协调数据和后台任务。 |
-| Core 安装与更新 | [CoreInstall](app/src/main/java/com/snaix/pikpak/update/CoreInstall.kt) 管理下载和验证，[CoreRuntime](app/src/main/java/com/snaix/pikpak/CoreRuntime.kt) 负责加载和回退。 |
-| 云盘文件和目录 | [drive](app/src/main/java/com/snaix/pikpak/drive) 管理文件操作、搜索、预览和目录树。[cloud](app/src/main/java/com/snaix/pikpak/cloud) 封装 Core 请求。 |
-| 影视库 | [library](app/src/main/java/com/snaix/pikpak/library) 按浏览、缓存和资料来源分包。改海报墙看 `ui`，改配对规则看 `metadata` 和对应来源，批量配对从 [LibraryMatching](app/src/main/java/com/snaix/pikpak/workspace/LibraryMatching.kt) 开始。 |
-| 播放、字幕和画质 | [player](app/src/main/java/com/snaix/pikpak/player) 管理队列、手势和视频处理。[弹幕](app/src/main/java/com/snaix/pikpak/player/danmaku) 随播放器一起构建，可在播放时开关。 |
-| 上传、下载和分享 | [transfer](app/src/main/java/com/snaix/pikpak/transfer) 管理任务与断点，[share](app/src/main/java/com/snaix/pikpak/share) 处理分享链接。 |
-| 设置与通用控件 | [settings](app/src/main/java/com/snaix/pikpak/settings) 放各设置页，[ui](app/src/main/java/com/snaix/pikpak/ui) 放跨页面复用的控件和主题。 |
+| 首页与侧边栏 | [workspace](app/src/main/java/com/snaix/pikpak/workspace) 中的 `WorkspaceView` 组织页面，`WorkspaceAdapter` 渲染列表，`CloudModel` 协调数据与后台任务。 |
+| Core | [CoreInstall](app/src/main/java/com/snaix/pikpak/update/CoreInstall.kt) 管理下载和验证，[CoreRuntime](app/src/main/java/com/snaix/pikpak/CoreRuntime.kt) 负责加载和回退。 |
+| 云盘 | [drive](app/src/main/java/com/snaix/pikpak/drive) 管理文件操作、搜索、预览与目录树，[cloud](app/src/main/java/com/snaix/pikpak/cloud) 封装 Core 请求。 |
+| 影视库 | [界面](app/src/main/java/com/snaix/pikpak/library/ui) · [资料来源](app/src/main/java/com/snaix/pikpak/library/metadata) · [批量配对](app/src/main/java/com/snaix/pikpak/workspace/LibraryMatching.kt) |
+| 播放器 | [播放与队列](app/src/main/java/com/snaix/pikpak/player) · [画质与插帧](app/src/main/java/com/snaix/pikpak/player/video) · [弹幕](app/src/main/java/com/snaix/pikpak/player/danmaku) |
+| 传输与账号数据 | [上传与下载](app/src/main/java/com/snaix/pikpak/transfer) · [分享](app/src/main/java/com/snaix/pikpak/share) · [同步与恢复](app/src/main/java/com/snaix/pikpak/sync) |
+| 设置与控件 | [设置页](app/src/main/java/com/snaix/pikpak/settings) · [通用控件与主题](app/src/main/java/com/snaix/pikpak/ui) |
+
+</details>
+
+## 许可与致谢
+
+项目采用 [Apache License 2.0](LICENSE)。界面使用 [One UI Design](https://github.com/tribalfs/oneui-design) 与 SESL，播放器使用 [AndroidX Media3](https://developer.android.com/media/media3)。PikPak 和 One UI 商标归各自权利人所有。
+
+截图使用示例数据。影视海报和剧照来自 [TMDB](https://www.themoviedb.org/)，版权归各自权利人所有。视频画面来自 [NASA 戈达德航天中心](https://svs.gsfc.nasa.gov/14544/)。
