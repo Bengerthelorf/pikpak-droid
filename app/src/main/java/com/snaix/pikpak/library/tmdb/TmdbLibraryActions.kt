@@ -1,27 +1,18 @@
 package com.snaix.pikpak.library.tmdb
 
-import android.app.Dialog
-import android.graphics.Color
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ArrayAdapter
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatSpinner
 import androidx.appcompat.widget.AppCompatTextView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.snaix.pikpak.R
 import com.snaix.pikpak.drive.Choice
@@ -32,7 +23,7 @@ import com.snaix.pikpak.library.label
 import com.snaix.pikpak.library.ui.LibraryEpisodeCard
 import com.snaix.pikpak.library.ui.LibraryEpisodeShelf
 import com.snaix.pikpak.library.ui.LibraryShelfLayout
-import com.snaix.pikpak.library.ui.artworkButton
+import com.snaix.pikpak.library.ui.showArtworkPager
 import com.snaix.pikpak.settings.AppLanguages
 import com.snaix.pikpak.settings.tmdbFailureText
 import com.snaix.pikpak.ui.*
@@ -336,68 +327,13 @@ internal class TmdbLibraryActions(
     private fun gallery(scope: CloudModel.LibraryTmdbScope, title: String, images: List<TmdbArtChoice>,
                         start: Int, select: ((TmdbArtChoice) -> Unit)? = null) {
         if (!model.libraryTmdbCurrent(scope) || images.isEmpty() || context.isDestroyed) return
-        val dialog = Dialog(context, androidx.appcompat.R.style.Theme_AppCompat_DayNight_NoActionBar)
-        val layout = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false)
-        val snap = PagerSnapHelper()
-        val count = context.label(size = 14f).apply {
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setShadowLayer(context.dp(4).toFloat(), 0f, 1f, Color.BLACK)
-            setPadding(0, context.dp(12), 0, context.dp(16))
-            visibility = if (images.size > 1) View.VISIBLE else View.GONE
-        }
-        val close = context.artworkButton(Symbol.Exit, R.string.ui_close) { dialog.dismiss() }
-        val pager = RecyclerView(context).apply {
-            layoutManager = layout
-            setItemViewCacheSize(0) // Recycle off-screen original bitmaps instead of retaining several large pages.
-            adapter = GalleryAdapter(images, scope.access.owner)
-            itemAnimator = null
-            overScrollMode = View.OVER_SCROLL_NEVER
-            snap.attachToRecyclerView(this)
-        }
-        val root = FrameLayout(context).apply {
-            setBackgroundColor(Color.BLACK)
-            ViewCompat.setAccessibilityPaneTitle(this, title)
-            addView(pager, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(close, FrameLayout.LayoutParams(context.controlTouchSize, context.controlTouchSize, Gravity.TOP or Gravity.END).apply {
-                topMargin = context.dp(8)
-                marginEnd = context.dp(8)
-            })
-            val footer = context.column().apply {
-                addFullWidth(count)
-                if (select != null) addFullWidth(context.button(text(R.string.tmdb_use_image)) {
-                    val preview = snap.findSnapView(layout) as? TmdbPosterView ?: return@button
-                    val selected = images.getOrNull(layout.getPosition(preview)) ?: return@button
-                    if (preview.renderedPoster?.path == selected.path && model.libraryTmdbCurrent(scope)) select(selected)
-                    else android.widget.Toast.makeText(context, R.string.tmdb_image_unavailable, android.widget.Toast.LENGTH_SHORT).show()
-                })
-            }
-            addView(footer, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-        fun updateCount(position: Int) { count.text = text(R.string.tmdb_gallery_page, position + 1, images.size) }
-        pager.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                if (newState == RecyclerView.SCROLL_STATE_IDLE) snap.findSnapView(layout)?.let { updateCount(layout.getPosition(it)) }
-            }
-        })
-        layout.scrollToPosition(start)
-        updateCount(start)
-        dialog.setContentView(root)
-        actions.show(dialog)
-        dialog.window?.apply {
-            setLayout(MATCH_PARENT, MATCH_PARENT)
-            WindowCompat.setDecorFitsSystemWindows(this, false)
-            WindowCompat.getInsetsController(this, root).apply {
-                isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = false
-            }
-            ViewCompat.requestApplyInsets(root)
-        }
+        showArtworkPager(context, actions, title, GalleryAdapter(images, scope.access.owner), start,
+            select = select?.let { apply -> action@{ view, position ->
+                val preview = view as? TmdbPosterView ?: return@action
+                val selected = images.getOrNull(position) ?: return@action
+                if (preview.renderedPoster?.path == selected.path && model.libraryTmdbCurrent(scope)) apply(selected)
+                else android.widget.Toast.makeText(context, R.string.tmdb_image_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+            } })
     }
 
     private inner class GalleryAdapter(private val images: List<TmdbArtChoice>, private val owner: String) :

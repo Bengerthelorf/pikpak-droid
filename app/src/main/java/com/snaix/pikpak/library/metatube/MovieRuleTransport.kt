@@ -13,7 +13,7 @@ import java.net.URLEncoder
 // The rule controls only the request path and optional URL-encoded form fields.
 // Existing browser permissions are device-local and apply only to trusted builtins.
 internal class MovieRuleTransport(val source: DeviceSource, private val sites: DeviceSites) {
-    val rule = source.compiledRule
+    val rule = requireNotNull(source.compiledRule)
     val origin = sites.origin(source)
     private val host = URI(origin).host
     private val base = origin + (sites.hosts[source]?.substringAfter('/', "")?.takeIf(String::isNotEmpty)
@@ -131,7 +131,7 @@ internal class MovieRuleTransport(val source: DeviceSource, private val sites: D
     }
 }
 
-private fun requirePublicAddresses(host: String) {
+internal fun requirePublicAddresses(host: String) {
     val addresses = InetAddress.getAllByName(host)
     require(addresses.isNotEmpty() && addresses.all { ip ->
         val bytes = ip.address.map { it.toInt() and 255 }

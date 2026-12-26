@@ -35,6 +35,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runInterruptible
@@ -45,6 +48,8 @@ internal data class MetaTubeConnection(
     val endpoint: Uri, val token: String?, val sources: Set<DeviceSource> = emptySet(),
     val remote: Boolean = sources.isEmpty(),
     val sites: DeviceSites = DeviceSites(),
+    val nativeActors: Boolean = false,
+    val parallelSites: Boolean = false,
 ) {
     val device get() = sources.isNotEmpty()
 
@@ -177,8 +182,32 @@ internal class MetaTubeConfigStore(context: Context) {
         get() = localSettings.getBoolean(SourcePreferences.PARALLEL, false)
         set(value) { check(localSettings.edit().putBoolean(SourcePreferences.PARALLEL, value).commit()) }
 
+    val nativeMovies get() = localSettings.getStringSet(NativeMetaTube.MOVIES, emptySet()).orEmpty()
+    val nativeActors get() = localSettings.getBoolean(NativeMetaTube.ACTORS, false)
     val sources get() = sourceOrder.filterTo(linkedSetOf()) {
         localSettings.getBoolean(it.key, it == DeviceSource.Jav321 && localSelected)
+    }.also { selected ->
+        val enabled = nativeMovies
+        if (enabled.isNotEmpty()) selected.addAll(NativeMetaTube.movies.filter { it.nativeName in enabled })
+    }
+
+    // Native permissions are opted into on this device only. Imported rules and sync cannot
+    // impersonate them. Keep the local master switch and the JSON selections independent.
+    fun setNative(movies: Set<String>, actors: Boolean, expectedOwner: String): Unit = synchronized(lock) {
+        require(movies.all(NativeMetaTube.hosts::containsKey))
+        val account = (app as com.snaix.pikpak.DroidApplication).accounts
+        val prefs = localSettings
+        check(account.current.value?.account?.dataScope == expectedOwner)
+        val rules = sources.filter { it.nativeName == null }
+        val enable = movies.isNotEmpty() && movies != nativeMovies
+        val anySelected = rules.isNotEmpty() || movies.isNotEmpty()
+        val edit = prefs.edit().putStringSet(NativeMetaTube.MOVIES, movies.toSet())
+            .putBoolean(NativeMetaTube.ACTORS, actors)
+            .putBoolean(DeviceSource.Jav321.key, DeviceSource.Jav321 in rules)
+            .putBoolean(SourcePreferences.DEVICE, anySelected && (localSelected || enable))
+        check(settings.edit().putBoolean("metadata_remote_enabled", remote).commit())
+        check(edit.commit())
+        revision.update { it + 1 }
     }
     val device get() = localSelected && sources.isNotEmpty()
     val hasServer get() = file.baseFile.isFile
@@ -213,7 +242,8 @@ internal class MetaTubeConfigStore(context: Context) {
         val server = saved?.takeIf { remote }
         if (!device) server else MetaTubeConnection(
             // Keep existing matches and artwork under their original cache identity.
-            saved?.endpoint ?: Uri.parse("device://metadata"), server?.token, sources, remote = server != null, sites = DeviceSites.read(app))
+            saved?.endpoint ?: Uri.parse("device://metadata"), server?.token, sources, remote = server != null,
+            sites = DeviceSites.read(app), nativeActors = nativeActors, parallelSites = parallelSites)
     }
 
     val enabled get() = settings.getBoolean(ENABLED, true)
@@ -323,6 +353,9 @@ internal data class MetaTubeMatch(
     val automatic: Boolean = false,
     val needsDetails: Boolean = false,
     val portraits: Map<String, String>? = null,
+    val stills: List<String> = emptyList(),
+    val director: String = "",
+    val series: String = "",
 ) : AdultLibraryMetadata {
     override val number get() = movie.number
     override val title get() = movie.title
@@ -333,6 +366,11 @@ internal data class MetaTubeMatch(
         .put("actors", JSONArray(cast)).put("genres", JSONArray(genres)).put("automatic", automatic)
         .apply { if (needsDetails) put("needsDetails", true) }
         .apply { portraits?.let { put("portraits", JSONObject(it)) } }
+        .apply {
+            if (stills.isNotEmpty()) put("preview_images", JSONArray(stills.take(24)))
+            if (director.isNotBlank()) put("director", director)
+            if (series.isNotBlank()) put("series", series)
+        }
 
     companion object {
         fun from(json: JSONObject): MetaTubeMatch? {
@@ -350,7 +388,12 @@ internal data class MetaTubeMatch(
                 names("actors"), names("genres"), json.optBoolean("automatic"), json.optBoolean("needsDetails"),
                 json.optJSONObject("portraits")?.let { photos ->
                     names("actors").filter(photos::has).associateWith { photos.optString(it) }
-                })
+                }, json.optJSONArray("preview_images")?.let { images ->
+                    (0 until minOf(images.length(), 24)).mapNotNull { idx ->
+                        (images.opt(idx) as? String)?.takeIf { it.length in 1..2048 && it.none(Char::isISOControl) }
+                    }.distinct()
+                }.orEmpty(), (json.opt("director") as? String)?.trim()?.take(120).orEmpty(),
+                (json.opt("series") as? String)?.trim()?.take(120).orEmpty())
         }
     }
 }
@@ -363,12 +406,13 @@ internal suspend fun MetaTubeConfigStore.lookupMetaTubeMatch(
 ): LibraryLookup<MetaTubeMatch> {
     val sites = buildList<DeviceSource?> {
         addAll(sourceOrder.filter { it in clients })
+        addAll(clients.keys.filterNotNull().filter { it.nativeName != null })
         if (null in clients) add(null)
     }
     return requests.firstMatch(LibraryMetadataProvider.MetaTube, sites, parallelSites) { site ->
         val client = clients.getValue(site)
         exactMetaTubeMatch(client, number, number, current)
-            ?: title?.takeIf { current() && site?.compiledRule?.search?.mode != "detail" && it.length >= 4 && it != number }
+            ?: title?.takeIf { current() && site?.nativeName == null && site?.compiledRule?.search?.mode != "detail" && it.length >= 4 && it != number }
                 ?.let { exactMetaTubeMatch(client, it, number, current) }
     }
 }
@@ -402,8 +446,17 @@ private suspend fun exactMetaTubeMatch(
     return null
 }
 
+internal fun validRemoteStill(provider: String, url: String): Boolean {
+    val source = NativeMetaTube.movies.firstOrNull { it.nativeName == provider } ?: return false
+    return NativeMetaTube.artwork(source, url) != null
+}
+
+// The SDK also caps native calls process-wide. Limit workers before entering JNI so a
+// cancelled search never leaves dozens of IO threads waiting for a native permit.
+private val interactiveNativeIo = Dispatchers.IO.limitedParallelism(3)
+
 internal class MetaTubeClient(private val connection: MetaTubeConnection) {
-    private val local = connection.sources.takeIf { it.isNotEmpty() }?.let { DeviceMovieSources(it, connection.sites) }
+    private val local = connection.sources.takeIf { it.isNotEmpty() }?.let { DeviceMovieSources(it, connection.sites, connection.nativeActors) }
 
     suspend fun serverProviders(): Set<String>? {
         val version = json(listOf("v1", "db", "version")).getJSONObject("data").optString("version")
@@ -442,7 +495,28 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
             }
         }
         local?.let { client ->
-            collect { runInterruptible(Dispatchers.IO) { client.search(term, exact == null) } }
+            val parallel = exact == null && connection.parallelSites && connection.sources.count { it.nativeName != null } > 1
+            collect { runInterruptible(Dispatchers.IO) {
+                // JSON rules can depend on earlier results. Keep their ordering and conditions.
+                client.search(term, manual = exact == null, includeNative = !parallel)
+            } }
+            if (parallel) {
+                val replies = coroutineScope {
+                    connection.sources.filter { it.nativeName != null }.map { source ->
+                        async {
+                            try {
+                                Result.success(runInterruptible(interactiveNativeIo) { NativeMetaTube.search(source, term) })
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (error: Exception) {
+                                Result.failure(error)
+                            }
+                        }
+                    }.awaitAll()
+                }
+                // awaitAll preserves selection order even if the last source returns first.
+                replies.forEach { reply -> collect { reply.getOrThrow() } }
+            }
         }
         if (connection.remote && (exact == null || found.isEmpty())) collect { remoteCandidates(term) }
         if (found.isEmpty()) failure?.let { throw it }
@@ -472,7 +546,9 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
             ?: error("Invalid MetaTube film metadata")
         check(result.movie.provider.equals(movie.provider, ignoreCase = true) && result.movie.id == movie.id &&
             sameMetaTubeNumber(result.movie.number, movie.number))
-        return result.copy(movie = if (movie.local || !connection.remote) result.movie else result.movie.copy(local = false, deviceCover = null), automatic = false)
+        return if (movie.local || !connection.remote) result.copy(automatic = false)
+        else result.copy(movie = result.movie.copy(local = false, deviceCover = null), automatic = false,
+            stills = result.stills.filter { validRemoteStill(movie.provider, it) })
     }
 
     fun portrait(match: MetaTubeMatch, name: String): ByteArray? {
@@ -486,6 +562,14 @@ internal class MetaTubeClient(private val connection: MetaTubeConnection) {
         val id = actor.getString("id")
         if (listOf(provider, id).any { it.isBlank() || it == "." || it == ".." }) return null
         return request(listOf("v1", "images", "primary", provider, id), null, 3 * 1024 * 1024, "image/*")
+    }
+
+    fun stillBytes(movie: MetaTubeCandidate, url: String): ByteArray {
+        if (movie.local) return checkNotNull(local).still(movie, url)
+        check(connection.remote)
+        require(validRemoteStill(movie.provider, url))
+        return request(listOf("v1", "images", "backdrop", movie.provider, movie.id),
+            mapOf("url" to url), 3 * 1024 * 1024, "image/*")
     }
 
     fun coverBytes(movie: MetaTubeCandidate): ByteArray =

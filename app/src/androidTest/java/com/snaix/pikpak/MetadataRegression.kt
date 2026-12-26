@@ -34,7 +34,7 @@ internal fun metadataRegression(context: Context) = runBlocking {
     check(testSamples(sample) { throw MetaTubeFailure(403, verification = true) } == LookupStatus.Verification)
     check(testSamples(sample) {
         MovieRuleDocument("<html></html>", "https://example.org/", false)
-            .details(source.compiledRule.details, source.provider, "abc")
+            .details(requireNotNull(source.compiledRule).details, source.provider, "abc")
         true
     } == LookupStatus.Parse)
     check(runCatching { testSamples(sample) { throw CancellationException() } }.exceptionOrNull() is CancellationException)

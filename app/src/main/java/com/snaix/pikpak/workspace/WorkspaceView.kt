@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
-import android.text.TextUtils
 import android.util.LruCache
 import android.view.Gravity
 import android.view.Menu
@@ -16,7 +15,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.BackEvent
@@ -52,6 +50,7 @@ import com.snaix.pikpak.account.appPrivacy
 import com.snaix.pikpak.cloud.*
 import com.snaix.pikpak.drive.*
 import com.snaix.pikpak.drive.preview.PreviewFile
+import com.snaix.pikpak.drive.preview.isCoverMedia
 import com.snaix.pikpak.library.*
 import com.snaix.pikpak.library.cache.LibraryScanPhase
 import com.snaix.pikpak.library.cache.LibraryScanProgress
@@ -79,6 +78,15 @@ import dev.oneuiproject.oneui.layout.ToolbarLayout
 import dev.oneuiproject.oneui.navigation.widget.DrawerNavigationView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+/** Center the 4dp track in the reserved drive gap. Other pages use the XML position. */
+internal fun SeslProgressBar.alignWithWorkspace(content: View, drivePage: Boolean, breadcrumbs: DriveBreadcrumbs) {
+    val gap = if (drivePage) context.dp(6) else 0
+    val extra = (gap - breadcrumbs.availableProgressSpace).coerceAtLeast(0)
+    if (content.paddingTop != extra) content.updatePadding(top = extra)
+    val params = layoutParams as FrameLayout.LayoutParams
+    translationY = if (drivePage) ((gap - params.height) / 2 - params.topMargin).toFloat() else 0f
+}
 
 private val primaryDrawerPages = mapOf(
     R.id.nav_files to Page.Files, R.id.nav_media_library to Page.Library,
@@ -117,8 +125,9 @@ internal class WorkspaceView(
     private fun trackNameRail() {
         if (groupLabels.isEmpty()) return
         val first = layout.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return
         val label = if (first > 0 && !moreLibraryRows && !list.canScrollVertically(1)) groupLabels.values.last()
-            else groupLabels[rows.groupKey(first)]
+            else groupLabels[rows.groupKey(first)] ?: groupLabels.values.firstOrNull()?.takeIf { first == 0 }
         nameRail?.track(label)
     }
 
@@ -136,8 +145,11 @@ internal class WorkspaceView(
         val index = NameIndex.current()
         groupLabels.clear()
         indexedSections.forEachIndexed { i, section ->
-            val name = section.label ?: return@forEachIndexed
-            val label = if (section.key?.endsWith(":missing") == true) "#" else index.label(name)
+            val label = section.indexLabel ?: when {
+                section.key?.endsWith(":missing") == true -> "#"
+                section.label != null -> index.label(section.label)
+                else -> return@forEachIndexed
+            }
             groupLabels[section.key] = label
             positions.putIfAbsent(label, i)
         }
@@ -171,8 +183,8 @@ internal class WorkspaceView(
     private val progress: TextView = root.findViewById<TextView>(R.id.workspace_busy).apply {
         background = activity.themedCardBackground()
     }
-    private val pathScroll: HorizontalScrollView = root.findViewById(R.id.workspace_path_scroll)
-    private val pathBar: LinearLayout = root.findViewById(R.id.workspace_path)
+    private val breadcrumbs = DriveBreadcrumbs(root.findViewById(R.id.workspace_path),
+        { model.openAncestor(it) }, { actions.workspaceTabs() })
     private val driveProgress: SeslProgressBar = root.findViewById(R.id.workspace_drive_progress)
     private val libraryScanStatus = LibraryScanStatusView(activity) {
         val owner = model.driveActivityOwner()
@@ -186,7 +198,11 @@ internal class WorkspaceView(
     private val libraryScrollTail = libraryScanStatus.minimumHeight +
         (libraryScanOverlay.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
     private val scrollPositions = LinkedHashMap<WorkspaceLocation, WorkspaceScroll>(16, 0.75f, true)
-    private data class PagePreview(val rows: List<WorkspaceRow>, val spans: Int?, val scrollOffset: Int)
+    private data class PagePreview(
+        val rows: List<WorkspaceRow>, val spans: Int?, val scrollOffset: Int,
+        val thumbnails: Map<Int, java.lang.ref.WeakReference<android.graphics.Bitmap>>,
+        val revision: Int?,
+    )
     private val backPreviews = LruCache<WorkspaceLocation, PagePreview>(12)
     private val retainedListings = object : LruCache<WorkspaceLocation, Listing>(4) {
         override fun entryRemoved(evicted: Boolean, key: WorkspaceLocation, oldValue: Listing, newValue: Listing?) {
@@ -311,7 +327,10 @@ internal class WorkspaceView(
 
                 override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                     if (view !== list) return
-                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) pendingScroll = null
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                        pendingScroll = null
+                        nameRail?.followList()
+                    }
                     if (newState == RecyclerView.SCROLL_STATE_IDLE) saveActiveWorkspaceAnchor()
                 }
             })
@@ -536,12 +555,14 @@ internal class WorkspaceView(
             ) {
                 rememberBackPreview(previous)
                 visibleAnchor()?.let {
-                    scrollPositions[previous] = WorkspaceScroll(it, root.isExpanded, layout === gridLayout, libraryLimit)
+                    scrollPositions[previous] = WorkspaceScroll(it, root.isExpanded,
+                        layout === gridLayout, libraryLimit)
                 }
                 if (scrollPositions.size > 24) scrollPositions.remove(scrollPositions.keys.first())
                 retainedListings.put(previous, listing)
             }
-            pages.navigate(previous, location, animate = !drawerClosesOnBack(), replaceContent = true) {
+            pages.navigate(previous, location, animate = !drawerClosesOnBack(), replaceContent = true,
+                header = { if (ownerChanged) null else backHeader(previous, location) }) {
                 if (taskTab != null) taskPanel().root else {
                     val retained = retainedListings.remove(location)
                     restoredListing = retained != null
@@ -566,8 +587,12 @@ internal class WorkspaceView(
                 else it.anchor.takeIf { anchor -> anchor.fileId != null }?.copy(offset = 0)
             } ?: model.workspaceAnchor(location)?.let { RowAnchor(it.position, it.offset, it.fileId) }
             awaitingRestoredRows = location.takeIf { restoredListing }
-            root.isExpandable = expandableToolbar
-            if (expandableToolbar) root.setExpanded(saved?.toolbarExpanded ?: true, false)
+            if (root.isExpandable != expandableToolbar) root.isExpandable = expandableToolbar
+            // Keep even a partially collapsed app bar untouched during folder pushes, pops
+            // and breadcrumb jumps. Calling setExpanded here would also snap a live fling.
+            if (expandableToolbar && (ownerChanged || !location.sharesDriveToolbar(previous))) {
+                root.setExpanded(saved?.toolbarExpanded ?: true, false)
+            }
             activeLocation = location
             if (location.search != null) beginSearch(location.search.term)
             else if ((previous == null || location.workspaceTabId != null) && data.query.isNotBlank()) beginSearch(data.query)
@@ -688,9 +713,7 @@ internal class WorkspaceView(
     private fun renderWorkspaceProgress(data: ScreenData) {
         val page = data.location.page
         val drivePage = page == Page.Files || page == Page.Favorites
-        // Reserve the gap for the drive page so the list stays put when the progress changes.
-        val topSpacing = if (drivePage) activity.dp(6) else 0
-        if (workspaceContent.paddingTop != topSpacing) workspaceContent.updatePadding(top = topSpacing)
+        driveProgress.alignWithWorkspace(workspaceContent, drivePage, breadcrumbs)
         val scan = data.libraryScanProgress
         libraryScanOverlay.showWhen(scan != null)
         libraryScanStatus.bind(scan)
@@ -785,7 +808,19 @@ internal class WorkspaceView(
         val spans = gridLayout.spanCount.takeIf { layout === gridLayout }
         val start = if (spans == null) first else first - gridLayout.spanSizeLookup.getSpanIndex(first, spans)
         val top = layout.findViewByPosition(first)?.let { layout.getDecoratedTop(it) - list.paddingTop } ?: 0
-        backPreviews.put(location, PagePreview(rows.previewRows(start), spans, top))
+        val preview = rows.previewRows(start)
+        // Older pages may outlive the four retained RecyclerViews. Keep only weak references
+        // to on-screen art so a back gesture never initiates a download or pins a bitmap.
+        val images = buildMap {
+            if (location.page == Page.Files && latestScreen?.showThumbnails == true) {
+                for (i in preview.indices) {
+                    val holder = list.findViewHolderForAdapterPosition(start + i) ?: continue
+                    val image = (holder as? DriveTileHolder)?.folderImage() ?: rows.cachedThumbnail(start + i)
+                    if (image != null) put(i, java.lang.ref.WeakReference(image))
+                }
+            }
+        }
+        backPreviews.put(location, PagePreview(preview, spans, top, images, latestScreen?.coverRevision))
     }
 
     private fun createBackPreview(target: WorkspaceLocation): RecyclerView {
@@ -806,7 +841,13 @@ internal class WorkspaceView(
             view.setPaddingRelative(side, view.paddingTop, side, view.paddingBottom)
         }
         preview.padForLibrary(target)
-        preview.rows.submit(saved?.rows ?: listOf(WorkspaceRow(target.title, section = true)))
+        val items = if (saved != null && saved.thumbnails.isNotEmpty() && latestScreen?.showThumbnails == true &&
+            saved.revision == latestScreen?.coverRevision) {
+            saved.rows.mapIndexed { i, row ->
+                saved.thumbnails[i]?.get()?.takeUnless { it.isRecycled }?.let { row.copy(thumbnailBitmap = it) } ?: row
+            }
+        } else saved?.rows
+        preview.rows.submit(items ?: listOf(WorkspaceRow(target.title, section = true)))
         (view.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, saved?.scrollOffset ?: 0)
         view.seslSetFastScrollerEnabled(false)
         return view
@@ -815,44 +856,11 @@ internal class WorkspaceView(
     private fun newListing() = Listing(activity.layoutInflater.inflate(R.layout.workspace_list, pages, false) as WorkspaceList)
 
     private fun configureToolbar(location: WorkspaceLocation) {
-        root.setTitle(location.title)
         val path = location.drivePath
-        val hasTabs = location.workspaceTabId != null && location.search == null
-        pathScroll.showWhen(path.size > 1 || hasTabs)
-        pathBar.removeAllViews()
-        if (path.size > 1) {
-            path.forEachIndexed { index, node ->
-                if (index > 0) pathBar.addView(activity.label("›", 15f, secondary = true).apply {
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                })
-                pathBar.addView(activity.label(node.title, 14f, secondary = node === location).apply {
-                    gravity = Gravity.CENTER
-                    minimumHeight = activity.dp(48)
-                    maxWidth = (activity.resources.displayMetrics.widthPixels * 0.75f).toInt()
-                    isSingleLine = true
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPaddingRelative(activity.dp(10), 0, activity.dp(10), 0)
-                    if (node !== location) {
-                        isFocusable = true
-                        selectableBackground()
-                        setOnClickListener { model.openAncestor(node) }
-                    }
-                })
-            }
-        }
-        if (hasTabs) {
-            pathBar.addView(activity.label(appString(R.string.workspace_tabs), 14f).apply {
-                gravity = Gravity.CENTER
-                minimumHeight = activity.dp(48)
-                setPaddingRelative(activity.dp(16), 0, activity.dp(16), 0)
-                isFocusable = true
-                selectableBackground()
-                setOnClickListener { actions.workspaceTabs() }
-            })
-        }
-        if (path.size > 1 || hasTabs) {
-            pathScroll.post { pathScroll.scrollTo(if (pathScroll.layoutDirection == View.LAYOUT_DIRECTION_RTL) 0 else pathBar.width, 0) }
-        }
+        // When collapsed, the highlighted breadcrumb already names the folder.
+        val title = location.title
+        root.setTitle(title, if (path.size > 1) activity.getString(R.string.drawer_files) else title)
+        breadcrumbs.bind(location, path)
         root.setSubtitle(location.folder?.takeIf { path.isEmpty() }?.let {
             generateSequence(location.parent) { it.parent }
                 .takeWhile { it.page == location.page && it.search == null }.toList().asReversed()
@@ -921,7 +929,9 @@ internal class WorkspaceView(
             }
             else -> Unit
         }
-        if (filePage) menu.entry(appString(R.string.ui_view_options), Symbol.ViewOptions, showAsAction = fileActionPlacement, action = actions::viewOptions)
+        if (filePage) menu.entry(appString(R.string.ui_view_options), Symbol.ViewOptions,
+            showAsAction = if (page == Page.Files && route.search == null) MenuItem.SHOW_AS_ACTION_NEVER else fileActionPlacement,
+            action = actions::viewOptions)
         if (page in setOf(Page.Files, Page.Favorites, Page.Trash)) {
             menu.entry(appString(R.string.batch_history), Symbol.Clock, action = actions.batch::history)
         }
@@ -1060,6 +1070,9 @@ internal class WorkspaceView(
     private fun hasInPlaceBackMode() = model.selected.isNotEmpty() ||
         model.location.search == null && model.query.isNotBlank()
 
+    private fun backHeader(from: WorkspaceLocation?, target: WorkspaceLocation): DriveBackHeader? =
+        if (target.sharesDriveToolbar(from)) breadcrumbs.preview(target) else null
+
     private fun startBack(progress: Float, fromRight: Boolean) {
         if (!ownsBackRoute() || usesNativeBack()) return
         if (hasInPlaceBackMode()) {
@@ -1068,7 +1081,9 @@ internal class WorkspaceView(
             val target = backDestination() ?: return
             val direction = if (fromRight) -1f else 1f
             backMotionView = searchToolbar
-            pages.startBack(target, direction) { createBackPreview(target) }
+            pages.startBack(target, direction, header = { backHeader(model.location, target) }) {
+                createBackPreview(target)
+            }
         }
         progressBack(progress, fromRight)
     }
@@ -1261,7 +1276,17 @@ internal class WorkspaceView(
                     })
                 }
                 if (data.query.isBlank() && data.selected.isEmpty()) {
-                    if (data.entries.isNotEmpty() && (page != Page.Files || data.presentation.grouping == DriveGrouping.None)) add(WorkspaceRow(
+                    if (data.entries.isNotEmpty() && page == Page.Files && data.location.search == null) {
+                        val display = data.presentation
+                        // A failed background refresh can add a retry row. Leave the controls in place.
+                        add(0, WorkspaceRow(appString(R.string.ui_items_count, data.entries.size), section = true,
+                            driveHeader = display, action = { actions.driveSortOptions(model) },
+                            reverseSort = { model.applyPresentation(display.copy(descending = !display.descending)) },
+                            overflow = {
+                                val next = if (display.view == DriveView.List) DriveView.Icons else DriveView.List
+                                model.applyPresentation(display.copy(view = next))
+                            }))
+                    } else if (data.entries.isNotEmpty() && (page != Page.Files || data.presentation.grouping == DriveGrouping.None)) add(WorkspaceRow(
                         if (page == Page.SharedFiles) appString(R.string.ui_files_in_share) else if (page == Page.Trash) appString(R.string.ui_deleted_items) else appString(R.string.ui_files),
                         appString(R.string.ui_items_count, data.entries.size), section = true,
                     ))
@@ -1287,8 +1312,10 @@ internal class WorkspaceView(
                             add(cached.second)
                             continue
                         }
-                        val thumbnail = if (data.showThumbnails && !file.folder && file.thumbnail != null) {
-                            PreviewFile(file, canRefreshLink = page == Page.Files || page == Page.Favorites)
+                        val canRefresh = page == Page.Files || page == Page.Favorites
+                        val thumbnail = if (data.showThumbnails && !file.folder &&
+                            (file.thumbnail != null || canRefresh && file.isCoverMedia())) {
+                            PreviewFile(file, canRefreshLink = canRefresh, fetchMissing = file.thumbnail == null)
                         } else null
                         val previewThumbnail = if (thumbnail != null && data.selected.isEmpty() && page != Page.Trash) {
                             { actions.quickPreview(file) }

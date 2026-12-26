@@ -149,6 +149,8 @@ internal class FolderCovers(
     private val disk: PreviewDiskCache,
     private val accountScope: () -> String?,
     private val captureAccount: (() -> AccountSession?)? = null,
+    private val cachedChildren: (suspend (String) -> List<CloudFile>?)? = null,
+    private val visitedChildren: (suspend (String) -> List<CloudFile>?)? = null,
     private val listChildren: suspend (String) -> List<CloudFile>,
 ) {
     private val selections = FolderCoverSelections(context)
@@ -158,6 +160,7 @@ internal class FolderCovers(
     private val coverSlots = Semaphore(2)
     private val diskMutations = Mutex()
     private var cacheRevision = 0L
+    private val forceReads = mutableSetOf<String>()
     private var memoryGeneration = disk.generation
 
     fun selection(folder: CloudFile): List<FolderCoverItem> =
@@ -171,6 +174,7 @@ internal class FolderCovers(
         memoryGeneration = disk.generation
         cacheRevision++
         memory.evictAll()
+        forceReads.clear()
     }
 
     private fun cachedCover(key: String): Bitmap? = synchronized(memory) {
@@ -178,13 +182,10 @@ internal class FolderCovers(
         memory.get(key)
     }
 
-    fun key(folder: CloudFile, selection: List<FolderCoverItem>): String {
-        // The rendered cover depends on item IDs and their immediate parents, not on the picker path.
-        val nested = selection.any { it.parentId != null }
-        val items = if (nested) encodeSelection(selection).toString() else selection.joinToString("\u0000") { it.id }
-        return digestKey(if (nested) "folder-cover-v3" else "folder-cover-v2", accountScope().orEmpty(),
-            folder.id, folder.modified, folder.created, items)
-    }
+    // Lightweight binding identity. The bitmap key is resolved off the main thread from
+    // the current contents, not the parent timestamp (which can survive deletion of every file).
+    fun key(folder: CloudFile, selection: List<FolderCoverItem>): String =
+        digestKey("folder-cover-v4", accountScope().orEmpty(), folder.id, encodeSelection(selection).toString())
 
     private fun encodeSelection(selection: List<FolderCoverItem>): JSONArray = JSONArray(selection.map { item ->
         item.parentId?.let { parent ->
@@ -192,135 +193,176 @@ internal class FolderCovers(
         } ?: item.id
     })
 
-    suspend fun invalidate(keys: List<String>) {
-        if (keys.isEmpty()) return
-        withContext(Dispatchers.IO) {
-            diskMutations.withLock {
-                synchronized(memory) {
-                    cacheRevision++
-                    for (key in keys) memory.remove(key)
-                }
-                for (key in keys) disk.invalidate(key)
-            }
-        }
+    fun invalidate(keys: List<String>) = synchronized(memory) {
+        cacheRevision++
+        forceReads.clear()
+        forceReads.addAll(keys)
     }
 
-    suspend fun candidates(parentId: String): List<CloudFile> = listChildren(parentId)
-        .filter { it.id.isNotBlank() && it.id != parentId && (it.folder || it.thumbnail != null || it.category == FileCategory.Image) }
-        .sortedWith(coverOrder)
+    suspend fun candidates(parentId: String): List<CloudFile> =
+        eligible(parentId, listChildren(parentId)).sortedWith(coverOrder)
+
+    private fun eligible(parent: String, files: List<CloudFile>) = files.filter {
+        it.id.isNotBlank() && it.id != parent && (it.folder || it.thumbnail != null || it.isCoverMedia())
+    }
+
+    private data class Choice(val file: CloudFile, val folder: String? = null)
+    private data class Plan(val key: String, val choices: List<Choice>, val complete: Boolean)
+
+    /** Bound both directory discovery and image requests. Do not fetch videos just to draw icons.
+     * A failure to resolve a child is not evidence of an empty folder. */
+    private suspend fun plan(request: FolderCoverRequest, fresh: Boolean): Plan {
+        val listings = mutableMapOf<String, List<CloudFile>>()
+        var complete = true
+        suspend fun entries(parent: String): List<CloudFile> = listings.getOrPut(parent) {
+            val files = try {
+                when {
+                    fresh -> listChildren(parent)
+                    else -> visitedChildren?.invoke(parent)
+                        ?: if (parent == request.folder.id &&
+                            (request.folder.folderStats as? com.snaix.pikpak.cloud.FolderStats.Complete)?.isEmpty == true)
+                            emptyList() else cachedChildren?.invoke(parent) ?: listChildren(parent)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (parent == request.folder.id || error is CloudError && error.code in
+                    setOf("auth", "owner_changed", "cancelled")) throw error
+                complete = false
+                emptyList()
+            }
+            eligible(parent, files).sortedWith(coverOrder)
+        }
+        val root = request.folder.id
+        val direct = entries(root)
+        val choices = mutableListOf<Choice>()
+        val visited = mutableSetOf(root)
+        suspend fun addChild(child: CloudFile) {
+            var folder = child
+            for (level in 0 until CHILD_LOOKUPS) {
+                if (!visited.add(folder.id)) return
+                val files = entries(folder.id)
+                val media = files.filter { it.isCoverMedia() }.take(CHILD_MEDIA_ATTEMPTS)
+                if (media.isNotEmpty()) {
+                    choices += media.map { Choice(it, child.id) }
+                    return
+                }
+                folder = files.firstOrNull { it.folder && it.id !in visited } ?: return
+            }
+        }
+        for (selection in request.selection) {
+            val parent = selection.parentId ?: root
+            // Do not resolve a previously selected descendant of a now empty root.
+            if (parent != root && direct.none { it.folder }) continue
+            if (selection.parentPath?.firstOrNull()?.let { first -> direct.none { it.folder && it.id == first } } == true) continue
+            val item = entries(parent).firstOrNull { it.id == selection.id } ?: continue
+            if (item.folder) addChild(item) else choices += Choice(item)
+        }
+        if (choices.isEmpty()) {
+            val media = direct.filter { it.isCoverMedia() }.take(MAX_ATTEMPTS)
+            choices += media.map { Choice(it) }
+            if (media.size < LIMIT) {
+                for (folder in direct.asSequence().filter(CloudFile::folder).take(LIMIT)) {
+                    addChild(folder)
+                    if (choices.map { it.folder ?: it.file.id }.distinct().size >= LIMIT) break
+                }
+            }
+            // A PDF thumbnail or album art is a last resort, never ahead of a video or photo.
+            choices += direct.asSequence().filter { !it.folder && !it.isCoverMedia() }
+                .take(LIMIT).map { Choice(it) }
+        }
+        val bounded = choices.distinctBy { it.file.id }.take(MAX_ATTEMPTS)
+        val identity = JSONArray()
+        for ((file, folder) in bounded) identity.put(JSONArray().put(folder.orEmpty())
+            .put(file.previewDiskKey("cover")).put(file.category.name).put(file.thumbnail != null))
+        return Plan(digestKey(request.key, identity.toString()), bounded, complete)
+    }
+
+    /** Prewarming and visible tiles must agree on the content-based disk key. */
+    suspend fun storageKey(request: FolderCoverRequest): String? {
+        val plan = plan(request, fresh = false)
+        return plan.key.takeIf { plan.choices.isNotEmpty() }
+    }
 
     suspend fun load(request: FolderCoverRequest): Bitmap? {
         if (request.key != key(request.folder, request.selection)) return null
         val stamp = captureAccount?.let { AccountSessions.captureRequestSession(it) }
         if (captureAccount != null && stamp == null) return null
+        val owner = disk.account()
         val generation = disk.generation
         val revision = synchronized(memory) {
-            cachedCover(request.key)?.let { return it.takeIf { image -> image.width > 1 && generation == disk.generation } }
+            if (memoryGeneration != generation) clearMemory()
             cacheRevision
         }
-        val owner = disk.account()
-        if (owner != null) {
-            val cached = withContext(Dispatchers.IO) {
-                diskMutations.withLock { disk.read(request.key, owner) }
-            }
-            if (cached != null) return cached.takeIf { it.width > 1 && remember(request, revision, it) }
-        }
-        val rendered = coverSlots.withPermit {
-            if (captureAccount?.invoke() != stamp || generation != disk.generation || synchronized(memory) { cacheRevision != revision } ||
-                request.key != key(request.folder, request.selection)) return@withPermit null
-            cachedCover(request.key)?.let { return@withPermit it }
+        fun current() = captureAccount?.invoke() == stamp && generation == disk.generation &&
+            synchronized(memory) { revision == cacheRevision } && request.key == key(request.folder, request.selection)
+        return coverSlots.withPermit {
+            if (!current()) return@withPermit null
             try {
-                withContext(AccountSessions.bind(stamp)) {
-                    val listings = mutableMapOf<String, List<CloudFile>>()
-                    suspend fun entries(parentId: String) = listings.getOrPut(parentId) { candidates(parentId) }
-                    val manual = request.selection.mapNotNull { item ->
-                        val parent = item.parentId ?: request.folder.id
-                        val files = try {
-                            entries(parent)
-                        } catch (error: CloudError) {
-                            if (parent == request.folder.id || error.code in setOf("auth", "owner_changed", "cancelled")) throw error
-                            emptyList()
-                        }
-                        files.firstOrNull { it.id == item.id }
-                    }
-                    val picked = manual.ifEmpty {
-                        entries(request.folder.id).filter { it.folder || it.thumbnail != null }.sortedBy(CloudFile::folder).take(LIMIT)
-                    }
-                    val layers = picked.map { candidate ->
-                        if (candidate.folder) folderLayer(candidate, request.folder.id, generation)
-                        else previews.thumbnail(PreviewFile(candidate, canRefreshLink = true), generation, fetchMissing = true)
-                            ?.let { CoverLayer(it, folder = false) }
-                    }
-                    val visible = layers.filterNotNull()
-                    if (visible.isEmpty() && picked.isNotEmpty()) return@withContext null
-                    val cover = withContext(Dispatchers.Default) { coverBitmap(context, visible) }
-                    // Partial results stay visible, but a future load may recover the missing preview.
-                    if (manual.size == request.selection.size && visible.size == picked.size && visible.none(CoverLayer::retryable)) {
-                        withContext(Dispatchers.IO) {
-                            diskMutations.withLock<Unit> {
-                                if (remember(request, revision, cover) && owner != null && visible.isNotEmpty()) {
-                                    disk.write(request.key, cover, owner, generation)
-                                }
-                            }
+                withContext(Dispatchers.IO + AccountSessions.bind(stamp)) {
+                    val fresh = synchronized(memory) { request.key in forceReads }
+                    val plan = plan(request, fresh)
+                    if (!current()) return@withContext null
+                    if (fresh) synchronized(memory) { if (revision == cacheRevision) forceReads.remove(request.key) }
+                    if (plan.choices.isEmpty()) return@withContext null
+                    if (!fresh) {
+                        cachedCover(plan.key)?.let { return@withContext it }
+                        val saved = owner?.let { diskMutations.withLock { disk.read(plan.key, owner) } }
+                        if (saved != null) {
+                            synchronized(memory) { if (current()) memory.put(plan.key, saved) }
+                            return@withContext saved
                         }
                     }
-                    cover.takeIf { synchronized(memory) { cacheRevision == revision } && request.key == key(request.folder, request.selection) }
-                }
-            } catch (error: CancellationException) {
-                throw error
+                    val layers = mutableListOf<CoverLayer>()
+                    val represented = mutableSetOf<String>()
+                    var complete = plan.complete
+                    for ((file, folder) in plan.choices) {
+                        if (folder != null && folder in represented) continue
+                        if (!current()) return@withContext null
+                        val image = previews.thumbnail(PreviewFile(file, canRefreshLink = true, fetchMissing = true),
+                            generation, fetchMissing = true)
+                        if (image == null) {
+                            complete = false
+                            continue
+                        }
+                        if (folder != null) represented += folder
+                        layers += CoverLayer(image, folder != null)
+                        if (layers.size == LIMIT) break
+                    }
+                    if (layers.isEmpty() || !current()) return@withContext null
+                    val cover = coverBitmap(context, layers)
+                    // Revisit transient misses. Never persist partial results as permanent covers.
+                    if (complete) diskMutations.withLock {
+                        if (current()) {
+                            synchronized(memory) { if (revision == cacheRevision) memory.put(plan.key, cover) }
+                            if (owner != null) disk.write(plan.key, cover, owner, generation)
+                        }
+                    }
+                    cover
+                }?.takeIf { current() }
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (_: Exception) {
                 null
             }
         }
-        return rendered?.takeIf { captureAccount?.invoke() == stamp && it.width > 1 && generation == disk.generation }
-    }
-
-    private fun remember(request: FolderCoverRequest, revision: Long, bitmap: Bitmap): Boolean =
-        synchronized(memory) {
-            if (memoryGeneration != disk.generation || cacheRevision != revision || request.key != key(request.folder, request.selection)) return@synchronized false
-            memory.put(request.key, bitmap)
-            true
-        }
-
-    private suspend fun folderLayer(child: CloudFile, parentId: String, generation: Long): CoverLayer {
-        val visited = mutableSetOf(parentId)
-        var folder = child
-        var retryable = false
-        // One child listing and at most one further level, even in a folder-only hierarchy.
-        for (level in 0 until CHILD_LOOKUPS) {
-            if (generation != disk.generation || !visited.add(folder.id)) break
-            val entries = try {
-                candidates(folder.id)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                retryable = true
-                break
-            }
-            val files = entries.asSequence().filter { !it.folder && it.thumbnail != null }.take(CHILD_MEDIA_ATTEMPTS).toList()
-            for (file in files) {
-                val image = previews.thumbnail(PreviewFile(file, canRefreshLink = true), generation)
-                if (image != null) return CoverLayer(image, folder = true)
-                retryable = true
-            }
-            if (level + 1 == CHILD_LOOKUPS) break
-            folder = entries.firstOrNull { it.folder && it.id !in visited } ?: break
-        }
-        return CoverLayer(null, folder = true, retryable = retryable)
     }
 
     companion object {
         const val LIMIT = 3
         private const val CHILD_LOOKUPS = 2
         private const val CHILD_MEDIA_ATTEMPTS = 2
-        private val coverOrder = compareByDescending<CloudFile> { it.modifiedAt }
-            .thenBy(CloudFile::name).thenBy(CloudFile::id)
+        private const val MAX_ATTEMPTS = 6
+        private val coverOrder = compareBy<CloudFile> { it.thumbnail == null && !it.folder }
+            .thenByDescending { it.modifiedAt }.thenBy(CloudFile::name).thenBy(CloudFile::id)
     }
 }
 
+internal fun CloudFile.isCoverMedia() = category == FileCategory.Video || category == FileCategory.Image
+
 internal data class FolderCoverRequest(val folder: CloudFile, val selection: List<FolderCoverItem>, val key: String)
 
-private data class CoverLayer(val image: Bitmap?, val folder: Boolean, val retryable: Boolean = false)
+private data class CoverLayer(val image: Bitmap, val folder: Boolean)
 
 internal fun digestKey(vararg parts: String): String = Base64.encodeToString(
     MessageDigest.getInstance("SHA-256").digest(JSONArray(parts.toList()).toString().toByteArray()),
@@ -328,7 +370,7 @@ internal fun digestKey(vararg parts: String): String = Base64.encodeToString(
 )
 
 private fun coverBitmap(context: Context, layers: List<CoverLayer>): Bitmap {
-    if (layers.isEmpty()) return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    require(layers.isNotEmpty())
     val bitmap = Bitmap.createBitmap(192, 124, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -350,28 +392,16 @@ private fun coverBitmap(context: Context, layers: List<CoverLayer>): Bitmap {
         path.reset()
         path.addRoundRect(inner, 6f, 6f, Path.Direction.CW)
         canvas.clipPath(path)
-        if (image == null) {
-            paint.color = 0xffdfebf3.toInt()
-            canvas.drawRoundRect(inner, 6f, 6f, paint)
-        } else {
-            val side = minOf(image.width, image.height)
-            val x = (image.width - side) / 2
-            val top = (image.height - side) / 2
-            canvas.drawBitmap(image, Rect(x, top, x + side, top + side), inner, paint)
-        }
+        val side = minOf(image.width, image.height)
+        val left = (image.width - side) / 2
+        val top = (image.height - side) / 2
+        canvas.drawBitmap(image, Rect(left, top, left + side, top + side), inner, paint)
         if (layer.folder && folderIcon != null) {
-            val bounds = if (image == null) {
-                val x = inner.centerX().toInt()
-                val y = inner.centerY().toInt()
-                Rect(x - 23, y - 23, x + 23, y + 23)
-            } else {
-                val x = inner.right.toInt() - 6
-                val y = inner.bottom.toInt() - 6
-                paint.color = Color.WHITE
-                canvas.drawRoundRect(RectF(x - 24f, y - 24f, x + 2f, y + 2f), 5f, 5f, paint)
-                Rect(x - 22, y - 22, x, y)
-            }
-            folderIcon.bounds = bounds
+            val x = inner.right.toInt() - 6
+            val bottom = inner.bottom.toInt() - 6
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(RectF(x - 24f, bottom - 24f, x + 2f, bottom + 2f), 5f, 5f, paint)
+            folderIcon.bounds = Rect(x - 22, bottom - 22, x, bottom)
             folderIcon.draw(canvas)
         }
         canvas.restore()

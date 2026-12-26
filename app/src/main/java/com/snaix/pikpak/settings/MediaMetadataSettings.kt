@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatEditText
 import androidx.appcompat.widget.AppCompatImageButton
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -259,7 +260,25 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                 isIconSpaceReserved = false
                 setSummary(R.string.local_engine)
             })
-            localGroup = category(R.string.local_sites).also { it.addLocalSettings() }
+            category(R.string.native_engine).apply {
+                metadataAction(NativeMetaTube.MOVIES, R.string.native_movies, ::chooseNativeProviders)
+                addPreference(SwitchPreferenceCompat(context).apply {
+                    key = NativeMetaTube.ACTORS
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    setTitle(R.string.native_actors)
+                    setSummary(R.string.native_actor_note)
+                    setOnPreferenceChangeListener { _, value ->
+                        val owner = accountOwner ?: return@setOnPreferenceChangeListener false
+                        val selected = store.nativeMovies
+                        runAction {
+                            withContext(Dispatchers.IO) { store.setNative(selected, value == true, owner) }
+                        }
+                        false
+                    }
+                })
+            }
+            localGroup = category(R.string.json_engine).also { it.addLocalSettings() }
             return
         }
         category(R.string.metadata_local_section).apply {
@@ -288,32 +307,123 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
         }
     }
 
+    private fun chooseNativeProviders() {
+        val owner = accountOwner ?: return
+        val names = NativeMetaTube.hosts.keys.toList()
+        val selected = store.nativeMovies
+        val checked = BooleanArray(names.size) { names[it] in selected }
+        AlertDialog.Builder(requireContext()).setTitle(R.string.native_movies)
+            .setMultiChoiceItems(names.toTypedArray(), checked) { _, index, value -> checked[index] = value }
+            .setNegativeButton(R.string.ui_cancel, null)
+            .setPositiveButton(R.string.ui_done) { _, _ ->
+                if (accountOwner != owner) return@setPositiveButton
+                val updated = names.filterIndexed { index, _ -> checked[index] }.toSet()
+                if (updated == selected) return@setPositiveButton
+                fun save() {
+                    if (accountOwner != owner) return
+                    val actors = store.nativeActors
+                    runAction {
+                        withContext(Dispatchers.IO) { store.setNative(updated, actors, owner) }
+                    }
+                }
+                val added = updated - selected
+                if (added.isEmpty()) save() else {
+                    AlertDialog.Builder(requireContext()).setTitle(R.string.native_enable)
+                        .setMessage(getString(R.string.native_confirm, added.joinToString(" · ")))
+                        .setNegativeButton(R.string.ui_cancel, null)
+                        .setPositiveButton(R.string.ui_ok) { _, _ -> save() }.show()
+                }
+            }.show()
+    }
+
     private fun PreferenceGroup.addLocalSettings() {
+        metadataAction(SOURCE_IMPORT, R.string.metadata_source_import) {
+            val owner = accountOwner ?: return@metadataAction
+            val choices = arrayOf(getString(R.string.rule_file), getString(R.string.rule_paste))
+            AlertDialog.Builder(requireContext()).setTitle(R.string.metadata_source_import)
+                .setItems(choices) { _, index ->
+                    if (owner != accountOwner) return@setItems
+                    if (index == 1) {
+                        pasteSource(owner)
+                    } else {
+                        importOwner = owner
+                        try {
+                            sourcePicker.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream"))
+                        } catch (_: ActivityNotFoundException) {
+                            importOwner = null
+                            Toast.makeText(context, R.string.ui_picker_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.show()
+        }.apply {
+            icon = context.icon(Symbol.Plus, context.accentColor())
+            isIconSpaceReserved = true
+        }
         addDeviceSources()
         metadataAction(DEVICE_TEST, R.string.test_enabled) { testConnection(true) }
-        metadataAction(SOURCE_IMPORT, R.string.metadata_source_import) {
-            importOwner = accountOwner
-            if (importOwner == null) return@metadataAction
-            try {
-                sourcePicker.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream"))
-            } catch (_: ActivityNotFoundException) {
-                importOwner = null
-                Toast.makeText(context, R.string.ui_picker_failed, Toast.LENGTH_LONG).show()
+    }
+
+    private fun pasteSource(owner: String) {
+        val editor = AppCompatEditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            setHint(R.string.rule_paste_hint)
+            minLines = 5
+            maxLines = 12
+            isSaveEnabled = false
+            setTextSize(14f)
+        }
+        val dialog = AlertDialog.Builder(requireContext()).setTitle(R.string.rule_paste)
+            .setView(editor).setNegativeButton(R.string.ui_cancel, null)
+            .setPositiveButton(R.string.ui_ok, null).create()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+        submit.isEnabled = false
+        editor.doAfterTextChanged {
+            editor.error = null
+            submit.isEnabled = !it.isNullOrBlank()
+        }
+        submit.setOnClickListener {
+            if (owner != accountOwner) return@setOnClickListener dialog.dismiss()
+            val rule = editor.text.toString()
+            if (rule.length > SourceCatalog.MAX_RULE_BYTES || rule.toByteArray().size > SourceCatalog.MAX_RULE_BYTES) {
+                editor.error = getString(R.string.metadata_source_size_limit, SourceCatalog.MAX_RULE_BYTES / 1024)
+                return@setOnClickListener
             }
-        }.apply {
-            icon = context.icon(Symbol.Plus, android.graphics.Color.rgb(32, 155, 83))
-            isIconSpaceReserved = true
+            fun busy(value: Boolean) {
+                submit.isEnabled = !value
+                cancel.isEnabled = !value
+                editor.isEnabled = !value
+                dialog.setCancelable(!value)
+            }
+            busy(true)
+            // Keep the editor and selection on parse failure or cancelled replacement.
+            importSource(null, owner, rule) { saved ->
+                if (saved || view == null || owner != accountOwner) dialog.dismiss()
+                else if (dialog.isShowing) busy(false)
+            }
         }
     }
 
-    private fun importSource(uri: Uri, owner: String) {
+    private fun importSource(uri: Uri?, owner: String, pasted: String? = null, finished: ((Boolean) -> Unit)? = null) {
         val context = requireContext().applicationContext
         catalogAction = SOURCE_IMPORT
         updateRows()
         viewLifecycleOwner.lifecycleScope.launch {
+            var saved = false
             try {
                 val incoming = withContext(Dispatchers.IO) {
-                    val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    if (pasted != null) {
+                        require(pasted.toByteArray().size <= SourceCatalog.MAX_RULE_BYTES) {
+                            context.getString(R.string.metadata_source_size_limit, SourceCatalog.MAX_RULE_BYTES / 1024)
+                        }
+                        return@withContext pasted
+                    }
+                    val raw = context.contentResolver.openInputStream(requireNotNull(uri))?.use { stream ->
                         val out = ByteArrayOutputStream()
                         val buffer = ByteArray(8192)
                         while (true) {
@@ -352,19 +462,24 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
                         SourceCatalog.importRule(context, incoming, owner)
                     }
                 }
+                saved = true
                 if (accountOwner == owner) Toast.makeText(context,
                     getString(R.string.metadata_source_imported, source.label), Toast.LENGTH_LONG).show()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (accountOwner == owner) {
+                    // JSONException can echo the complete input, including private URL parameters.
+                    val reason = if (error is org.json.JSONException) getString(R.string.rule_invalid_json)
+                        else error.localizedMessage?.take(360)?.takeIf { it.isNotBlank() }
+                            ?: getString(R.string.metadata_source_read_failed)
                     AlertDialog.Builder(requireContext()).setTitle(R.string.metadata_source_import_failed)
-                        .setMessage(error.localizedMessage?.take(360)?.takeIf { it.isNotBlank() }
-                            ?: getString(R.string.metadata_source_read_failed))
+                        .setMessage(reason)
                         .setPositiveButton(R.string.ui_ok, null).show()
                 }
             } finally {
                 catalogAction = null
+                finished?.invoke(saved)
                 if (view != null) updateRows()
             }
         }
@@ -478,7 +593,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             val device = store.device
             siteOrder.forEach { source ->
                 findPreference<MetadataProviderPreference>(source.key)?.apply {
-                    render(device, source in selected, source.description)
+                    render(accountOwner != null, source in selected, source.description)
                     val host = config.hosts[source] ?: source.defaultHost
                     summary = localResults[source]?.let { getString(it.status.label) } ?: host
                     isEnabled = !running && catalogAction == null && localTest?.isActive != true
@@ -488,12 +603,25 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
             val available = accountOwner != null && !running && catalogAction == null
             findPreference<Preference>(SOURCE_IMPORT)?.isEnabled = available
             findPreference<Preference>("sites")?.apply {
-                isVisible = device
-                summary = selected.joinToString(" · ") { it.label }
+                isVisible = true
+                val nativeCount = selected.count { it.nativeName != null }
+                summary = when {
+                    selected.isEmpty() -> getString(R.string.local_sites_hint)
+                    nativeCount > 0 -> getString(R.string.local_sites_counts, selected.size - nativeCount, nativeCount)
+                    else -> selected.joinToString(" · ", limit = 4) { it.label }
+                }
+            }
+            findPreference<Preference>(NativeMetaTube.MOVIES)?.apply {
+                isEnabled = available
+                summary = getString(R.string.native_count, store.nativeMovies.size, NativeMetaTube.hosts.size)
+            }
+            findPreference<SwitchPreferenceCompat>(NativeMetaTube.ACTORS)?.apply {
+                isEnabled = available
+                isChecked = store.nativeActors
             }
         }
         findPreference<Preference>(DEVICE_TEST)?.isEnabled =
-            store.device && !running && catalogAction == null && localTest?.isActive != true
+            store.device && store.sources.any { it.nativeName == null } && !running && catalogAction == null && localTest?.isActive != true
         findPreference<SwitchPreferenceCompat>(REMOTE_MODE)?.apply {
             isChecked = store.remote
             isEnabled = !running
@@ -640,7 +768,7 @@ class MediaMetadataSettingsFragment : PreferenceFragmentCompat() {
 
     private fun testConnection(device: Boolean) {
         if (device) {
-            val sources = store.sources
+            val sources = store.sources.filter { it.nativeName == null }
             resetLocalTest()
             sources.forEach { localResults[it] = SourceHealth(LookupStatus.Waiting) }
             localTest = viewLifecycleOwner.lifecycleScope.launch {

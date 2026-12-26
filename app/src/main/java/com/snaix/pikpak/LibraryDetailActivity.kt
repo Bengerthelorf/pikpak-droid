@@ -121,6 +121,7 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
             model.libraryAdultArtworkLoading, model.showThumbnails, model.loading, model.busy, model.loadError)
         var displayed: Pair<Details, Int>? = null
         var lastFormat: LibraryFormatResult? = null
+        var stillsExpanded = false
         fun render(data: Details, formatRevision: Int) {
             if (!launch.isCurrent()) return
             val next = data to formatRevision
@@ -130,7 +131,13 @@ class LibraryDetailActivity : MiniPlayerHostActivity() {
             // window's labels until refreshed. detailRows checks the account, file and version.
             data.format?.takeIf { it.target.route === launch.route }?.let { lastFormat = it }
             val items = actions.library.detailRows(data.library, fileId, data.season, data.episodes, lastFormat,
-                data.tmdb, data.metadataLoading, data.loading, data.thumbnails, data.adultCover)
+                data.tmdb, data.metadataLoading, data.loading, data.thumbnails, data.adultCover, stillsExpanded) {
+                    if (launch.isCurrent() && !appLocked) {
+                        stillsExpanded = !stillsExpanded
+                        displayed = null
+                        render(snapshot(), LibraryOriginalFormats.changes.value)
+                    }
+                }
             val hero = items.firstOrNull()?.libraryHero
             val adultMatch = data.library?.let { library -> library.workContaining(fileId)?.let(library::adultMetadata) }
             detail.expectArtwork(hero?.artworkKey)

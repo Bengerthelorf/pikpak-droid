@@ -19,9 +19,10 @@ import org.json.JSONObject
 internal class DeviceSource(
     val id: String,
     val rule: JSONObject,
-    val compiledRule: MovieSourceRule,
+    val compiledRule: MovieSourceRule?,
     val builtin: Boolean,
     val trustedBuiltin: Boolean,
+    val nativeName: String? = null,
 ) {
     val label = rule.getString("name")
     val key = if (builtin) "metadata_device_$id" else "custom_source_$id"
@@ -98,6 +99,8 @@ internal object SourceCatalog {
     // Upgrade only byte-identical copies of the original packaged rules. In particular
     // never grant a cloud-supplied parser browser access just because its id matches.
     private val previousBundles = setOf(
+        "98eecb97618cf0cd3fd8cb0fe8f78e01458ce2af0bacbd06083c7593282fd44b",
+        "d5946711b9318a395554996b2b3f564591e7a74f714f36410556a1ecbfee22c8",
         "77d426a1f5f38bad0fd9f45116da97c94521ec92d524debabdfd993487e95645",
         "47d29b92d0b952560d1072100260e3099c282e589537b80dec16f8ae9c73e919",
         "e4067f1d817ceaef31cd86a2edea72e3c07893b48d32ac185b3e7b9aa0ec3482",

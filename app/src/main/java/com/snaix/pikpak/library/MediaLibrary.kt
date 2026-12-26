@@ -19,6 +19,7 @@ import com.snaix.pikpak.library.metatube.metaTubeNumber
 import com.snaix.pikpak.library.metatube.metaTubeNumberInFilename
 import com.snaix.pikpak.library.metatube.sameMetaTubeNumber
 import com.snaix.pikpak.library.theporndb.ThePornDbMatch
+import com.snaix.pikpak.library.ui.NameIndex
 import com.snaix.pikpak.library.tmdb.TmdbIdentity
 import com.snaix.pikpak.library.tmdb.TmdbKind
 import com.snaix.pikpak.library.tmdb.TmdbWork
@@ -321,7 +322,9 @@ internal data class LibraryBrowsePresentation(
     }
 }
 
-internal data class LibraryBrowseSection(val key: String?, val label: String?, val works: List<LibraryWork>)
+internal data class LibraryBrowseSection(
+    val key: String?, val label: String?, val works: List<LibraryWork>, val indexLabel: String? = null,
+)
 
 internal data class LibraryNsfwBinding(val number: String, val automatic: Boolean)
 
@@ -561,6 +564,13 @@ internal data class LibraryPresentation(
         match.posterUrl?.let { ThePornDbPoster(owner, match.id, it, thePornDbConfiguration) }
     }
 
+    fun stills(work: LibraryWork): List<com.snaix.pikpak.library.metadata.AdultPoster> =
+        when (val value = adultMetadata(work)) {
+            is MetaTubeMatch -> value.stills.map { MetaTubePoster(owner, value.movie, metaTubeConfiguration, it) }
+            is ThePornDbMatch -> value.stills.map { ThePornDbPoster(owner, value.id, it, thePornDbConfiguration) }
+            else -> emptyList()
+        }
+
     fun displayTitle(work: LibraryWork) = work.local?.title ?: adultMetadata(work)?.title
         ?: tmdbMatch(work)?.title?.takeUnless { work.media.any { item -> item.manual != null } } ?: work.title
 
@@ -591,10 +601,20 @@ internal data class LibraryPresentation(
             LibraryBrowseSort.Rating -> ordered { tmdbMatch(it)?.score }
             LibraryBrowseSort.Actor -> ordered { nsfwMetadata(it)?.cast?.firstOrNull()?.let(collation::getCollationKey) }
             LibraryBrowseSort.Tag -> ordered { nsfwMetadata(it)?.genres?.map(collation::getCollationKey)?.minOrNull() }
-            LibraryBrowseSort.Title -> entries.sortedWith { first, second ->
-                if (descending) compareTitles(second, first) else compareTitles(first, second)
+            LibraryBrowseSort.Title -> {
+                val order = NameIndex.current().comparator
+                val names = entries.associateWithTo(java.util.IdentityHashMap(), ::displayTitle)
+                entries.sortedWith(compareBy(if (descending) order.reversed() else order) { names.getValue(it) })
             }
         }
+    }
+
+    // A section provides a jump target without inserting a title row between poster tiles.
+    fun titleSections(entries: List<LibraryWork>, descending: Boolean): List<LibraryBrowseSection> {
+        val index = NameIndex.current()
+        return sortedWorks(entries, LibraryBrowseSort.Title to descending)
+            .groupBy { index.label(displayTitle(it)) }
+            .map { (label, works) -> LibraryBrowseSection("title:$label", null, works, label) }
     }
 
     fun browseSections(entries: List<LibraryWork>, presentation: LibraryBrowsePresentation): List<LibraryBrowseSection> {
@@ -634,7 +654,7 @@ internal data class LibraryPresentation(
                 grouped.getOrPut(id, ::mutableListOf).add(work)
             }
         }
-        val order = com.snaix.pikpak.library.ui.NameIndex.current().comparator
+        val order = NameIndex.current().comparator
         return grouped.keys.sortedWith(compareBy(nullsLast(order)) { id -> labels[id] })
             .map { id ->
                 LibraryBrowseSection(id?.let { "$key:value:$it" } ?: "$key:missing",

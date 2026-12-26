@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_source_custom">自訂中繼資料來源</string>
-    <string name="metadata_source_import">匯入新來源（JSON）</string>
+    <string name="metadata_source_import">新增 JSON 來源</string>
     <string name="metadata_source_imported">已匯入 %1$s</string>
     <string name="metadata_source_import_failed">無法匯入來源</string>
     <string name="metadata_source_read_failed">請選擇可讀取的 UTF-8 JSON 檔案。</string>
@@ -16,8 +16,8 @@
     <string name="personal_sync_title">立即同步</string>
     <string name="personal_sync_hint">同步所選資料</string>
     <string name="personal_sync_done">所選內容已同步。</string>
-    <string name="local_sites">站點</string>
-    <string name="local_engine">本機使用 PikPak-Droid 獨立開發的 Kotlin 引擎，匯入 JSON 即可新增站點。Go Provider 由 MetaTube 伺服器執行。</string>
+    <string name="local_sites">本機來源</string>
+    <string name="local_engine">Go 來源直接在手機執行。JSON 規則可自行新增或修改。新增來源預設關閉。</string>
     <string name="local_parallel_hint">多個本機站點可同時配對不同影片。伺服器自行調度查詢。</string>
     <string name="sync_protection">備份方式</string>
     <string name="sync_password">設定同步</string>
@@ -45,4 +45,21 @@
     <string name="sync_plain_hint">備份內容可被直接讀取，包括你選擇同步的服務權杖。</string>
     <string name="sync_secret_hint">明文備份中的服務位址和 API 權杖可被直接讀取。要包含這些內容嗎？</string>
     <string name="sync_connections">服務位址與權杖</string>
+    <string name="local_sites_hint">選擇內建來源或新增 JSON 規則</string>
+    <string name="native_engine">MetaTube · Go</string>
+    <string name="native_movies">內建影片來源</string>
+    <string name="native_count">已選 %1$d / %2$d 個，在 JSON 規則之後查詢</string>
+    <string name="native_actors">Gfriends 演員頭像</string>
+    <string name="native_actor_note">本機配對缺少頭像時，從 GitHub 圖庫補充。</string>
+    <string name="native_enable">為這些站點開啟本機查詢？</string>
+    <string name="native_confirm">%1$s\n\n所選站點會收到番號或搜尋詞。請確認符合當地及站點的年齡要求，只選擇信任的站點。選擇僅儲存在本機。</string>
+    <string name="json_engine">可編輯的 JSON 規則</string>
+    <string name="rule_file">選擇 JSON 檔案</string>
+    <string name="rule_paste">貼上 JSON 規則</string>
+    <string name="rule_paste_hint">貼上完整規則，最大 64 KiB。可從現有 JSON 來源匯出範本。</string>
+    <string name="metadata_director">導演</string>
+    <string name="metadata_series">系列</string>
+    <string name="metadata_stills">劇照 · %1$d 張</string>
+    <string name="local_sites_counts">JSON 規則 %1$d 個 · Go 來源 %2$d 個</string>
+    <string name="rule_invalid_json">請檢查 JSON 格式，以及是否包含 id 等必填欄位。</string>
 </resources>

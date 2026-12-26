@@ -91,7 +91,7 @@ internal class PreviewWarmup(
         val files = if (useIndex) api.cachedDriveListing(id) else listingCache.read(owner, id)
         previewCheckpoint()
         return checkNotNull(files) { appString(R.string.model_cache_cannot_read) }
-            .filter { it.id.isNotBlank() && (it.folder || it.thumbnail != null) }
+            .filter { it.id.isNotBlank() && (it.folder || it.thumbnail != null || it.isCoverMedia()) }
             .also { listings.put(id, it) }
     }
 
@@ -206,9 +206,10 @@ internal class PreviewWarmup(
                 if (!disk.contains(key, owner)) {
                     if (file.folder) {
                         val selection = covers.selection(file)
-                        if (key == covers.key(file, selection)) covers.load(FolderCoverRequest(file, selection, key))
+                        val request = FolderCoverRequest(file, selection, covers.key(file, selection))
+                        if (key == covers.storageKey(request)) covers.load(request)
                     } else {
-                        previews.thumbnail(PreviewFile(file, canRefreshLink = true))
+                        previews.thumbnail(PreviewFile(file, canRefreshLink = true), fetchMissing = file.isCoverMedia())
                     }
                 }
                 previewCheckpoint()
@@ -254,8 +255,9 @@ internal class PreviewWarmup(
             }
             scanned++
             if (folder != null && entries.isNotEmpty()) {
-                val key = covers.key(folder, covers.selection(folder))
-                enqueue(key, folder)
+                val selection = covers.selection(folder)
+                val request = FolderCoverRequest(folder, selection, covers.key(folder, selection))
+                covers.storageKey(request)?.let { enqueue(it, folder) }
             }
             for (file in entries) {
                 if (planningLimitReached()) {

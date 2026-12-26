@@ -16,6 +16,7 @@ import com.snaix.pikpak.ui.*
 internal enum class WorkspaceStatus(val label: Int, val blocksContent: Boolean = false) {
     Restoring(R.string.session_restoring, true),
     Checking(R.string.session_checking),
+    Index(R.string.library_index_checking),
     Opening(R.string.ui_loading_link),
 }
 

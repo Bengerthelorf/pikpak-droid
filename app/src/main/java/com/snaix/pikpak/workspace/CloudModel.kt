@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -67,6 +68,17 @@ import org.json.JSONObject
 private val sharedFolderStatsDispatcher = Dispatchers.IO.limitedParallelism(1)
 private val libraryClipLookup = kotlinx.coroutines.sync.Mutex()
 private const val INDEX_CHECK_INTERVAL_MS = 60_000L
+
+/** Only the library home checks the remote tree. Category/actor navigation reuses its snapshot. */
+internal fun shouldCheckLibraryIndex(
+    home: Boolean, hasRoots: Boolean, supported: Boolean, automatic: Boolean, manual: Boolean,
+    now: Long, success: Long?, failure: Long?,
+): Boolean {
+    if (!home || !hasRoots || !supported) return false
+    if (manual) return true
+    return automatic && (success == null || now - success >= INDEX_CHECK_INTERVAL_MS) &&
+        (failure == null || now - failure >= INDEX_CHECK_INTERVAL_MS)
+}
 private const val MAX_SCOPED_STATS = 512
 private const val DRAWER_REFRESH_INTERVAL_MS = 120_000L
 
@@ -170,7 +182,15 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     val previews = CloudPreviews(disk = previewDisk,
         captureAccount = ::accountSession) { fileId -> io("links", "id" to fileId) as? JSONObject }
     val folderCovers = FolderCovers(application, previews, previewDisk, ::previewScope,
-        captureAccount = ::accountSession, listChildren = ::readDriveFolder)
+        captureAccount = ::accountSession,
+        // A confirmed visit beats both stale stats and an older indexed listing, even when empty.
+        // Legacy Core never advances the index watermark. Recheck its children on return
+        // rather than treating the last folder visit as authoritative forever.
+        visitedChildren = { id ->
+            if (api.supportsCachedDriveListing) previewScope()?.let { listingCache.readAfterIndex(it, id) } else null
+        },
+        cachedChildren = { id -> if (api.supportsCachedDriveListing) api.cachedDriveListing(id) else null },
+        listChildren = ::readDriveFolder)
 
     private fun previewScope() = accountSession()?.account?.dataScope
     private var restoreJob: Job? = null
@@ -210,6 +230,8 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     private var indexSync: Deferred<Unit>? = null
     private var indexToken: String? = null
     private var lastIndexSync: Long? = null
+    var checkingLibraryIndex by state.property(false)
+        private set
     private var visibleIndexStats = emptyMap<String, FolderStats.Complete>()
     private data class IndexFailure(val at: Long, val allowsScopedReads: Boolean)
     private var lastIndexFailure: IndexFailure? = null
@@ -323,7 +345,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                     val tmdb = tmdbCatalog.library(current, scope.language, ids)
                     val queue = playbackQueues.read(current)
                     val (history, finished) = watchHistory.shelf(current, libraryWatchEvidence(watchHistory.cached(access.stamp?.account?.coreOwner),
-                        watchHistory.legacyRecords(current), queue))
+                        watchHistory.localRecords(current), queue))
                     LibraryPresentation(current, emptyList(), listOf(work), emptyMap(), history, false,
                         finishedLocally = finished, currentQueueFile = queue?.current, tmdb = tmdb.works,
                         tmdbLinks = tmdb.links, tmdbArtwork = tmdb.artwork, tmdbManualFiles = tmdb.manualFiles,
@@ -635,15 +657,20 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             }
         }
         viewModelScope.launch {
+            WatchHistory.deviceChanged.collect { owner ->
+                if (page == Page.Library) playbackAccess()?.takeIf { it.owner == owner }?.let(::refreshLibraryPlayback)
+            }
+        }
+        viewModelScope.launch {
             PlaybackQueues.changed.collect { owner ->
                 if (signedIn && page == Page.WatchHistory && owner == driveActivityOwner()) refreshSavedQueue()
-                if (page == Page.Library) playbackAccess()?.takeIf { it.owner == owner }?.let { showLibrary(it) }
+                if (page == Page.Library) playbackAccess()?.takeIf { it.owner == owner }?.let(::refreshLibraryPlayback)
             }
         }
         viewModelScope.launch {
             WatchReporter.changed.collect { owner ->
                 if (signedIn && page == Page.WatchHistory && owner == displayedWatchOwner) refresh()
-                if (page == Page.Library) playbackAccess()?.takeIf { it.stamp?.account?.coreOwner == owner }?.let { showLibrary(it) }
+                if (page == Page.Library) playbackAccess()?.takeIf { it.stamp?.account?.coreOwner == owner }?.let(::refreshLibraryPlayback)
             }
         }
         viewModelScope.launch {
@@ -1109,7 +1136,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             val cached = known?.takeIf { owner != null && owner == knownOwner }
                 ?: watchHistory.cached(owner).firstOrNull { it.fileId == file.id }
             return WatchStart(hint?.resumeMs ?: cached?.resumeMs ?: watchHistory.legacyPosition(deviceAccount, file.id),
-                false, warning, owner)
+                false, warning, owner, durationMs = hint?.durationMs ?: cached?.durationMs)
         }
         val owner = try {
             withContext(Dispatchers.IO) { if (api.supportsWatchHistory) api.watchOwner() else null }
@@ -1118,7 +1145,8 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             // A cloud history entry must always resolve under its verified server owner.
             if (error.code != "owner_unavailable" || fromHistory || deviceScope == null) throw error
             val links = withContext(Dispatchers.IO) { api.deviceScopedPlaybackLinks(transferHistory, deviceScope, file.id) }
-            return links to WatchStart(hint?.resumeMs ?: 0, false, R.string.watch_requires_signin, deviceScope = deviceScope)
+            return links to WatchStart(hint?.resumeMs ?: 0, false, R.string.watch_requires_signin,
+                deviceScope = deviceScope, durationMs = hint?.durationMs)
         }
         if (owner == null) {
             if (fromHistory) throw CloudError("unsupported", appString(R.string.watch_update_core))
@@ -1139,11 +1167,10 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             val start = try {
                 kotlinx.coroutines.withTimeoutOrNull(2_500L) {
                     val record = lookup.await()
-                    val hintTime = hint?.updatedAt?.cloudInstant()
-                    val remoteTime = record?.updatedAt?.cloudInstant()
-                    val newerHint = hint?.takeIf { record == null || hintTime != null && remoteTime != null && hintTime > remoteTime }
-                    WatchStart(newerHint?.resumeMs ?: record?.resumeMs ?: watchHistory.legacyPosition(deviceAccount, file.id),
-                        true, owner = owner, baselineMs = record?.positionMs)
+                    val resume = resumeRecord(owner, hint, record, WatchReporter.lastReceipt)
+                    WatchStart(resume?.resumeMs ?: watchHistory.legacyPosition(deviceAccount, file.id),
+                        true, owner = owner, baselineMs = record?.positionMs,
+                        durationMs = resume?.durationMs ?: record?.durationMs ?: hint?.durationMs ?: known?.durationMs)
                 } ?: run {
                     val ticket = WatchLookups.retain(owner, file.id, lookup)
                     retained = true
@@ -2033,9 +2060,41 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             libraryMatchRevision, libraryMetadataPolicyRevision, app.appPrivacy?.accessEpoch)
     }
 
+    private var playbackRefresh: Job? = null
+    private var progressRevision = 0L
+
+    // Updating a timestamp must not reopen the database, reload all artwork or trigger matching.
+    // The activity can resume before the remote history reporter has finished its cooldown.
+    private fun refreshLibraryPlayback(access: PlaybackAccess) {
+        progressRevision++
+        playbackRefresh?.cancel()
+        if (page != Page.Library || access != playbackAccess()) return
+        val current = library ?: firstLibraryDetail ?: return
+        if (current.owner != access.owner) return
+        playbackRefresh = viewModelScope.launch {
+            val refreshed = try {
+                withVerifiedAccountData { owner ->
+                    val queue = playbackQueues.read(owner)
+                    val (history, finished) = watchHistory.shelf(owner, libraryWatchEvidence(
+                        watchHistory.cached(access.stamp?.account?.coreOwner), watchHistory.localRecords(owner), queue))
+                    if (current.history == history && current.finishedLocally == finished &&
+                        current.currentQueueFile == queue?.current) return@withVerifiedAccountData null
+                    current.copy(history = history, finishedLocally = finished, currentQueueFile = queue?.current).also {
+                        it.contentRevision = current.contentRevision
+                        it.shelves = current.shelves
+                    }
+                }
+            } catch (_: TransferOwnerChanged) { return@launch } ?: return@launch
+            if (access != playbackAccess() || page != Page.Library) return@launch
+            if (library === current) library = refreshed
+            else if (library == null && firstLibraryDetail === current) firstLibraryDetail = refreshed
+        }
+    }
+
     internal suspend fun showLibrary(access: PlaybackAccess, offscreen: Boolean = false): LibraryPresentation? {
         if (access != playbackAccess() || !offscreen && page != Page.Library) return null
         val scope = libraryPresentationScope(access)
+        val progressAtRead = progressRevision
         val app = getApplication<Application>()
         val previews = libraryScanPreviews
         val incomplete = libraryIncompleteSources
@@ -2055,7 +2114,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             val works = libraryDb.grouping.resolve(owner, saved, bindings, tmdb.links)
             val queue = playbackQueues.read(owner)
             val (history, finishedLocally) = watchHistory.shelf(owner, libraryWatchEvidence(watchHistory.cached(access.stamp?.account?.coreOwner),
-                watchHistory.legacyRecords(owner), queue))
+                watchHistory.localRecords(owner), queue))
             val fileIds = works.asSequence().flatMap { work -> work.media.asSequence().map { it.file.id } }
             val nsfw = metaTubeMatches.nsfwBindings(owner, fileIds)
             val showAdultMetadata = scope.adultMetadata && app.appPrivacy?.state?.value?.locked != true
@@ -2086,6 +2145,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             if (page == Page.Library) {
                 displayedLibraryScope = scope
                 library = data
+                if (progressRevision != progressAtRead) refreshLibraryPlayback(access)
                 firstLibraryPage = null
                 val requested = pendingHomeWork
                 pendingHomeWork = null
@@ -2111,7 +2171,6 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
         val batch = requestedRoute.libraryFileId == null
         if (batch && app.activeCloudModel === this && access.stamp != null) {
             // Navigation owns only the snapshot read. The account service owns the queue and scan.
-            if (userInitiated) updateLibraryCache(sourceId)
             if (library == null && requestedRoute.libraryBrowse == null) {
                 val locale = homePageKey()
                 val first = try {
@@ -2132,8 +2191,35 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                     return
                 }
             }
-            if (!userInitiated && snapshot.sources.isNotEmpty() &&
-                libraryInputs(access, snapshot.sources) != lastLibraryInputs) updateLibraryCache()
+            // Display local cards first. Use the same account-scoped Core sync as Drive before
+            // starting the scanner, so a cold launch does not match stale, already removed files.
+            val epoch = app.appPrivacy.accessEpoch
+            if (shouldCheckLibraryIndex(
+                    home = requestedRoute.libraryBrowse == null && sourceId == null,
+                    hasRoots = snapshot.sources.isNotEmpty(),
+                    supported = api.supportsFolderIndex && api.supportsCachedDriveListing,
+                    automatic = folderStatsEnabled, manual = userInitiated,
+                    now = SystemClock.elapsedRealtime(), success = lastIndexSync, failure = lastIndexFailure?.at,
+                ) && !app.appPrivacy.state.value.locked) {
+                val generation = loadGeneration
+                checkingLibraryIndex = true
+                try {
+                    synchronizeIndex().await()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    if (error is CloudError && error.code == "auth") throw error
+                    // An unavailable index is not an empty library. Offline launches stay quiet.
+                    if (userInitiated && access == playbackAccess()) notice = appString(R.string.library_index_unavailable)
+                } finally {
+                    if (generation == loadGeneration) checkingLibraryIndex = false
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            if (access != playbackAccess() || location !== requestedRoute ||
+                app.appPrivacy.state.value.locked || app.appPrivacy.accessEpoch != epoch) return
+            if (userInitiated || snapshot.sources.isNotEmpty() &&
+                libraryInputs(access, snapshot.sources) != lastLibraryInputs) updateLibraryCache(sourceId)
             return
         }
         if (batch || !libraryMetadataLookupIsBatch) libraryMetadataLookup?.cancel()
@@ -2359,6 +2445,9 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     }
 
     internal suspend fun refreshLibraryAfterIndexCommit() {
+        lastIndexSync = SystemClock.elapsedRealtime()
+        lastIndexFailure = null
+        coverRevision++
         lastLibraryInputs = null
         if (libraryCacheStatus.value.blocksAutomaticWork) return
         val access = playbackAccess() ?: return
@@ -2677,9 +2766,13 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
             val candidates = if (resume?.ended == true) resume.around(1).ifEmpty { listOf(resume.currentVideo) }
                 else if (resume != null) listOf(resume.currentVideo) + resume.around(1)
                 else listOf(initial)
+            // Overlap requests only for the video actually chosen in this account's library.
+            // Never request a stream speculatively for the next item in a queue.
+            val selected = resume == null && page == Page.Library && file.category == FileCategory.Video &&
+                (library ?: firstLibraryDetail)?.takeIf { it.owner == access.owner }?.workContaining(file.id) != null
             var found: EpisodeMedia? = null
             for (candidate in candidates) {
-                found = resolveQueueEpisode(access, candidate, fromHistory, libraryResume)
+                found = resolveQueueEpisode(access, candidate, fromHistory, libraryResume, selected)
                 if (found != null) break
             }
             val episode = found ?: error(appString(R.string.queue_no_available))
@@ -2714,69 +2807,74 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
         return EpisodeMedia(video, links, start, emptyList(), emptyList()).takeIf { playbackAccess() == access }
     }
 
+    private suspend fun currentVideoInfo(video: QueueVideo): JSONObject? {
+        val info = try {
+            readWithRetry("info", "id" to video.id) as? JSONObject
+                ?: error(appString(R.string.ui_loading_details))
+        } catch (error: CloudError) {
+            val parent = video.parent ?: throw error
+            if (error.code !in setOf("request", "not_found")) throw error
+            val siblings = readWithRetry("files", "parent" to parent) as? JSONArray ?: throw error
+            if (siblings.files().none { it.id == video.id }) return null
+            throw error
+        }
+        if (info.stringOrNull("id")?.let { it != video.id } == true) return null
+        if (info.stringOrNull("kind")?.endsWith("folder", ignoreCase = true) == true ||
+            CloudFile(video.id, info.getString("name"), false).category != FileCategory.Video) return null
+        return info
+    }
+
     suspend fun resolveQueueEpisode(access: PlaybackAccess, video: QueueVideo, fromHistory: Boolean = false,
-                                    libraryResume: WatchRecord? = null): EpisodeMedia? {
+                                    libraryResume: WatchRecord? = null, selectedInLibrary: Boolean = false): EpisodeMedia? {
         if (playbackAccess() != access) throw CancellationException()
-        val episode = withContext(AccountSessions.bind(access.stamp)) {
-            val info = try {
-                readWithRetry("info", "id" to video.id) as? JSONObject
-                    ?: error(appString(R.string.ui_loading_details))
-            } catch (error: CloudError) {
-                val parent = video.parent ?: throw error
-                if (error.code !in setOf("request", "not_found")) throw error
-                val siblings = readWithRetry("files", "parent" to parent) as? JSONArray ?: throw error
-                if (siblings.files().none { it.id == video.id }) return@withContext null
-                throw error
-            }
-            val name = info.getString("name")
-            if (info.stringOrNull("id")?.let { it != video.id } == true) return@withContext null
-            if (info.stringOrNull("kind")?.endsWith("folder", ignoreCase = true) == true ||
-                CloudFile(video.id, name, false).category != FileCategory.Video) return@withContext null
-            val parent = if (!info.isNull("parent_id")) info.getString("parent_id") else video.parent
-            val current = QueueVideo(video.id, name, parent)
-            // Start optional folder reads alongside link resolution. They never gate a
-            // failed link, and their fallback retains playback if the folder is slow.
-            coroutineScope {
-                val siblings = async {
-                    if (parent == null) emptyList() else try {
-                        (readWithRetry("files", "parent" to parent) as? JSONArray).files()
-                    } catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { emptyList() }
-                }
-                val route = async {
-                    if (parent.isNullOrEmpty()) emptyList() else try { resolveFolderRoute(parent).folders }
-                    catch (cancel: CancellationException) { throw cancel }
-                    catch (_: Exception) { emptyList() }
-                }
-                val (links, start) = try { resolvePlaybackStart(current.file(), fromHistory, libraryResume) }
-                catch (error: Exception) {
-                    siblings.cancel()
-                    route.cancel()
-                    throw error
-                }
-                if (PlaybackSource.from(links).isEmpty()) {
-                    WatchLookups.discard(start.lookupTicket)
-                    if (links.optJSONArray("play").objects().any { it.optString("reason").contains("quota", ignoreCase = true) }) {
-                        error(appString(R.string.ui_play_quota_required))
+        var pendingLookup: String? = null
+        try {
+            val episode = withContext(AccountSessions.bind(access.stamp)) {
+                supervisorScope {
+                    suspend fun start(file: CloudFile) = resolvePlaybackStart(file, fromHistory, libraryResume)
+                        .also { pendingLookup = it.second.lookupTicket }
+
+                    // Stream and watch requests use only the stable file ID. Validate fresh
+                    // metadata before accepting their result, even if the stream arrived first.
+                    val early = if (selectedInLibrary) async { start(video.file()) } else null
+                    val info = currentVideoInfo(video)
+                    if (info == null) {
+                        early?.cancel()
+                        return@supervisorScope null
                     }
-                    siblings.cancel()
-                    route.cancel()
-                    return@coroutineScope null
+                    val name = info.getString("name")
+                    val parent = if (!info.isNull("parent_id")) info.getString("parent_id") else video.parent
+                    val current = QueueVideo(video.id, name, parent)
+                    // Only the subtitle browser needs the entire ancestor path.
+                    val path = currentFolderRoute()?.folders?.takeIf { it.lastOrNull()?.id == parent }.orEmpty()
+                    val siblings = async {
+                        if (parent == null) emptyList() else try {
+                            (readWithRetry("files", "parent" to parent) as? JSONArray).files()
+                        } catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { emptyList() }
+                    }
+                    val (links, watch) = early?.await() ?: start(current.file())
+                    if (PlaybackSource.from(links).isEmpty()) {
+                        if (links.optJSONArray("play").objects().any { it.optString("reason").contains("quota", ignoreCase = true) }) {
+                            error(appString(R.string.ui_play_quota_required))
+                        }
+                        siblings.cancel()
+                        return@supervisorScope null
+                    }
+                    val directory = siblings.await()
+                    val stem = name.substringBeforeLast('.')
+                    val captions = directory.filter { !it.folder && subtitleMime(it.name) != null &&
+                        it.name.startsWith("$stem.", ignoreCase = true) }
+                    val duration = links.attachPlaybackDurations(info) ?: watch.durationMs
+                    EpisodeMedia(current, links, watch.copy(durationMs = duration), captions, path, directory, playbackFileVersion(info))
                 }
-                val directory = siblings.await()
-                val path = route.await()
-                val stem = name.substringBeforeLast('.')
-                val captions = directory.filter { !it.folder && subtitleMime(it.name) != null &&
-                    it.name.startsWith("$stem.", ignoreCase = true) }
-                val cacheVersion = playbackFileVersion(info)
-                EpisodeMedia(current, links, start, captions, path, directory, cacheVersion)
             }
+            if (playbackAccess() != access) throw CancellationException()
+            if (episode != null) pendingLookup = null // handed to the player
+            return episode
+        } finally {
+            WatchLookups.discard(pendingLookup)
         }
-        if (playbackAccess() != access) {
-            WatchLookups.discard(episode?.start?.lookupTicket)
-            throw CancellationException()
-        }
-        return episode
     }
 
     fun open(destination: Page) {
@@ -3051,6 +3149,17 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     }
 
     private class FolderUnavailable(val id: String) : Exception(appString(R.string.folder_shortcut_unavailable))
+
+    internal suspend fun subtitleFolderRoute(access: PlaybackAccess, parent: String): List<Folder> {
+        if (access != playbackAccess() || parent.isBlank()) return emptyList()
+        val privacy = getApplication<Application>().appPrivacy
+        val epoch = privacy?.accessEpoch
+        if (privacy?.state?.value?.locked == true) return emptyList()
+        val result = withContext(AccountSessions.bind(access.stamp)) { resolveFolderRoute(parent).folders }
+        if (access != playbackAccess() || privacy?.state?.value?.locked == true || privacy?.accessEpoch != epoch)
+            return emptyList()
+        return result
+    }
 
     private suspend fun resolveFolderRoute(
         id: String,
@@ -3821,6 +3930,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
         moreHistory: Boolean = false, librarySourceId: String? = null, userInitiatedLibraryScan: Boolean = false): Job? {
         if (!signedIn) return null
         loadJob?.cancel()
+        checkingLibraryIndex = false
         stopFolderStats()
         if (freshStats && canScanFolders) scopedStats.values.forEach { it.freshUntil = 0 }
         val generation = ++loadGeneration
@@ -4316,7 +4426,14 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
         if (owner != transferHistory.verifiedAccountScope()) return@coroutineScope
         val persist = owner?.let {
             // Keep the snapshot even if the user immediately opens an item and cancels this refresh.
-            viewModelScope.launch(Dispatchers.IO) { listingCache.write(owner, parent, files, ticket) }
+            viewModelScope.launch(Dispatchers.IO) {
+                listingCache.write(owner, parent, files, ticket)
+                // A quick Back can reattach the parent before this write finishes.
+                if (parent.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
+                    if (owner == driveActivityOwner() && page == Page.Files && folder.id != parent &&
+                        entries.any { it.folder && it.id == parent }) coverRevision++
+                }
+            }
         }
         displayedDirectory = directory
         recordFolderVisit()
@@ -4400,6 +4517,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
     }
 
     fun reloadCachedFolderStats() {
+        coverRevision++
         if (!signedIn || !canScanFolders || !api.supportsFolderIndex) return
         val generation = loadGeneration
         viewModelScope.launch(AccountSessions.bind(accountSession())) {
@@ -4444,8 +4562,11 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
                 withContext(sharedFolderStatsDispatcher) {
                     api.syncDriveIndex(listingCache, owner, token, reportUnavailable = api.supportsDriveSearch)
                 }
+                currentCoroutineContext().ensureActive()
+                if (indexToken != token || owner != driveActivityOwner()) throw CancellationException()
                 lastIndexSync = SystemClock.elapsedRealtime()
                 lastIndexFailure = null
+                coverRevision += 1
             } catch (error: Exception) {
                 if (error !is CancellationException && indexToken == token) {
                     lastIndexFailure = IndexFailure(SystemClock.elapsedRealtime(), error.allowsScopedReads())
@@ -4468,6 +4589,7 @@ internal class CloudModel(application: DroidApplication) : AndroidViewModel(appl
         indexToken = null
         indexSync?.cancel()
         indexSync = null
+        checkingLibraryIndex = false
         lastIndexSync = null
         lastIndexFailure = null
         scopedStats.clear()

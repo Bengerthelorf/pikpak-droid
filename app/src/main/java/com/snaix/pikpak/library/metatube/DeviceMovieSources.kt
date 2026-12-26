@@ -7,12 +7,18 @@ import com.snaix.pikpak.settings.DeviceSites
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
-internal class DeviceMovieSources(sources: Set<DeviceSource>, private val sites: DeviceSites = DeviceSites()) {
-    private val catalogs = sources.map { MovieRuleTransport(it, sites) }.sortedBy { it.rule.priority }
+internal class DeviceMovieSources(
+    sources: Set<DeviceSource>,
+    private val sites: DeviceSites = DeviceSites(),
+    private val nativeActors: Boolean = false,
+) {
+    private val native = sources.filter { it.nativeName != null }.associateBy { it.provider }
+    private val catalogs = sources.filter { it.nativeName == null }.map { MovieRuleTransport(it, sites) }
+        .sortedBy { it.rule.priority }
     private val providers = catalogs.associateBy { it.source.provider }
     private val cache = LruCache<Pair<String, String>, MetaTubeMatch>(32)
 
-    fun search(term: String, manual: Boolean): List<MetaTubeCandidate> {
+    fun search(term: String, manual: Boolean, includeNative: Boolean = true): List<MetaTubeCandidate> {
         require(term.length in 1..240 && term.none(Char::isISOControl))
         val found = mutableListOf<MetaTubeCandidate>()
         val number = metaTubeNumber(term)
@@ -47,11 +53,24 @@ internal class DeviceMovieSources(sources: Set<DeviceSource>, private val sites:
                 if (error !is MetaTubeFailure || error.status != 404) failure = error
             }
         }
+        if (includeNative) for (source in native.values) {
+            if (!manual && (number == null || found.any { sameMetaTubeNumber(it.number, number) })) break
+            try {
+                found += NativeMetaTube.search(source, term)
+            } catch (error: Exception) {
+                if (error is InterruptedException || Thread.currentThread().isInterrupted) throw error
+                failure = error
+            }
+        }
         if (found.isEmpty()) failure?.let { throw it }
         return found.distinctBy { it.provider to it.id }
     }
 
     fun details(movie: MetaTubeCandidate): MetaTubeMatch {
+        native[movie.provider]?.let { source ->
+            val key = movie.provider to movie.id
+            return cache.get(key) ?: NativeMetaTube.details(source, movie.id).also { cache.put(key, it) }
+        }
         val catalog = providers[movie.provider] ?: throw IOException("Source unavailable on device")
         val match = details(catalog, movie.id)
         return match.copy(movie = requestedNumber(catalog, match.movie, movie.number))
@@ -71,6 +90,7 @@ internal class DeviceMovieSources(sources: Set<DeviceSource>, private val sites:
         val parsed = catalog.page(page, "id", id).details(page, catalog.source.provider, id)
         val match = parsed.copy(
             movie = parsed.movie.copy(deviceCover = catalog.allowedUrl(parsed.movie.deviceCover, catalog.rule.cover)),
+            stills = parsed.stills.mapNotNull { catalog.allowedUrl(it, catalog.rule.still) }.distinct(),
             portraits = parsed.portraits?.mapNotNull { (name, url) -> catalog.storedPortrait(url)?.let { name to it } }?.toMap(),
         )
         sites.lookupSucceeded(catalog.source)
@@ -78,7 +98,18 @@ internal class DeviceMovieSources(sources: Set<DeviceSource>, private val sites:
         return match
     }
 
+    fun still(movie: MetaTubeCandidate, url: String): ByteArray {
+        native[movie.provider]?.let { return NativeMetaTube.image(it, url) }
+        val catalog = providers[movie.provider] ?: throw IOException("Source unavailable on device")
+        val safeUrl = catalog.allowedUrl(url, catalog.rule.still) ?: throw MetaTubeFailure(404)
+        return catalog.image(safeUrl)
+    }
+
     fun cover(movie: MetaTubeCandidate): ByteArray {
+        native[movie.provider]?.let { source ->
+            val url = movie.deviceCover ?: details(movie).movie.deviceCover ?: throw MetaTubeFailure(404)
+            return NativeMetaTube.image(source, url)
+        }
         val catalog = providers[movie.provider] ?: throw IOException("Source unavailable on device")
         val policy = catalog.rule.cover
         val url = catalog.allowedUrl(movie.deviceCover, policy)
@@ -100,6 +131,11 @@ internal class DeviceMovieSources(sources: Set<DeviceSource>, private val sites:
     }
 
     fun portrait(match: MetaTubeMatch, name: String): ByteArray? {
+        if (match.movie.provider !in providers && match.movie.provider !in native) return null
+        return rulePortrait(match, name) ?: if (nativeActors) NativeMetaTube.actor(name) else null
+    }
+
+    private fun rulePortrait(match: MetaTubeMatch, name: String): ByteArray? {
         val catalog = providers[match.movie.provider] ?: return null
         // Older matches contain names only. Fetch their detail page to recover links.
         val links = match.portraits ?: details(match.movie).portraits

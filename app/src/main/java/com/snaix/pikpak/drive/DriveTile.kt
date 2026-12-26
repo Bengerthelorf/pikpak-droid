@@ -1,6 +1,8 @@
 package com.snaix.pikpak.drive
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -18,6 +20,7 @@ import com.snaix.pikpak.drive.preview.CloudPreviews
 import com.snaix.pikpak.drive.preview.FileThumbnailView
 import com.snaix.pikpak.drive.preview.FolderCoverRequest
 import com.snaix.pikpak.drive.preview.FolderCovers
+import com.snaix.pikpak.drive.preview.isCoverMedia
 import com.snaix.pikpak.library.MediaLabel
 import com.snaix.pikpak.library.metadata.AdultPoster
 import com.snaix.pikpak.library.tmdb.TmdbPoster
@@ -118,8 +121,10 @@ internal class DriveTileHolder(
         if (isPoster != tile.poster) {
             isPoster = tile.poster
             art.layoutParams = art.layoutParams.apply { height = if (isPoster) WRAP_CONTENT else context.dp(100) }
-            art.clipToOutline = isPoster
         }
+        val fullBleed = isPoster || row.thumbnail?.file?.isCoverMedia() == true ||
+            !tile.folder && row.thumbnailBitmap != null
+        art.clipToOutline = fullBleed
         art.background = if (isPoster) context.libraryPosterBackground(row.title) else GradientDrawable().apply {
             setColor(this@DriveTileHolder.background)
             cornerRadius = context.dp(16).toFloat()
@@ -141,14 +146,24 @@ internal class DriveTileHolder(
         detail.showWhen(description.isNotBlank())
         check.isChecked = row.selected == true
         check.showWhen(row.selected != null)
+        more.setImageDrawable(context.icon(Symbol.More, if (fullBleed) android.graphics.Color.WHITE else null))
+        more.foreground = null
+        more.background = if (fullBleed) {
+            val inset = ((context.controlTouchSize - context.dp(30)) / 2).coerceAtLeast(0)
+            android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
+                setColor(0x88000000.toInt())
+                shape = GradientDrawable.OVAL
+            }, inset)
+        } else null
+        if (!fullBleed) more.selectableBackground(borderless = true)
         more.contentDescription = context.getString(R.string.ui_item_actions, row.title)
         more.setOnClickListener(row.overflow?.let { action -> View.OnClickListener { action() } })
         more.showWhen(row.overflow != null)
         drag.bindDriveDrag(row, itemView)
         folderCover.showWhen(tile.folder)
-        folderCover.bind(tile.cover, tile.revision)
+        folderCover.bind(tile.cover, tile.revision, if (tile.folder) row.thumbnailBitmap else null)
         thumbnail.showWhen(!tile.folder)
-        thumbnail.bind(row.thumbnail, previews, scope, row.icon?.let { context.icon(it, accent) }, fillFrame = tile.poster)
+        thumbnail.bind(row.thumbnail, previews, scope, row.icon?.let { context.icon(it, accent) }, readyBitmap = if (tile.folder) null else row.thumbnailBitmap, fillFrame = fullBleed)
         val preview = row.previewThumbnail
         thumbnail.contentDescription = preview?.let { context.getString(R.string.ui_preview_item, row.title) }
         thumbnail.setOnClickListener(preview?.let { action -> View.OnClickListener { action() } })
@@ -169,6 +184,8 @@ internal class DriveTileHolder(
         if (detail.text != shown) detail.text = shown
         detail.contentDescription = description.takeIf { shown != it }
     }
+
+    fun folderImage(): Bitmap? = folderCover.currentImage()
 
     fun recycle() {
         thumbnail.recycle()
@@ -210,10 +227,10 @@ private class FolderTileArtwork(
 
     init {
         addView(folder, LayoutParams(context.dp(95), context.dp(90), Gravity.CENTER))
-        addView(cover, LayoutParams(context.dp(110), context.dp(70), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+        addView(cover, LayoutParams(context.dp(118), context.dp(76), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = context.dp(5)
         })
-        addView(flap, LayoutParams(context.dp(74), context.dp(31), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        addView(flap, LayoutParams(context.dp(74), context.dp(22), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = context.dp(13)
         })
         addView(loading, LayoutParams(context.dp(20), context.dp(20), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
@@ -221,15 +238,19 @@ private class FolderTileArtwork(
         })
     }
 
-    fun bind(value: FolderCoverRequest?, version: Int) {
-        if (value?.key != request?.key || version != revision) {
+    fun currentImage(): Bitmap? = (cover.drawable as? BitmapDrawable)?.bitmap
+
+    fun bind(value: FolderCoverRequest?, version: Int, preview: Bitmap? = null) {
+        val different = value?.key != request?.key || value == null && currentImage() !== preview
+        if (different || version != revision || value?.folder?.folderStats != request?.folder?.folderStats) {
             job?.cancel()
             job = null
             request = value
             revision = version
             resolved = false
             loading.showWhen(false)
-            showCover(null)
+            if (different || (value?.folder?.folderStats as? com.snaix.pikpak.cloud.FolderStats.Complete)?.isEmpty == true)
+                showCover(preview)
         }
         loadIfVisible()
     }
@@ -242,7 +263,9 @@ private class FolderTileArtwork(
     override fun onDetachedFromWindow() {
         job?.cancel()
         job = null
-        resolved = cover.drawable != null
+        // Revalidate retained pages against the latest listing on return. Keep the image
+        // in place while its content key is checked, avoiding a placeholder flash.
+        resolved = false
         loading.showWhen(false)
         super.onDetachedFromWindow()
     }
@@ -251,7 +274,7 @@ private class FolderTileArtwork(
         val target = request ?: return
         if (!isAttachedToWindow || job?.isActive == true || resolved) return
         val version = revision
-        loading.showWhen(true)
+        loading.showWhen(cover.drawable == null)
         job = scope.launch {
             val image = covers.load(target)
             if (request == target && revision == version) {

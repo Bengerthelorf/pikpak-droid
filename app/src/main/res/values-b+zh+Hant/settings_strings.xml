@@ -6,9 +6,9 @@
     <string name="settings_widget_pin_hint">請從主畫面的小工具列表加入「繼續觀看」。</string>
     <string name="settings_storage_backup_category">儲存與備份</string>
     <string name="settings_display">外觀與語言</string>
-    <string name="settings_display_summary">主題、語言、縮圖</string>
+    <string name="settings_display_summary">語言、明暗模式</string>
     <string name="settings_playback">播放器</string>
-    <string name="settings_playback_summary">畫質、字幕、彈幕</string>
+    <string name="settings_playback_summary">畫質、下載速度、字幕、彈幕</string>
     <string name="settings_cache">快取與清理</string>
     <string name="settings_cache_summary">目錄、圖片和影視庫快取</string>
     <string name="settings_cleanup">清理本機資料</string>
@@ -24,14 +24,14 @@
     <string name="workspace_settings_appearance">外觀</string>
     <string name="settings_light_dark">明暗模式</string>
     <string name="settings_one_ui_palette">One UI 調色盤</string>
-    <string name="settings_one_ui_palette_hint">在系統設定 → 桌布與樣式 → 調色盤中變更</string>
+    <string name="settings_one_ui_palette_hint">強調色跟隨三星系統。可在系統設定 → 桌布與樣式 → 調色盤中變更。</string>
     <string name="settings_system_colors">使用系統配色</string>
     <string name="settings_palette_system">跟隨系統調色盤</string>
     <string name="settings_palette_blue">使用預設藍色</string>
     <string name="workspace_settings_thumbnails">檔案縮圖</string>
-    <string name="workspace_settings_thumbnails_description">包含資料夾封面</string>
-    <string name="workspace_settings_folder_stats">自動統計資料夾</string>
-    <string name="workspace_settings_folder_stats_description">儲存資料夾總大小和內容修改時間。返回目錄時優先顯示已儲存的統計。</string>
+    <string name="workspace_settings_thumbnails_description">以圖片和影片預覽作為檔案縮圖與資料夾封面</string>
+    <string name="workspace_settings_folder_stats">自動更新目錄</string>
+    <string name="workspace_settings_folder_stats_description">開啟影視庫或雲端硬碟時檢查檔案變化，顯示資料夾大小與內容修改時間。</string>
     <string name="workspace_settings_preview_cache">快取縮圖和資料夾封面</string>
     <string name="workspace_settings_preview_cache_description">預覽會一直儲存在本機。啓用上限後，超出時會優先清理較早儲存的預覽。</string>
     <string name="preview_cache_size_limit">空間上限</string>
@@ -103,4 +103,12 @@
     <string name="app_language_title">應用程式語言</string>
     <string name="workspace_settings_startup_page">啟動頁</string>
     <string name="app_language_system">跟隨系統</string>
+    <string name="playback_rate_title">播放時顯示下載速度</string>
+    <string name="playback_rate_auto">顯示控制項或緩衝時</string>
+    <string name="playback_rate_always">播放線上影片時一律顯示</string>
+    <string name="playback_rate_off">不顯示</string>
+    <string name="playback_rate_description">下載速度 %1$s</string>
+    <string name="playback_comments_group">彈幕</string>
+    <string name="library_index_checking">正在檢查雲端檔案變化</string>
+    <string name="library_index_unavailable">暫時無法檢查雲端硬碟更新，已保留本機檔案清單。</string>
 </resources>

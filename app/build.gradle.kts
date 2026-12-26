@@ -27,7 +27,25 @@ fun danDanPlayCredentials(): Pair<String, String> {
     return (config["appId"] as? String).orEmpty().trim() to (config["appSecret"] as? String).orEmpty().trim()
 }
 
+val metadataSource = rootProject.file("metadata-go")
+val metadataOutput = layout.buildDirectory.dir("generated/metadata")
+val metadataCache = providers.environmentVariable("PIKPAK_METADATA_GO_HOME")
+    .orElse(gradle.gradleUserHomeDir.resolve("pikpak-metadata").absolutePath)
+val buildMetaTube = tasks.register<Exec>("buildMetaTube") {
+    inputs.dir(metadataSource)
+    inputs.property("goToolchain", providers.environmentVariable("GOTOOLCHAIN").orElse("auto"))
+    outputs.dir(metadataOutput.map { it.dir("jni") })
+    outputs.dir(metadataOutput.map { it.dir("assets") })
+    workingDir(metadataSource)
+    commandLine("python3", "-B", "build.py", metadataOutput.get().asFile.absolutePath, metadataCache.get(),
+        if (gradle.startParameter.isOffline) "offline" else "online")
+}
+
 android {
+    sourceSets.getByName("main") {
+        jniLibs.directories.add(metadataOutput.get().dir("jni").asFile.absolutePath)
+        assets.directories.add(metadataOutput.get().dir("assets").asFile.absolutePath)
+    }
     namespace = "com.snaix.pikpak"
     compileSdk = 37
     compileSdkMinor = 1
@@ -38,8 +56,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 50
-        versionName = "0.1.15"
+        versionCode = 51
+        versionName = "0.1.16"
         ndk.abiFilters += "arm64-v8a"
         val (appId, secret) = danDanPlayCredentials()
         require(appId.isEmpty() == secret.isEmpty()) { "Provide both DanDanPlay application credentials together" }
@@ -75,6 +93,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 }
+
+tasks.named("preBuild") { dependsOn(buildMetaTube) }
 
 kotlin {
     compilerOptions {

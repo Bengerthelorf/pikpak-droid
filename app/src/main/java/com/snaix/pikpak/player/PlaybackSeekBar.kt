@@ -21,6 +21,8 @@ import kotlin.math.roundToLong
 internal class PlaybackSeekBar(context: Context, attrs: AttributeSet?) : SeslSeekBar(context, attrs), TimeBar {
     private val scrubListeners = linkedSetOf<TimeBar.OnScrubListener>()
     private var mediaDuration = C.TIME_UNSET
+    private var reportedDuration = C.TIME_UNSET
+    private var durationHint = C.TIME_UNSET
     private var playhead = 0L
     private var buffered = 0L
     private var pointer = -1
@@ -167,6 +169,19 @@ internal class PlaybackSeekBar(context: Context, attrs: AttributeSet?) : SeslSee
     }
 
     override fun setDuration(duration: Long) {
+        reportedDuration = duration
+        updateDuration()
+    }
+
+    // Media3 may publish 0 or TIME_UNSET again after a controller redraw.
+    // Keep its seekability decision and only supply a scale for the timeline.
+    fun setDurationHint(durationMs: Long?) {
+        durationHint = durationMs?.takeIf { it > 0 } ?: C.TIME_UNSET
+        updateDuration()
+    }
+
+    private fun updateDuration() {
+        val duration = reportedDuration.takeIf { it > 0 } ?: durationHint
         if (mediaDuration == duration) return
         cancelScrub()
         mediaDuration = duration
@@ -213,5 +228,6 @@ internal class PlaybackSeekBar(context: Context, attrs: AttributeSet?) : SeslSee
     }
 }
 
+// Match the Media3 transport clock in scrub previews, accessibility and resume labels.
 internal fun elapsedPlaybackTime(position: Long): String =
-    android.text.format.DateUtils.formatElapsedTime(position.coerceAtLeast(0L) / 1_000L)
+    android.text.format.DateUtils.formatElapsedTime((position.coerceIn(0L, Long.MAX_VALUE - 500L) + 500L) / 1_000L)

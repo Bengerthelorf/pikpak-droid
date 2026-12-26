@@ -31,6 +31,7 @@ import dev.oneuiproject.oneui.R as OneUiIcons
 import dev.oneuiproject.oneui.layout.ToolbarLayout
 
 internal enum class Symbol(@DrawableRes val drawable: Int) {
+    Home(OneUiIcons.drawable.ic_oui_home),
     Folder(OneUiIcons.drawable.ic_oui_folder_outline),
     Download(OneUiIcons.drawable.ic_oui_download),
     OfflineLibrary(OneUiIcons.drawable.ic_oui_folder_down),

@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import com.snaix.pikpak.R
 import com.snaix.pikpak.cloud.CloudError
+import com.snaix.pikpak.cloud.cloudInstant
 import com.snaix.pikpak.cloud.Gateway
 import com.snaix.pikpak.cloud.objects
 import com.snaix.pikpak.cloud.stringOrNull
@@ -13,6 +14,7 @@ import com.snaix.pikpak.settings.appString
 import com.snaix.pikpak.transfer.TransferHistory
 import com.snaix.pikpak.transfer.TransferOwnerChanged
 import com.snaix.pikpak.workspace.watchProgress
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +65,20 @@ internal data class WatchPage(val events: List<WatchRecord>, val next: String?) 
     }
 }
 
+/** Legacy checkpoints have no reliable title. Prefer the latest timestamp, never the
+ * largest position: a deliberate rewind is also a new playback decision. */
+internal fun localWatchRecords(
+    legacy: Map<String, WatchRecord>, device: Map<String, WatchRecord>,
+): Map<String, WatchRecord> = legacy.toMutableMap().apply {
+    for ((id, record) in device) {
+        val prior = this[id]
+        val oldTime = prior?.updatedAt?.cloudInstant()
+        val newTime = record.updatedAt?.cloudInstant()
+        this[id] = if (prior != null && oldTime != null && newTime != null && oldTime > newTime)
+            prior.copy(title = record.title) else record
+    }
+}
+
 internal class WatchHistory(context: Context) {
     private val cache = context.getSharedPreferences("cloud_watch_history", Context.MODE_PRIVATE)
     private val legacy = context.getSharedPreferences("playback_positions", Context.MODE_PRIVATE)
@@ -90,6 +106,8 @@ internal class WatchHistory(context: Context) {
         runCatching { JSONArray(cache.getString(deviceKey(owner), null) ?: "[]") }.getOrNull()
             .objects().mapNotNull(WatchRecord::from).associateBy(WatchRecord::fileId)
 
+    fun localRecords(owner: String) = localWatchRecords(legacyRecords(owner), deviceRecords(owner))
+
     fun checkpointDevice(owner: String, file: QueueVideo, position: Long, duration: Long?, ended: Boolean): Boolean =
         synchronized(cache) {
             val known = deviceRecords(owner)
@@ -101,6 +119,7 @@ internal class WatchHistory(context: Context) {
             val current = WatchRecord(null, file.id, file.title, at, length, java.time.Instant.now().toString())
             val recent = (listOf(current) + known.values.filterNot { it.fileId == file.id }).take(24)
             cache.edit().putString(deviceKey(owner), JSONArray(recent.map(WatchRecord::toJson)).toString()).apply()
+            deviceChanged.tryEmit(owner)
             true
         }
 
@@ -191,7 +210,11 @@ internal class WatchHistory(context: Context) {
         edit.apply()
     }
 
-    companion object { private const val LEGACY_OWNER = "@account-scope" }
+    companion object {
+        private const val LEGACY_OWNER = "@account-scope"
+        val deviceChanged = MutableSharedFlow<String>(extraBufferCapacity = 1,
+            onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    }
 }
 
 internal fun Gateway.watchOwner(): String = (call("playback_owner") as? String)?.takeIf { it.isNotBlank() }
@@ -220,7 +243,7 @@ internal fun Gateway.watchProgress(owner: String, fileId: String): WatchRecord? 
 internal data class WatchStart(
     val position: Long, val verified: Boolean, val warning: Int = 0, val owner: String? = null,
     val baselineMs: Long? = null, val lookupTicket: String? = null, val legacyScope: String? = null,
-    val deviceScope: String? = null,
+    val deviceScope: String? = null, val durationMs: Long? = null,
 )
 
 // Main-thread handoff. A slow lookup keeps running after playback starts. Restored players
@@ -240,6 +263,25 @@ internal object WatchLookups {
     }
 
     fun discard(ticket: String?) { ticket?.let { reads.remove(it)?.result?.cancel() } }
+}
+
+// The server records whole seconds, and an older queued report can be
+// timestamped after the next local pause. Only override that precise echo,
+// never a different update from another device or a later deliberate rewind.
+internal data class WatchReceipt(
+    val owner: String, val fileId: String, val previousMs: Long?, val reportedMs: Long, val acceptedAt: Instant,
+)
+
+internal fun resumeRecord(owner: String, hint: WatchRecord?, remote: WatchRecord?, receipt: WatchReceipt?): WatchRecord? {
+    if (remote == null) return hint
+    if (hint == null || hint.fileId != remote.fileId) return remote
+    val localTime = hint.updatedAt?.cloudInstant() ?: return remote
+    val remoteTime = remote.updatedAt?.cloudInstant() ?: return remote
+    if (localTime > remoteTime) return hint
+    if (receipt != null && receipt.owner == owner && receipt.fileId == hint.fileId &&
+        hint.eventId == null && hint.positionMs == receipt.reportedMs && remoteTime <= receipt.acceptedAt &&
+        remote.positionMs != null && remote.positionMs / 1_000 == receipt.previousMs?.div(1_000)) return hint
+    return remote
 }
 
 internal class WatchReporter(
@@ -367,6 +409,7 @@ internal class WatchReporter(
                 deviceAccount?.let { WatchHistory(app).retireLegacyPosition(it, fileId) }
             }
         }
+        if (isWriter()) lastReceipt = WatchReceipt(owner, fileId, baselineMs, report.position, Instant.now())
         baselineMs = report.position / 1_000 * 1_000
         hasBaseline = true
         uncertainWriteMs = null
@@ -392,6 +435,9 @@ internal class WatchReporter(
     }
 
     companion object {
+        // Main-thread handoff only. Never persist account history or stream URLs here.
+        var lastReceipt: WatchReceipt? = null
+            private set
         private const val COOLDOWN_MS = 6_500L
         private val RETRIES = longArrayOf(6_500, 15_000, 30_000, 60_000, 300_000)
         private val slots = mutableMapOf<Pair<String, String>, Slot>()

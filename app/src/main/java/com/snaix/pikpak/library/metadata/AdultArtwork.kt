@@ -10,6 +10,8 @@ import androidx.appcompat.widget.AppCompatImageView
 import com.snaix.pikpak.DroidApplication
 import com.snaix.pikpak.account.appPrivacy
 import com.snaix.pikpak.library.cache.LibraryArtworkStore
+import com.snaix.pikpak.drive.preview.digestKey
+import com.snaix.pikpak.library.ui.GalleryZoom
 import com.snaix.pikpak.library.metatube.MetaTubeCandidate
 import com.snaix.pikpak.library.metatube.MetaTubeClient
 import com.snaix.pikpak.library.metatube.MetaTubeConfigStore
@@ -34,6 +36,7 @@ internal data class MetaTubePoster(
     override val owner: String,
     val movie: MetaTubeCandidate,
     override val configuration: Int,
+    val still: String? = null,
 ) : AdultPoster
 
 internal data class ThePornDbPoster(
@@ -43,7 +46,10 @@ internal data class ThePornDbPoster(
     override val configuration: Int,
 ) : AdultPoster
 
-internal fun MetaTubePoster.cacheKey(endpoint: android.net.Uri) = "metatube/$endpoint/${movie.provider}/${movie.id}"
+internal fun MetaTubePoster.cacheKey(endpoint: android.net.Uri): String {
+    val base = "metatube/$endpoint/${movie.provider}/${movie.id}"
+    return still?.let { "$base/still/${digestKey(it)}" } ?: base
+}
 internal val ThePornDbPoster.cacheKey get() = "theporndb/$id/$url"
 
 internal object AdultArtwork {
@@ -92,7 +98,8 @@ internal object AdultArtwork {
                     if (!current()) return@withPermit null
                     val movie = poster.movie
                     loadCover(context, poster, poster.cacheKey(connection.endpoint)) {
-                        MetaTubeClient(connection).coverBytes(movie)
+                        val client = MetaTubeClient(connection)
+                        poster.still?.let { client.stillBytes(movie, it) } ?: client.coverBytes(movie)
                     }
                 }
                 is ThePornDbPoster -> loadCover(context, poster, poster.cacheKey) {
@@ -116,7 +123,12 @@ internal fun decodeAdultPoster(bytes: ByteArray, target: Int): Bitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 
-internal class AdultPosterView(context: Context, private val scope: CoroutineScope) : AppCompatImageView(context) {
+internal class AdultPosterView(
+    context: Context,
+    private val scope: CoroutineScope,
+    gallery: Boolean = false,
+) : AppCompatImageView(context) {
+    private val zoom = if (gallery) GalleryZoom(this) else null
     private var source: AdultPoster? = null
     private var request: Job? = null
     private var privacyWatch: Job? = null
@@ -151,7 +163,13 @@ internal class AdultPosterView(context: Context, private val scope: CoroutineSco
         super.onDetachedFromWindow()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        zoom?.applyMatrix()
+    }
+
     private fun reset() {
+        zoom?.reset()
         request?.cancel()
         request = null
         failedAt = null
@@ -188,7 +206,13 @@ internal class AdultPosterView(context: Context, private val scope: CoroutineSco
             }
             if (!isAttachedToWindow || source != poster || epoch != context.appPrivacy?.accessEpoch ||
                 !AdultArtwork.current(context, poster)) return@launch
-            if (bitmap == null) failedAt = SystemClock.elapsedRealtime() else setImageBitmap(bitmap)
+            if (bitmap == null) {
+                failedAt = SystemClock.elapsedRealtime()
+                if (zoom != null) setImageResource(android.R.drawable.ic_menu_report_image)
+            } else {
+                setImageBitmap(bitmap)
+                zoom?.reset()
+            }
         }
     }
 }

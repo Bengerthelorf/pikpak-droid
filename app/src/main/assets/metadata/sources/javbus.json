@@ -25,6 +25,9 @@
       "cover": {"select": "a.bigImage img", "attr": "src", "as": "url"},
       "release": {"select": ".info > p:has(span:containsOwn(発売日))", "afterColon": true},
       "duration": {"select": ".info > p:has(span:containsOwn(収録時間))", "afterColon": true},
+      "stills": {"select": "#sample-waterfall > a[href]", "attr": "href", "as": "url"},
+      "director": {"select": ".info > p:has(span:containsOwn(監督)) a"},
+      "series": {"select": ".info > p:has(span:containsOwn(シリーズ)) a"},
       "studio": {"select": ".info > p:has(span:containsOwn(メーカー))", "afterColon": true},
       "cast": {"select": ".star-name a"},
       "genres": {"select": "span.genre label a"}
@@ -37,6 +40,7 @@
   },
   "artwork": {
     "cover": {"hosts": ["@site"], "crop": "front"},
+    "still": {"hosts": ["@site", "pics.dmm.co.jp", "pics.dmm.com"], "upgradeHttp": true},
     "portrait": {"hosts": ["@site"], "paths": ["/pics/actress/*"], "suffixes": [".jpg", ".png", ".webp"]}
   }
 }

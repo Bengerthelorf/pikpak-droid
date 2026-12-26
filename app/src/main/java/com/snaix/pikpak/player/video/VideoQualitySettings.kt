@@ -20,9 +20,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatButton
+import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.widget.AppCompatRadioButton
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.edit
+import com.snaix.pikpak.player.PlaybackQuality
 import com.snaix.pikpak.player.PlaybackSource
+import com.snaix.pikpak.player.qualityChoice
+import com.snaix.pikpak.settings.PLAYBACK_DEFAULT_QUALITY
 import com.snaix.pikpak.R
 import com.snaix.pikpak.ui.*
 
@@ -64,6 +69,10 @@ internal data class VideoTarget(val shortEdge: Int) {
 }
 
 internal class VideoQualitySettings(private val prefs: SharedPreferences) {
+    var defaultQuality: PlaybackQuality
+        get() = PlaybackQuality.read(prefs.getString(PLAYBACK_DEFAULT_QUALITY, null))
+        set(value) { prefs.edit { putString(PLAYBACK_DEFAULT_QUALITY, value.value) } }
+
     val mode: VideoPreset
         get() = when (val saved = prefs.getString("video_processing_mode", null)) {
             VideoPreset.Native.name, "Efficient" -> VideoPreset.PowerSave
@@ -297,11 +306,17 @@ internal fun showQualityRouting(context: Context, inputs: List<QualityInput>, ac
     val actionGap = context.resources.getDimensionPixelSize(R.dimen.action_button_spacing)
     val status = context.label(currentStatus(), 14f).apply { setPadding(0, 0, 0, context.dp(10)) }
     val processing = VideoProcessingControls(context, settings) { frameStatus(current, it) }
+    val makeDefault = AppCompatCheckBox(context).apply {
+        minHeight = context.controlTouchSize
+        buttonTintList = tint
+    }
+    var displayedChoice: PlaybackQuality? = null
     val form = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
         addView(status)
         addView(columns)
+        addView(makeDefault)
         addView(processing, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = context.dp(10)
         })
@@ -338,6 +353,18 @@ internal fun showQualityRouting(context: Context, inputs: List<QualityInput>, ac
             }
             if (input == current) columns.from = row
         }
+        val choice = current.source.qualityChoice()
+        makeDefault.showWhen(choice != null && current.source.uri.scheme == "https")
+        if (displayedChoice != choice) {
+            displayedChoice = choice
+            makeDefault.isChecked = choice != null && choice == settings.defaultQuality
+            makeDefault.isEnabled = !makeDefault.isChecked
+            if (choice != null) {
+                val template = if (makeDefault.isChecked) R.string.playback_quality_is_default
+                    else R.string.playback_quality_set_default
+                makeDefault.text = context.getString(template, choice.label(context))
+            }
+        }
         val saved = changes[current.key] ?: settings.target(current.key)
         val targets = VideoTarget.choices(current.edge, saved, current.supported)
         selected = saved?.takeIf(targets::contains) ?: VideoTarget.None
@@ -373,6 +400,7 @@ internal fun showQualityRouting(context: Context, inputs: List<QualityInput>, ac
     val dialog = AlertDialog.Builder(context).setTitle(R.string.video_processing_title).setView(ScrollView(context).apply { addView(form) })
         .setNegativeButton(android.R.string.cancel, null).setPositiveButton(android.R.string.ok) { _, _ ->
             settings.saveProcessing(processing.mode, processing.frameMultiplier, changes, processing.sharpen)
+            if (makeDefault.isEnabled && makeDefault.isChecked) displayedChoice?.let { settings.defaultQuality = it }
             apply(current, changes[current.key])
         }.show()
     val refresh = object : Runnable {

@@ -6,9 +6,9 @@
     <string name="settings_widget_pin_hint">Add Continue Watching from your home screen’s widget picker.</string>
     <string name="settings_storage_backup_category">Storage and backup</string>
     <string name="settings_display">Appearance and language</string>
-    <string name="settings_display_summary">Theme, language and thumbnails</string>
+    <string name="settings_display_summary">Language and light or dark mode</string>
     <string name="settings_playback">Player</string>
-    <string name="settings_playback_summary">Video, subtitles and danmaku</string>
+    <string name="settings_playback_summary">Video, download speed, subtitles and danmaku</string>
     <string name="settings_cache">Cache and cleanup</string>
     <string name="settings_cache_summary">Directory, image and media library caches</string>
     <string name="settings_cleanup">Clear local data</string>
@@ -25,14 +25,14 @@
     <string name="workspace_settings_appearance">Appearance</string>
     <string name="settings_light_dark">Light and dark mode</string>
     <string name="settings_one_ui_palette">One UI color palette</string>
-    <string name="settings_one_ui_palette_hint">Change in Settings → Wallpaper and style → Color palette</string>
+    <string name="settings_one_ui_palette_hint">Colors follow One UI. Change them in Settings → Wallpaper and style → Color palette.</string>
     <string name="settings_system_colors">Use system colors</string>
     <string name="settings_palette_system">Follow the system color palette</string>
     <string name="settings_palette_blue">Use the default blue</string>
     <string name="workspace_settings_thumbnails">File thumbnails</string>
-    <string name="workspace_settings_thumbnails_description">Include folder covers</string>
-    <string name="workspace_settings_folder_stats">Calculate folder statistics</string>
-    <string name="workspace_settings_folder_stats_description">Save folder sizes and the last change within each folder. Show saved statistics when you return.</string>
+    <string name="workspace_settings_thumbnails_description">Show image and video previews on files and folders</string>
+    <string name="workspace_settings_folder_stats">Update folders automatically</string>
+    <string name="workspace_settings_folder_stats_description">Check for cloud changes when opening the library or drive. Show folder sizes and latest content dates.</string>
     <string name="workspace_settings_preview_cache">Cache thumbnails and folder covers</string>
     <string name="workspace_settings_preview_cache_description">Previews stay on this device. When a limit is enabled, older previews are removed first.</string>
     <string name="preview_cache_size_limit">Storage limit</string>
@@ -107,4 +107,12 @@
     <string name="app_language_title">App language</string>
     <string name="workspace_settings_startup_page">Start page</string>
     <string name="app_language_system">System default</string>
+    <string name="playback_rate_title">Playback download speed</string>
+    <string name="playback_rate_auto">With controls or while buffering</string>
+    <string name="playback_rate_always">Always for streaming video</string>
+    <string name="playback_rate_off">Off</string>
+    <string name="playback_rate_description">Download speed, %1$s</string>
+    <string name="playback_comments_group">Danmaku</string>
+    <string name="library_index_checking">Checking for file changes</string>
+    <string name="library_index_unavailable">Could not check the cloud drive. Showing saved files.</string>
 </resources>

@@ -26,21 +26,24 @@ internal object SourcePreferences {
     fun order(prefs: SharedPreferences, sources: List<DeviceSource>): List<DeviceSource> {
         val byKey = sources.associateBy { it.key }
         val saved = prefs.getString(ORDER, "").orEmpty().split(',').mapNotNull(byKey::get)
-        return (saved + sources.sortedBy { it.compiledRule.priority }).distinct()
+        return (saved + sources.sortedBy { it.compiledRule?.priority ?: Int.MAX_VALUE }).distinct()
     }
 
     fun export(prefs: SharedPreferences, sources: List<DeviceSource>): JSONObject {
         val onDevice = prefs.getBoolean(DEVICE, false)
         val sites = JSONObject()
+        var selected = false
         for (source in sources) {
-            val site = JSONObject().put("enabled", prefs.getBoolean(source.key, onDevice && source == DeviceSource.Jav321))
+            val enabled = prefs.getBoolean(source.key, onDevice && source == DeviceSource.Jav321)
+            selected = selected || enabled
+            val site = JSONObject().put("enabled", enabled)
             prefs.getString(source.key + "_host", null)?.let { site.put("address", it) }
             if (source.builtin) site.put("openVerification", prefs.getBoolean(source.key + "_prompt", true))
             sites.put(source.id, site)
         }
         val concurrency = prefs.getString(METATUBE_LIBRARY_CONCURRENCY, null)?.toIntOrNull()
         return JSONObject().put("schemaVersion", 1)
-            .put("deviceEnabled", onDevice)
+            .put("deviceEnabled", onDevice && selected)
             .put("parallelSites", prefs.getBoolean(PARALLEL, false))
             .put("concurrency", concurrency ?: METATUBE_LIBRARY_DEFAULT_LOOKUPS)
             .put("sourceOrder", JSONArray(order(prefs, sources).map { it.id }))
@@ -70,8 +73,15 @@ internal object SourcePreferences {
             edit.putString(source.key + "_host", address?.let { siteAddress(source, it) })
             if (source.builtin) edit.putBoolean(source.key + "_prompt", site?.optBoolean("openVerification", true) ?: true)
         }
-        val deviceEnabled = json.getBoolean("deviceEnabled")
-        if (deviceEnabled && !selected) edit.putBoolean(DeviceSource.Jav321.key, true)
+        // Go selections belong to this device. An empty remote ruleset must not silently
+        // select a JSON site, and a restored preference cannot turn dormant Go access on.
+        val hasNative = !prefs.getStringSet(NativeMetaTube.MOVIES, emptySet()).isNullOrEmpty()
+        val localEnabled = prefs.getBoolean(DEVICE, false)
+        val deviceEnabled = when {
+            !selected -> hasNative && localEnabled
+            hasNative && !localEnabled -> false
+            else -> json.getBoolean("deviceEnabled")
+        }
         edit.putBoolean(DEVICE, deviceEnabled)
             .putBoolean(PARALLEL, json.getBoolean("parallelSites"))
             .putString(ORDER, (order + sources).distinct().joinToString(",") { it.key })

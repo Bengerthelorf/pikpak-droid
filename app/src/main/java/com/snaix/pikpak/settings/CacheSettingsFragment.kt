@@ -80,13 +80,6 @@ class CacheSettingsFragment : PreferenceFragmentCompat() {
                 addPreference(warmDirectory)
                 clearDirectory = clearPreference(CleanupAction.Directory, CacheWarmupTarget.Directory)
                 addPreference(clearDirectory)
-                addPreference(SwitchPreferenceCompat(context).apply {
-                    key = DRIVE_FOLDER_STATS
-                    setTitle(R.string.workspace_settings_folder_stats)
-                    setSummary(R.string.workspace_settings_folder_stats_description)
-                    setDefaultValue(true)
-                    isIconSpaceReserved = false
-                })
             }
             category(R.string.ui_preview_cache).apply {
                 addPreference(SwitchPreferenceCompat(context).apply {

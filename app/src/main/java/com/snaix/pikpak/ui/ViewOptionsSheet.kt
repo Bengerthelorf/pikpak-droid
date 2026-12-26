@@ -10,6 +10,18 @@ import com.snaix.pikpak.settings.appString
 import com.snaix.pikpak.workspace.CloudModel
 import com.snaix.pikpak.workspace.Page
 
+internal fun CloudActions.driveSortOptions(model: CloudModel) {
+    val current = model.listingPresentation
+    val options = FileSort.entries.filter { model.hasListingFolderStats || it != FileSort.ContentModified }.map { sort ->
+        Choice(sort.label, sort.optionIcon, selected = sort == current.sort) {
+            if (current.sort != sort) {
+                model.applyPresentation(current.copy(sort = sort, descending = sort.defaultDescending))
+            }
+        }
+    }
+    choices(appString(R.string.ui_sort_by), options)
+}
+
 internal fun CloudActions.driveViewOptions(model: CloudModel) {
     val current = model.listingPresentation
     val options = buildList {

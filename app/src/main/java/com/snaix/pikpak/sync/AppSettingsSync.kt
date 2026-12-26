@@ -8,6 +8,7 @@ import com.snaix.pikpak.drive.preview.digestKey
 import com.snaix.pikpak.library.metatube.MetaTubeConfigStore
 import com.snaix.pikpak.library.theporndb.ThePornDbConfigStore
 import com.snaix.pikpak.library.tmdb.TmdbCatalog
+import com.snaix.pikpak.player.PlaybackQuality
 import com.snaix.pikpak.player.SubtitleMemory
 import com.snaix.pikpak.player.SubtitleOptions
 import com.snaix.pikpak.player.danmaku.AUTO_DANMAKU
@@ -133,6 +134,8 @@ internal fun appSettingsSections(context: Context, owner: String): List<Personal
         )),
         preferencesSection("matching", skip, emptyMap()) { if (personalLibraryFileId.matches(it)) false else null },
         preferencesSection("video", prefs, mapOf("video_processing_mode" to "Auto",
+            PLAYBACK_DEFAULT_QUALITY to PlaybackQuality.Original.value,
+            PLAYBACK_RATE_DISPLAY to RateDisplay.Automatic.name,
             "video_frame_multiplier" to 1, "video_sharpen" to false)) {
             if (it.startsWith("video_output.") && it.length <= 512) "" else null
         },

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_source_custom">Custom metadata source</string>
-    <string name="metadata_source_import">Import new source (JSON)</string>
+    <string name="metadata_source_import">Add a JSON source</string>
     <string name="metadata_source_imported">Imported %1$s</string>
     <string name="metadata_source_import_failed">Could not import source</string>
     <string name="metadata_source_read_failed">Select a readable UTF-8 JSON file.</string>
@@ -16,8 +16,8 @@
     <string name="personal_sync_title">Sync now</string>
     <string name="personal_sync_hint">Sync selected data</string>
     <string name="personal_sync_done">Selected data synced.</string>
-    <string name="local_sites">Sites</string>
-    <string name="local_engine">PikPak-Droid runs JSON rules locally in Kotlin. Go providers run on a MetaTube server.</string>
+    <string name="local_sites">On-device sources</string>
+    <string name="local_engine">Go providers run on this phone. JSON rules can be added or edited independently. New providers are off until you select them.</string>
     <string name="local_parallel_hint">Local sites can match different videos at once. The server manages its own queries.</string>
     <string name="sync_protection">Backup method</string>
     <string name="sync_password">Set up sync</string>
@@ -45,4 +45,21 @@
     <string name="sync_plain_hint">Anyone who can access these files can read them, including any service tokens you choose to sync.</string>
     <string name="sync_secret_hint">Anyone with access to these files can read the server addresses and API tokens. Include them?</string>
     <string name="sync_connections">Service addresses and tokens</string>
+    <string name="local_sites_hint">Choose built-in providers or add JSON rules</string>
+    <string name="native_engine">MetaTube · Go</string>
+    <string name="native_movies">Built-in movie providers</string>
+    <string name="native_count">%1$d of %2$d selected · Used after JSON rules</string>
+    <string name="native_actors">Gfriends portraits</string>
+    <string name="native_actor_note">Use the GitHub image library when a local match lacks a portrait.</string>
+    <string name="native_enable">Enable local lookup for these sites?</string>
+    <string name="native_confirm">%1$s\n\nThe selected sites receive the video code or search term. Choose only sites you trust and meet the age requirements for. This selection stays on this device.</string>
+    <string name="json_engine">Editable JSON rules</string>
+    <string name="rule_file">Choose a JSON file</string>
+    <string name="rule_paste">Paste a JSON rule</string>
+    <string name="rule_paste_hint">Paste a complete rule, up to 64 KiB. Export a JSON source as a template.</string>
+    <string name="metadata_director">Director</string>
+    <string name="metadata_series">Series</string>
+    <string name="metadata_stills">Stills · %1$d</string>
+    <string name="local_sites_counts">JSON · %1$d   Go · %2$d</string>
+    <string name="rule_invalid_json">Check the JSON syntax and required fields, including id.</string>
 </resources>

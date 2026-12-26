@@ -144,7 +144,11 @@ internal class CloudPreviews(
         // PikPak lists a signed preview URL. Refresh the file metadata once if it expired.
         if (!preferOriginal) load(file.thumbnail, MAX_THUMBNAIL_BYTES)?.let { return it }
         val links = if (source.canRefreshLink) previewOrNull { readLinks(file.id) } else null
-        val originalLimit = if (preferOriginal) MAX_ORIGINAL_BYTES else MAX_THUMBNAIL_BYTES
+        val originalLimit = when {
+            preferOriginal -> MAX_ORIGINAL_BYTES
+            maxSide <= 192 -> 2 * 1024 * 1024
+            else -> MAX_THUMBNAIL_BYTES
+        }
         val reportedSize = links?.optLong("size") ?: 0L
         val original = if (allowOriginalImage && file.category == FileCategory.Image &&
             file.bytes <= originalLimit && reportedSize <= originalLimit &&
@@ -244,6 +248,7 @@ internal class FileThumbnailView(
     private var loader: CloudPreviews? = null
     private var scope: CoroutineScope? = null
     private var placeholder: Drawable? = null
+    private var placeholderSize = symbolSize
     private var readyBitmap: Bitmap? = null
     private var bitmap: Bitmap? = null
     private var fillFrame = false
@@ -271,7 +276,9 @@ internal class FileThumbnailView(
         placeholder: Drawable?,
         readyBitmap: Bitmap? = null,
         fillFrame: Boolean = false,
+        placeholderSize: Int? = null,
     ) {
+        this.placeholderSize = placeholderSize ?: symbolSize
         this.fillFrame = fillFrame
         if (this.source != source || this.loader !== loader || this.readyBitmap !== readyBitmap) {
             job?.cancel()
@@ -360,7 +367,7 @@ internal class FileThumbnailView(
         image.showWhen(!loading && (picture != null || placeholder != null))
         if (picture == null) image.setImageDrawable(placeholder) else image.setImageBitmap(picture)
         val size = if (picture != null && fillFrame) LayoutParams.MATCH_PARENT
-            else context.dp(if (picture == null) symbolSize else previewSize)
+            else context.dp(if (picture == null) placeholderSize else previewSize)
         val params = image.layoutParams
         if (params.width != size) {
             params.width = size

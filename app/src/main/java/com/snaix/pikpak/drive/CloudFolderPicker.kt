@@ -55,6 +55,7 @@ internal class CloudFolderPicker(
     private val readCachedFolder: suspend (String) -> List<CloudFile>? = { null },
     private val isCurrentAccount: () -> Boolean = { true },
     initialPath: List<Folder> = emptyList(),
+    private val resolveInitialPath: (suspend () -> List<Folder>)? = null,
 ) {
     private val builder = AlertDialog.Builder(activity)
     private val context = builder.context
@@ -136,7 +137,7 @@ internal class CloudFolderPicker(
                     }
                 }
                 activity.lifecycle.addObserver(lifecycleObserver)
-                showDirectory()
+                openInitialDirectory()
             }
             setOnDismissListener {
                 load?.cancel()
@@ -191,6 +192,26 @@ internal class CloudFolderPicker(
                 }
             }
         }
+    }
+
+    private fun openInitialDirectory() {
+        if (!accountMatches()) return
+        val resolve = resolveInitialPath
+        if (resolve == null || path.size > 1) return showDirectory()
+        back.isEnabled = false
+        status.display(context.getString(R.string.ui_loading_folder), loading = true)
+        updateAction(ready = false)
+        val start = activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val parents = try { resolve() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { emptyList() }
+            if (!dialog.isShowing || !accountMatches()) return@launch
+            path.addAll(parents.filter { it.id.isNotEmpty() }.distinctBy(Folder::id))
+            load = null
+            showDirectory()
+        }
+        load = start
+        start.start()
     }
 
     private fun showDirectory() {
@@ -291,10 +312,11 @@ internal fun showCloudSubtitlePicker(
     readFolder: suspend (String) -> List<CloudFile>,
     readCachedFolder: suspend (String) -> List<CloudFile>? = { null },
     isCurrentAccount: () -> Boolean = { true },
+    resolveInitialPath: (suspend () -> List<Folder>)? = null,
     onSelected: (CloudFile) -> Unit,
 ): AlertDialog = CloudFolderPicker(
     activity, activity.getString(R.string.ui_cloud_subtitles), CloudFolderSelection.Subtitle(onSelected),
-    readFolder, readCachedFolder, isCurrentAccount, initialPath,
+    readFolder, readCachedFolder, isCurrentAccount, initialPath, resolveInitialPath,
 ).dialog.also(AlertDialog::show)
 
 private class CloudFolderRows(

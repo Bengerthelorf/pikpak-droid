@@ -1,0 +1,88 @@
+// The SDK's requests, including redirects and secondary clients, share this Android policy.
+package androidhttp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+)
+
+var denied = errors.New("provider address unavailable")
+var hosts = strings.Fields(`
+10musume.com 1pondo.tv aventertainments.com c0930.com caribbeancom.com caribbeancompr.com
+dahlia-av.jp duga.jp faleno.jp dmm.co.jp dmm.com fc2.com fc2db.net fc2ppvdb.com gcolle.net
+getchu.com h0930.com h4610.com heyzo.com heydouga.com jav321.com javfree.me javbus.com
+kin8tengoku.com mgstage.com muramura.tv mywife.cc pacopacomama.com pcolle.com sod.co.jp
+tokyo-hot.com javten.com raw.githubusercontent.com
+`)
+
+type policy struct{}
+
+var Transport http.RoundTripper = policy{}
+var backend = &http.Transport{
+	MaxConnsPerHost: 3, MaxIdleConns: 6, IdleConnTimeout: 20 * time.Second,
+	TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 8 * time.Second,
+	DialContext: dial,
+}
+
+func dial(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || port != "443" {
+		return nil, denied
+	}
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, denied
+	}
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	for _, address := range addresses {
+		ip := address.Unmap()
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() {
+			continue
+		}
+		if conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port)); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, denied
+}
+
+type bounded struct {
+	io.Reader
+	io.Closer
+}
+
+func (policy) RoundTrip(req *http.Request) (*http.Response, error) {
+	u := req.URL
+	if u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return nil, denied
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, base := range hosts {
+		if host != base && !strings.HasSuffix(host, "."+base) {
+			continue
+		}
+		if base == "raw.githubusercontent.com" && !strings.HasPrefix(u.Path, "/gfriends/gfriends/") {
+			return nil, denied
+		}
+		resp, err := backend.RoundTrip(req)
+		if err != nil {
+			return nil, err
+		}
+		max := int64(4 << 20)
+		if base == "raw.githubusercontent.com" {
+			max = 12 << 20
+		}
+		if resp.ContentLength > max {
+			resp.Body.Close()
+			return nil, denied
+		}
+		resp.Body = bounded{io.LimitReader(resp.Body, max), resp.Body}
+		return resp, nil
+	}
+	return nil, denied
+}

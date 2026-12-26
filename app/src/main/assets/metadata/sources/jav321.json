@@ -24,6 +24,8 @@
       "summary": {"select": ".panel-info .panel-body > .row > .col-md-12", "read": "ownText"},
       "release": {"select": ".panel-info b:containsOwn(配信開始日)", "read": "nextText", "afterColon": true},
       "duration": {"select": ".panel-info b:containsOwn(収録時間)", "read": "nextText", "afterColon": true},
+      "stills": {"select": ".col-xs-12.col-md-12 > p > a > img.img-responsive", "attr": "src", "as": "url"},
+      "series": {"fromContext": true, "select": "a[href^=/series/]"},
       "studio": {"fromContext": true, "select": "a[href^=/company/]"},
       "cast": {"fromContext": true, "select": "a[href^=/star/]"},
       "genres": {"fromContext": true, "select": "a[href^=/genre/]"}
@@ -47,6 +49,7 @@
       "crop": "front",
       "preferSuffix": {"from": "ps.jpg", "to": "pl.jpg"}
     },
+    "still": {"hosts": ["pics.dmm.co.jp", "pics.dmm.com"], "upgradeHttp": true},
     "portrait": {"hosts": ["pics.dmm.co.jp", "pics.dmm.com"], "paths": ["/mono/actjpgs/*"], "upgradeHttp": true}
   }
 }

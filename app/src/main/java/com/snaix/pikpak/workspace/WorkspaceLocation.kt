@@ -36,6 +36,12 @@ internal data class WorkspaceLocation(
     // Each window owns its selection so nested searches can return to the previous filters.
     var facets = com.snaix.pikpak.library.LibraryNsfwFilter()
 
+    // The app bar belongs to the browsing session. A folder only owns its list anchor.
+    // Search and a different tab still restore their own independent toolbar state.
+    fun sharesDriveToolbar(previous: WorkspaceLocation?): Boolean =
+        page == Page.Files && previous?.page == Page.Files &&
+            search == null && previous.search == null && workspaceTabId == previous.workspaceTabId
+
     val drivePath: List<WorkspaceLocation> get() {
         val path = generateSequence(this) { it.parent }.toList().asReversed()
         return path.takeIf { it.all { node -> node.page == Page.Files && node.search == null } }.orEmpty()

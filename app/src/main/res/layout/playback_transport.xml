@@ -23,6 +23,7 @@
         android:visibility="gone" />
 
     <com.snaix.pikpak.player.PlaybackTimeline
+        android:id="@+id/playback_timeline"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"

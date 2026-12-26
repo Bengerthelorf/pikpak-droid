@@ -27,6 +27,7 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
     private var previewFocusability = FOCUS_AFTER_DESCENDANTS
     private var incoming: View? = null
     private var entering = false
+    private var backHeader: DriveBackHeader? = null
     private var previewTarget: WorkspaceLocation? = null
     private var swipeDirection: Float? = null
     private var childOffset = 0f
@@ -40,6 +41,7 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
         to: WorkspaceLocation,
         animate: Boolean,
         replaceContent: Boolean,
+        header: () -> DriveBackHeader? = { null },
         createPage: () -> View,
     ) {
         val fromPreview = previewTarget == to
@@ -76,8 +78,11 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
             return
         }
 
+        // Toolbar Up and devices that only send a commit use the same breadcrumb transition.
+        val returningHeader = if (!forward && !reversing) header() else null
         val next = destination ?: createPage()
         if (next === old) return
+        backHeader = returningHeader
         markOutgoing(old)
         addView(next, if (forward) 1 else 0)
         outgoing = old
@@ -105,11 +110,17 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
 
     private fun canAnimatePage() = isShown && isLaidOut && width > 0 && ValueAnimator.areAnimatorsEnabled()
 
-    fun startBack(target: WorkspaceLocation, direction: Float, createPreview: () -> RecyclerView) {
+    fun startBack(
+        target: WorkspaceLocation,
+        direction: Float,
+        header: () -> DriveBackHeader?,
+        createPreview: () -> RecyclerView,
+    ) {
         if (!canAnimatePage()) return
         settle()
         val current = getChildAt(0)
         (current as? RecyclerView)?.stopScroll()
+        backHeader = header()
         val preview = createPreview()
         preview.id = View.NO_ID
         previewImportance = preview.importantForAccessibility
@@ -151,6 +162,7 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
 
     private fun position(offset: Float) {
         childOffset = offset
+        backHeader?.moveTo(offset)
         val distance = width * endSign
         val child = if (entering) incoming else outgoing
         val parent = if (entering) outgoing else incoming
@@ -213,6 +225,9 @@ internal class FolderPageLayout(context: Context, attrs: AttributeSet) : FrameLa
     fun settle() {
         stopAnimation()
         val previewing = previewTarget != null
+        val header = backHeader
+        backHeader = null
+        header?.finish(committed = !previewing)
         val live = if (previewing) outgoing else incoming
         val discard = if (previewing) incoming else outgoing
         live?.translationX = 0f

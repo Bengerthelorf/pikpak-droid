@@ -149,7 +149,14 @@ internal data class DrivePresentation(
             file.folderStats != null || grouping == DriveGrouping.ContentModified -> file.contentModifiedAt
             else -> file.modifiedAt
         }
-        val date = timestamp?.atZone(zone)?.toLocalDate()?.toString() ?: if (sort == FileSort.ContentModified &&
+        val date = timestamp?.atZone(zone)?.let { time ->
+            val today = LocalDate.now(zone)
+            when (time.toLocalDate()) {
+                today -> appString(R.string.ui_today) + " " + clock.format(time)
+                today.minusDays(1) -> appString(R.string.ui_yesterday) + " " + clock.format(time)
+                else -> time.toLocalDate().toString()
+            }
+        } ?: if (sort == FileSort.ContentModified &&
             file.folderStats is FolderStats.Complete && !file.folderStats.isEmpty
         ) appString(R.string.ui_unavailable_timestamp) else ""
         return DriveRowMetadata(date, file.sizeDescription(), file.starred)
@@ -186,6 +193,7 @@ private fun CloudFile.sizeDescription(): String = when (val stats = folderStats)
     is FolderStats.Complete -> if (stats.isEmpty) appString(R.string.ui_empty_folder_size) else readableBytes(stats.bytes)
 }
 
+private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 private val detailDate = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
 
 internal fun CloudFile.detailText(metadata: JSONObject, zone: ZoneId = ZoneId.systemDefault()): String = buildList {

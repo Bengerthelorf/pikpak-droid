@@ -273,7 +273,7 @@ internal class LibraryEpisodeShelfHolder(
                 if (layout == LibraryShelfLayout.Person) cornerRadius = context.dp(layout.height / 2).toFloat()
             }
             posters = PosterLayers.bind(posters, art, artForeground, scope, card.still, card.adultPoster)
-            val icon = if (layout == LibraryShelfLayout.Landscape && card.still == null) Symbol.Play else Symbol.Image
+            val icon = if (layout == LibraryShelfLayout.Landscape && card.still == null && card.adultPoster == null) Symbol.Play else Symbol.Image
             local.bind(card.preview, previews, scope, context.icon(icon, context.contentTextColors(true)?.defaultColor),
                 fillFrame = true)
             local.showWhen(!card.loading)

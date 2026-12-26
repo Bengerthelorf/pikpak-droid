@@ -11,7 +11,7 @@
     <string name="test_default">Reset</string>
     <string name="test_clear">Clear</string>
     <string name="test_lookup">Test lookup</string>
-    <string name="test_enabled">Test enabled sources</string>
+    <string name="test_enabled">Test enabled JSON sources</string>
     <string name="library_metadata_deferred">Library updated · %1$d metadata requests unavailable</string>
     <string name="match_none">No match</string>
     <string name="details_none">No details available</string>
@@ -22,8 +22,8 @@
     <string name="settings_general">General</string>
     <string name="settings_media">Media</string>
     <string name="settings_data">Data and storage</string>
-    <string name="settings_nav">Home and navigation</string>
-    <string name="nav_hint">Start page and sidebar</string>
+    <string name="settings_nav">Home and browsing</string>
+    <string name="nav_hint">Start page, folder previews and sidebar</string>
     <string name="system_group">System integration</string>
     <string name="system_hint">Widgets and file picker</string>
     <string name="settings_sync">Sync</string>

@@ -39,7 +39,11 @@ internal fun PreferenceFragmentCompat.searchPreferences() {
         targets.add(SearchTarget(getString(title), section, key, getString(section.title) + " " + aliases))
     }
     val playback = SettingsSection.Playback
+    link(R.string.playback_default_quality, playback, PLAYBACK_DEFAULT_QUALITY,
+        "原画 原畫 清晰度 分辨率 解析度 片源 4K 2160p 1440p 1080p 720p 480p 360p resolution source quality")
     link(R.string.video_processing_title, playback, "player_video_processing", getString(R.string.search_video))
+    link(R.string.playback_rate_title, playback, PLAYBACK_RATE_DISPLAY, "网速 網速 下载速度 下載速度 network speed")
+    link(R.string.danmaku_auto, playback, com.snaix.pikpak.player.danmaku.AUTO_DANMAKU, "弹幕 彈幕")
     link(R.string.danmaku_appearance, playback, "danmaku_appearance", "弹幕 彈幕")
     link(R.string.subtitle_settings, playback, "subtitle_defaults")
     link(R.string.workspace_settings_startup_page, SettingsSection.Navigation, APPEARANCE_STARTUP_PAGE, "首页 首頁 startup")
@@ -52,7 +56,7 @@ internal fun PreferenceFragmentCompat.searchPreferences() {
         if (ctx.hasOneUiPalette()) R.string.settings_one_ui_palette else R.string.settings_system_colors,
         SettingsSection.Display, APPEARANCE_SYSTEM_COLORS,
         getString(R.string.settings_palette_system) + " 动态色 動態色 调色板 調色盤 dynamic color palette")
-    link(R.string.workspace_settings_thumbnails, SettingsSection.Display, APPEARANCE_THUMBNAILS)
+    link(R.string.workspace_settings_thumbnails, SettingsSection.Navigation, APPEARANCE_THUMBNAILS, getString(R.string.workspace_settings_thumbnails_description))
     link(R.string.widget_add, SettingsSection.SystemIntegration, "pin_continue_watching_widget", "widget 小组件 小工具")
     link(R.string.settings_system_integration, SettingsSection.SystemIntegration, "drive_documents")
     link(R.string.library_nsfw_in_watching, SettingsSection.Library, LIBRARY_NSFW_IN_WATCHING)
@@ -64,6 +68,9 @@ internal fun PreferenceFragmentCompat.searchPreferences() {
     val meta = SettingsSection.MetadataMetaTube
     link(R.string.metadata_metatube, meta, aliases = getString(R.string.search_source) + " MetaTrip MetaTribe")
     link(R.string.local_sites, SettingsSection.MetadataSites)
+    link(R.string.native_movies, SettingsSection.MetadataSites, "metadata_native_sources",
+        "MetaTube Go " + com.snaix.pikpak.library.metatube.NativeMetaTube.hosts.keys.joinToString(" "))
+    link(R.string.native_actors, SettingsSection.MetadataSites, "metadata_native_actors", "Gfriends")
     link(R.string.metadata_source_import, SettingsSection.MetadataSites, "metadata_source_import", "JSON")
     link(R.string.metadata_parallel_sites, meta, "metadata_parallel_sites")
     link(R.string.metadata_metatube_concurrency, meta, "metatube_library_concurrency")
@@ -82,7 +89,7 @@ internal fun PreferenceFragmentCompat.searchPreferences() {
     link(R.string.match_retry, SettingsSection.Cache, "retry_unmatched")
     link(R.string.ui_cache_library_now, SettingsSection.Cache, "cache_library_now")
     link(R.string.workspace_settings_preview_cache, SettingsSection.Cache, APPEARANCE_PREVIEW_CACHE)
-    link(R.string.workspace_settings_folder_stats, SettingsSection.Cache, DRIVE_FOLDER_STATS)
+    link(R.string.workspace_settings_folder_stats, SettingsSection.Navigation, DRIVE_FOLDER_STATS, "索引 index")
     val query = AppCompatEditText(ctx).apply { setSingleLine(); setHint(R.string.preferences_search) }
     val rows = ArrayAdapter<String>(ctx, android.R.layout.simple_list_item_1)
     val list = ListView(ctx).apply { adapter = rows }
@@ -112,6 +119,11 @@ internal fun PreferenceFragmentCompat.searchPreferences() {
         val result = results[index]
         box.dismiss()
         if (result.site != null && account != app.cloudModel.accountSession()) return@setOnItemClickListener
+        if (result.key == APPEARANCE_SYSTEM_COLORS && ctx.hasOneUiPalette()) {
+            AlertDialog.Builder(ctx).setTitle(R.string.settings_one_ui_palette)
+                .setMessage(R.string.settings_one_ui_palette_hint).setPositiveButton(android.R.string.ok, null).show()
+            return@setOnItemClickListener
+        }
         if (result.section != null) startActivity(settingsIntent(ctx, result.section)
             .putExtra("focusPreference", result.key).putExtra("site", result.site)
             .putExtra("sourceOwner", account?.account?.dataScope))

@@ -16,6 +16,17 @@ internal const val APPEARANCE_SYSTEM_COLORS = "system_colors"
 internal const val APPEARANCE_STARTUP_PAGE = "startup_page"
 internal const val LIBRARY_NSFW_IN_WATCHING = "library_nsfw_in_watching"
 internal const val LIBRARY_NSFW_EXPANDED_DEFAULT = "library_nsfw_expanded_default"
+internal const val PLAYBACK_DEFAULT_QUALITY = "playback_default_quality"
+internal const val PLAYBACK_RATE_DISPLAY = "playback_rate_display"
+internal enum class RateDisplay(val label: Int) {
+    Automatic(R.string.playback_rate_auto), Always(R.string.playback_rate_always), Off(R.string.playback_rate_off);
+}
+
+internal fun SharedPreferences.rateDisplay(): RateDisplay {
+    val stored = getString(PLAYBACK_RATE_DISPLAY, null)
+    return RateDisplay.entries.firstOrNull { it.name == stored } ?: RateDisplay.Automatic
+}
+
 internal const val APPEARANCE_THUMBNAILS = "thumbnails"
 internal const val DRIVE_FOLDER_STATS = "folder_stats"
 internal const val APPEARANCE_PREVIEW_CACHE = "preview_cache"

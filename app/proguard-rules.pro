@@ -2,3 +2,5 @@
 -keep class com.snaix.pikpak.NativeClient {
     public native java.lang.String request(java.lang.String);
 }
+
+-keep class com.snaix.pikpak.library.metatube.NativeMetaTube { native <methods>; }

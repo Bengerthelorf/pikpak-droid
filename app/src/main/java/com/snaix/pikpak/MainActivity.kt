@@ -232,6 +232,7 @@ class MainActivity : MiniPlayerHostActivity() {
                     stage == Stage.Restoring -> WorkspaceStatus.Restoring
                     stage != Stage.Workspace || model.page != Page.Library -> null
                     model.openingPlayback -> WorkspaceStatus.Opening
+                    model.checkingLibraryIndex -> WorkspaceStatus.Index
                     model.checkingSession -> WorkspaceStatus.Checking
                     else -> null
                 }

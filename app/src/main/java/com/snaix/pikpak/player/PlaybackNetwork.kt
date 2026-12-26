@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -390,5 +391,20 @@ internal class PlaybackDownloadPriority(private val hold: (Boolean) -> Boolean) 
         readySince = null
         if (holding) hold(false)
         holding = false
+    }
+}
+
+/** Attach upstream of the media cache. Local cache hits, sidecar subtitles and other requests
+ * never contribute to the rate shown in the player. */
+@OptIn(UnstableApi::class)
+internal class MediaTransferListener(
+    private val meter: StreamRate,
+    private val caption: Uri?,
+) : androidx.media3.datasource.TransferListener {
+    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+        if (isNetwork && dataSpec.uri != caption) meter.received(SystemClock.elapsedRealtime(), bytesTransferred)
     }
 }

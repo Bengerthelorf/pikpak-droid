@@ -82,6 +82,8 @@ import com.snaix.pikpak.player.video.*
 import com.snaix.pikpak.settings.DeveloperOptions
 import com.snaix.pikpak.settings.appearancePreferences
 import com.snaix.pikpak.settings.appearanceTheme
+import com.snaix.pikpak.settings.rateDisplay
+import com.snaix.pikpak.settings.RateDisplay
 import com.snaix.pikpak.transfer.TransferHistory
 import com.snaix.pikpak.transfer.TransferSession
 import com.snaix.pikpak.ui.*
@@ -98,8 +100,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.json.JSONArray
 import org.json.JSONObject
-
-private val sourceResolutionPattern = Regex("""\d+p\b|\b[248]k\b|\d+\s*[×x]\s*\d+""", RegexOption.IGNORE_CASE)
 
 private data class CloudSubtitle(val id: String, val name: String)
 
@@ -167,7 +167,33 @@ class PlaybackActivity : PrivacyActivity() {
     private var appliedEffect: Anime4kUpscale? = null
     private var appliedInterpolation: FrameInterpolation? = null
     private var diagnostics: PlaybackDiagnostics? = null
-    private var diagnosticsForeground = false
+    private var playerForeground = false
+    private var streamRate: StreamRate? = null
+    private lateinit var rateView: TextView
+    private var rateDisplay = RateDisplay.Off
+    private val refreshRateLabel = Runnable { updateRateLabel() }
+
+    private fun updateRateLabel() {
+        if (!::rateView.isInitialized) return
+        rateView.removeCallbacks(refreshRateLabel)
+        val meter = streamRate
+        val visible = playerForeground && !audio && !appLocked && !compactVideo && !systemVideoOnly &&
+            !controlsLocked && playerError == null && !switchingEpisode && !refreshing &&
+            InAppPlayback.mini.value !== this && player.playbackState != Player.STATE_ENDED &&
+            rateDisplay != RateDisplay.Off && (controllerVisible || rateDisplay == RateDisplay.Always ||
+            player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+        if (meter == null || !visible) {
+            rateView.showWhen(false)
+            return
+        }
+        val label = streamRateLabel(meter.bytesPerSecond(SystemClock.elapsedRealtime()))
+        if (rateView.text != label) {
+            rateView.text = label
+            rateView.contentDescription = getString(R.string.playback_rate_description, label)
+        }
+        rateView.showWhen(true)
+        rateView.postDelayed(refreshRateLabel, 750L)
+    }
     private var outputView: PlayerView? = null
     private val localUpscale get() = videoPreset != VideoPreset.Native
     private val usesVideoEffects get() = localUpscale || frameMultiplier > 1 || sharpen
@@ -271,6 +297,7 @@ class PlaybackActivity : PrivacyActivity() {
     @Volatile private var sourceRevision = 0
     private var readScope: PlaybackReadScope? = null
     private var cacheVersion = ""
+    private var durationHintMs: Long? = null
     private var openedAt: Long? = null
     private val networkMetrics by lazy { PlaybackNetworkMetrics(this) }
     private var networkFailure: StreamFailure? = null
@@ -599,6 +626,10 @@ class PlaybackActivity : PrivacyActivity() {
         val restored = (intent.getBundleExtra(InAppPlayback.EXTRA_RECOVER) ?: savedInstanceState)?.takeIf {
             !it.containsKey("episodeFile") || it.getString("episodeFile") == mediaId
         }
+        durationHintMs = restored?.takeIf {
+            it.getString("episodeFile") == mediaId && it.getString("durationVersion") == cacheVersion
+        }?.getLong("durationMs")?.takeIf { it > 0 }
+            ?: intent.getLongExtra("playbackDurationMs", -1L).takeIf { it > 0 }
         val queueId = intent.getStringExtra("videoQueue")
         if (queueId != null && !audio) {
             val offered = PlaybackQueueHandoffs.take(queueId)
@@ -711,7 +742,7 @@ class PlaybackActivity : PrivacyActivity() {
             playable.matchingQuality(snapshot.getString("qualityId"), original,
                 previousLabel.takeIf { snapshot.getBoolean("qualityLabelUnique", true) })
         }
-        val selected = matching ?: playable.first()
+        val selected = matching ?: defaultSource(playable)
         if (matching == null && previousLabel != null) announceQualityFallback(selected)
         val position = restored?.getLong("position") ?: offlinePositions?.read(mediaId)
             ?: intent.getLongExtra("watchPosition", 0L)
@@ -934,6 +965,8 @@ class PlaybackActivity : PrivacyActivity() {
         gestures?.resetMedia()
         setControlsLocked(false)
         sourceRevision++
+        streamRate = null
+        updateRateLabel()
         sourceListener?.let(player::removeListener)
         watchTimer?.cancel()
         readScope?.cancel()
@@ -971,6 +1004,7 @@ class PlaybackActivity : PrivacyActivity() {
         readEpisodeWork(next.video.parent)
         clearEpisodeOverlay(next.video.title, next.video.id)
         cacheVersion = next.cacheVersion
+        durationHintMs = next.start.durationMs?.takeIf { it > 0 }
         openedAt = requestedAt
         mime = mediaMime(false, next.links)
         hasPlayed = false
@@ -987,7 +1021,7 @@ class PlaybackActivity : PrivacyActivity() {
         source = null
         sources = playable
         playerToolbar.title = mediaName
-        load(playable.first(), start.position, autoPlay = true)
+        load(defaultSource(playable), start.position, autoPlay = true)
         restoreSecondSubtitle()
         restoreCloudSubtitle()
         return true
@@ -1056,7 +1090,8 @@ class PlaybackActivity : PrivacyActivity() {
                     adaptiveQuality.interrupt()
                     syncVideoQualitySampling()
                 }
-                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_TRACKS_CHANGED)) {
                     updateDurationVisibility()
                 }
                 if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
@@ -1066,6 +1101,7 @@ class PlaybackActivity : PrivacyActivity() {
                         playbackHandler.postDelayed(showBuffering, 350)
                     else view?.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     networkMetrics.buffering(revision, player.playbackState, player.playWhenReady)
+                    updateRateLabel()
                     updateDownloadPriority()
                 }
                 if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
@@ -1216,6 +1252,10 @@ class PlaybackActivity : PrivacyActivity() {
             videoLayer?.save(this)
             skipState.save(this)
             putString("episodeFile", mediaId)
+            durationHintMs?.let {
+                putLong("durationMs", it)
+                putString("durationVersion", cacheVersion)
+            }
             if (playbackAccountSession != null) putParcelable("recoveryRoute", PlaybackIntents.recoveryRoute(intent))
             putBoolean("subtitlePickerOpen", subtitlePickerEpisode == episodeGeneration.value)
             putBoolean("secondPickerOpen", secondPickerEpisode == episodeGeneration.value)
@@ -1275,7 +1315,7 @@ class PlaybackActivity : PrivacyActivity() {
     private fun refreshDiagnostics() {
         val panel = diagnostics ?: return
         val prefs = appearancePreferences()
-        val enabled = diagnosticsForeground && !compactVideo && prefs.getBoolean(DeveloperOptions.ENABLED, false)
+        val enabled = playerForeground && !compactVideo && prefs.getBoolean(DeveloperOptions.ENABLED, false)
         panel.showDiagnostics(
             enabled && prefs.getBoolean(DeveloperOptions.SOURCE_INFO, false),
             enabled && prefs.getBoolean(DeveloperOptions.PLAYBACK_STATS, false),
@@ -1401,7 +1441,10 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     private fun startVisiblePlayer() {
-        diagnosticsForeground = true
+        playerForeground = true
+        rateDisplay = appearancePreferences().rateDisplay()
+        if (::playerRoot.isInitialized) ViewCompat.requestApplyInsets(playerRoot)
+        updateRateLabel()
         refreshDiagnostics()
         returnFromMini()
         if (InAppPlayback.mini.value !== this) resumeVisiblePlayback()
@@ -1472,7 +1515,8 @@ class PlaybackActivity : PrivacyActivity() {
 
     override fun onStop() {
         localVideoTools.cancel()
-        diagnosticsForeground = false
+        playerForeground = false
+        updateRateLabel()
         refreshDiagnostics()
         if (::player.isInitialized) {
             savePosition()
@@ -1574,6 +1618,8 @@ class PlaybackActivity : PrivacyActivity() {
         if (observingNetwork) connectivity?.unregisterNetworkCallback(connectivityEvents)
         observingNetwork = false
         sourceRevision++
+        streamRate = null
+        updateRateLabel()
         readScope?.cancel()
         diagnostics?.showDiagnostics(false, false)
         diagnostics = null
@@ -1653,6 +1699,9 @@ class PlaybackActivity : PrivacyActivity() {
         super.finish()
     }
 
+    private fun defaultSource(options: List<PlaybackSource>) =
+        if (audio || options.size == 1) options.first() else options.preferredSource(qualitySettings.defaultQuality)
+
     private fun load(next: PlaybackSource, position: Long = playbackPosition(), autoPlay: Boolean = wantsPlayback) {
         val oldRefresh = refreshJob
         refreshJob = null
@@ -1683,6 +1732,7 @@ class PlaybackActivity : PrivacyActivity() {
         sourceReady = false
         networkFailure = null
         networkMetrics.source(revision, next.uri, reason, openedAt)
+        streamRate = if (!audio && next.uri.scheme == "https") StreamRate(SystemClock.elapsedRealtime()) else null
         openedAt = null
         appliedEffect?.lastRenderedFrame = null
         appliedInterpolation?.cadence = null
@@ -1690,6 +1740,8 @@ class PlaybackActivity : PrivacyActivity() {
         attemptedSources.add(next.uri)
         if (source != null && source != next) { routeOnNewSource = true; skipSavedRoute = false }
         source = next
+        next.durationMs?.let { durationHintMs = it }
+        timeBar?.setDurationHint(durationHintMs)
         playerError = null
         // Retain the image only across a reload of the same video.
         view?.setKeepContentOnPlayerReset(!audio && player.currentMediaItem?.mediaId == mediaId)
@@ -1711,6 +1763,7 @@ class PlaybackActivity : PrivacyActivity() {
                     PlaybackHttpSource(reads) { revision == sourceRevision }
                 })
             } else DefaultDataSource.Factory(this)
+            streamRate?.let { upstream.setTransferListener(MediaTransferListener(it, subtitle?.uri)) }
             val cacheOwner = queueSession?.access?.owner ?: playbackAccountSession?.account?.dataScope ?: playbackAccount
             val key = if (progressive) PlaybackCacheMedia.from(cacheOwner, mediaId, next, cacheVersion) else null
             val factory = if (key != null) {
@@ -1721,8 +1774,10 @@ class PlaybackActivity : PrivacyActivity() {
             val textFactory = subtitle?.uri?.let { caption ->
                 transcodedSubtitleFactory(factory, caption, subtitleOptions.encoding, subtitleOptions.language.resolved(this))
             } ?: factory
-            val media = DefaultMediaSourceFactory(textFactory).setLoadErrorHandlingPolicy(PlaybackRetryPolicy)
-                .createMediaSource(item)
+            val mediaFactory = if (progressive && !audio && !next.original) {
+                DefaultMediaSourceFactory(textFactory, CloudVideoExtractors(durationHintMs))
+            } else DefaultMediaSourceFactory(textFactory)
+            val media = mediaFactory.setLoadErrorHandlingPolicy(PlaybackRetryPolicy).createMediaSource(item)
             player.setMediaSource(media, preparedPosition)
         } else player.setMediaItem(item, preparedPosition)
         installSourceListener(sourceRevision, episodeGeneration.value)
@@ -1733,6 +1788,7 @@ class PlaybackActivity : PrivacyActivity() {
         resumeOnStart = play && !canPlay
         player.playWhenReady = play && canPlay
         player.prepare()
+        updateRateLabel()
         updateDownloadPriority()
     }
 
@@ -1806,11 +1862,12 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     private fun tryAnotherSource(message: String) {
-        val next = sources.firstOrNull { it.uri !in attemptedSources }
-        if (next == null) {
+        val available = sources.filterNot { it.uri in attemptedSources }
+        if (available.isEmpty()) {
             playerError = message
             return
         }
+        val next = defaultSource(available)
         announceQualityFallback(next)
         prepare(next, playbackPosition(), wantsPlayback)
     }
@@ -1819,7 +1876,12 @@ class PlaybackActivity : PrivacyActivity() {
         Toast.makeText(this, getString(R.string.playback_quality_fallback, next.label), Toast.LENGTH_LONG).show()
     }
 
-    private fun playbackPosition() = if (sourceReady) player.currentPosition else preparedPosition
+    // An unindexed stream can silently ignore a nonzero start. Retain the
+    // requested point for a subsequent quality switch and protect resume data.
+    private fun missedResume() = preparedPosition > 0 && !player.isCurrentMediaItemSeekable &&
+        player.currentPosition < preparedPosition && player.playbackState != Player.STATE_ENDED
+
+    private fun playbackPosition() = if (sourceReady && !missedResume()) player.currentPosition else preparedPosition
 
     private fun bindHandsetProgress(position: Long) {
         progressEndpoint?.revoke()
@@ -1832,8 +1894,9 @@ class PlaybackActivity : PrivacyActivity() {
         if (appLocked || playbackAccountSession?.let { !(application as DroidApplication).accounts.isCurrent(it) } == true) return
         if (hasPlayed && sourceReady && player.playbackState != Player.STATE_IDLE) {
             val ended = player.playbackState == Player.STATE_ENDED
-            if (ended && repeatingAtEnd()) return
+            if (missedResume() || (ended && repeatingAtEnd())) return
             val duration = player.duration.takeIf { it > 0 }
+                ?: durationHintMs?.takeIf { it >= player.currentPosition && it > 0 }
             val position = if (ended && duration != null) duration else player.currentPosition.coerceAtLeast(0)
             if (rebindProgressAfterLock && ownsPlaybackData()) {
                 rebindProgressAfterLock = false
@@ -1843,8 +1906,10 @@ class PlaybackActivity : PrivacyActivity() {
                 val local = offlinePositions
                 if (local != null) local.write(mediaId, accepted, ended)
                 else {
-                    watchSession?.checkpoint(accepted, player.duration, ended)
-                    olderCoreScope?.let { watchHistory.saveLegacyPosition(it, mediaId, accepted, player.duration, ended) }
+                    if (duration != null) {
+                        watchSession?.checkpoint(accepted, duration, ended)
+                        olderCoreScope?.let { watchHistory.saveLegacyPosition(it, mediaId, accepted, duration, ended) }
+                    }
                     if (videoQueue != null) editQueue {
                         if (it.position == accepted && it.duration == duration && it.ended == ended) it
                         else it.copy(position = accepted, duration = duration, ended = ended,
@@ -2165,7 +2230,7 @@ class PlaybackActivity : PrivacyActivity() {
                 sources = updated
                 if (updated.isNotEmpty()) {
                     attemptedSources.clear()
-                    val next = same ?: updated.first().also(::announceQualityFallback)
+                    val next = same ?: defaultSource(updated).also(::announceQualityFallback)
                     openedAt = requestedAt
                     prepare(next, playbackPosition(), wantsPlayback, PlaybackMilestone.Reconnect)
                 } else {
@@ -2338,7 +2403,6 @@ class PlaybackActivity : PrivacyActivity() {
         (playerSurface.videoSurfaceView ?: playerSurface).addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (l != oldL || t != oldT || r != oldR || b != oldB) updatePipParams()
         }
-        updateDurationVisibility()
         playerRoot.addView(playerSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (!audio) {
             diagnostics = PlaybackDiagnostics(mediaContext, player, { diagnosticsProcessingStatus() + (videoLayer?.drawingRate()?.let { "\n" + getString(R.string.overlay_fps, it) } ?: "") }).also { panel ->
@@ -2346,6 +2410,18 @@ class PlaybackActivity : PrivacyActivity() {
             }
         }
         playerRoot.addView(playerToolbar, FrameLayout.LayoutParams(MATCH_PARENT, dp(56), Gravity.TOP))
+        rateDisplay = appearancePreferences().rateDisplay()
+        rateView = TextView(mediaContext).apply {
+            id = R.id.playback_transfer_rate
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            includeFontPadding = false
+            setSingleLine()
+            fontFeatureSettings = "tnum"
+            setShadowLayer(dp(3).toFloat(), 0f, 1f, Color.BLACK)
+            visibility = View.GONE
+        }
+        playerRoot.addView(rateView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
         unlockControls = mediaContext.button(getString(R.string.gesture_unlock_controls)) { setControlsLocked(false) }.apply {
             id = R.id.playback_unlock_controls
             visibility = View.GONE
@@ -2365,6 +2441,7 @@ class PlaybackActivity : PrivacyActivity() {
                 }
             }
         }
+        updateDurationVisibility()
         playerErrorPanel = mediaContext.column().apply {
             setBackgroundResource(R.drawable.playback_transport_background)
             setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -2384,9 +2461,20 @@ class PlaybackActivity : PrivacyActivity() {
         val transport = playerSurface.findViewById<LinearLayout>(R.id.playback_transport)
         ViewCompat.setOnApplyWindowInsetsListener(playerRoot) { _, insets ->
             val size = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            playerToolbar.setPadding(size.left, size.top, size.right, 0)
+            // Reserve the status line once. Showing or changing the rate cannot reflow the title,
+            // seek controls or overflow button, including on a narrow portrait display.
+            val statusHeight = if (!audio && !offlinePlayback && rateDisplay != RateDisplay.Off)
+                rateView.lineHeight + dp(4) else 0
+            val rateParams = rateView.layoutParams as FrameLayout.LayoutParams
+            val rateEnd = (if (rateView.layoutDirection == View.LAYOUT_DIRECTION_RTL) size.left else size.right) + dp(18)
+            if (rateParams.marginEnd != rateEnd || rateParams.topMargin != size.top + dp(3)) {
+                rateParams.marginEnd = rateEnd
+                rateParams.topMargin = size.top + dp(3)
+                rateView.layoutParams = rateParams
+            }
+            playerToolbar.setPadding(size.left, size.top + statusHeight, size.right, 0)
             (playerToolbar.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-                val height = dp(56) + size.top
+                val height = dp(56) + size.top + statusHeight
                 if (params.height != height) {
                     params.height = height
                     playerToolbar.layoutParams = params
@@ -2398,7 +2486,7 @@ class PlaybackActivity : PrivacyActivity() {
             val margin = dp(12)
             diagnostics?.let { panel ->
                 val params = panel.layoutParams as FrameLayout.LayoutParams
-                val top = dp(62) + safeControls.top
+                val top = dp(62) + safeControls.top + statusHeight
                 val left = safeControls.left + margin
                 val right = safeControls.right + margin
                 if (params.topMargin != top || params.leftMargin != left || params.rightMargin != right) {
@@ -2432,15 +2520,18 @@ class PlaybackActivity : PrivacyActivity() {
     }
 
     private fun updateDurationVisibility() {
-        val surface = view ?: return
-        val known = player.duration != C.TIME_UNSET && player.duration >= 0L
-        surface.findViewById<TextView>(androidx.media3.ui.R.id.exo_duration).showWhen(known)
-        surface.findViewById<TextView>(R.id.playback_unknown_duration).showWhen(!known)
+        val current = player.currentMediaItem
+        val measured = player.duration.takeIf {
+            it > 0 && current?.mediaId == mediaId && current.localConfiguration?.tag == sourceRevision
+        }
+        if (measured != null) durationHintMs = measured
+        view?.findViewById<PlaybackTimeline>(R.id.playback_timeline)?.showDuration(measured, durationHintMs)
     }
 
     private fun updateChrome() {
         if (!::playerToolbar.isInitialized || !::playerErrorPanel.isInitialized) return
         val videoOnly = systemVideoOnly
+        updateRateLabel()
         videoLayer?.view?.showWhen(playerError == null)
         unlockControls.showWhen(controlsLocked && !videoOnly)
         gestures?.update(enabled = !videoOnly && !controlsLocked && playerError == null && InAppPlayback.mini.value !== this,
@@ -2883,7 +2974,16 @@ class PlaybackActivity : PrivacyActivity() {
         val sessionOwner = history.currentAccountScope()
         val cacheOwner = history.verifiedAccountScope()
         val cache = DriveListingCache(applicationContext)
+        val parentId = intent.getStringExtra("playbackParent")
+        val model = (application as DroidApplication).activeCloudModel
+        val access = model?.playbackAccess()
         showCloudSubtitlePicker(this, subtitleFolderPath,
+            resolveInitialPath = if (parentId.isNullOrBlank() || model == null || access == null ||
+                access.stamp != playbackAccountSession || access.owner != cacheOwner) null else ({
+                val route = model.subtitleFolderRoute(access, parentId)
+                if (episode == episodeGeneration.value && ownsPlaybackData()) subtitleFolderPath = route
+                route
+            }),
             readFolder = { parent ->
                 val ticket = cache.beginRead()
                 val response = subtitleRequest("files", "parent" to parent) as? JSONArray
@@ -2901,7 +3001,8 @@ class PlaybackActivity : PrivacyActivity() {
                 }.getOrNull() ?: cache.read(owner,parent)
             } },
             isCurrentAccount = {
-                episode == episodeGeneration.value && sessionOwner != null && sessionOwner == history.currentAccountScope()
+                episode == episodeGeneration.value && ownsPlaybackData() && sessionOwner != null &&
+                    sessionOwner == history.currentAccountScope()
             },
             onSelected = { file ->
                 if (episode == episodeGeneration.value) attachCloudSubtitle(CloudSubtitle(file.id, file.name))

@@ -28,6 +28,7 @@ import com.snaix.pikpak.library.metadata.LibraryMetadataProvider
 import com.snaix.pikpak.library.tmdb.validTmdbToken
 import com.snaix.pikpak.player.MiniPlayerHostActivity
 import com.snaix.pikpak.player.PlaybackAccess
+import com.snaix.pikpak.player.PlaybackQuality
 import com.snaix.pikpak.player.danmaku.addDanmakuSettings
 import com.snaix.pikpak.player.video.VideoQualitySettings
 import com.snaix.pikpak.player.video.frameInterpolationLabel
@@ -39,6 +40,7 @@ import com.snaix.pikpak.update.AUTO_APP_UPDATE_DEFAULT
 import com.snaix.pikpak.update.installedAppVersion
 import com.snaix.pikpak.workspace.DrawerQuotaDensity
 import com.snaix.pikpak.workspace.DrawerQuotaKind
+import dev.oneuiproject.oneui.ktx.provideSummary
 import com.snaix.pikpak.workspace.DrawerQuotaPreferences
 import com.snaix.pikpak.workspace.Page
 import dev.oneuiproject.oneui.layout.ToolbarLayout
@@ -429,38 +431,12 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
             isIconSpaceReserved = false
         })
-        if (context.hasOneUiPalette()) addPreference(Preference(context).apply {
-            key = APPEARANCE_SYSTEM_COLORS
-            isPersistent = false
-            isIconSpaceReserved = false
-            setTitle(R.string.settings_one_ui_palette)
-            setSummary(R.string.settings_one_ui_palette_hint)
-            // Some One UI releases expose Wallpaper and style directly. Keep the directions
-            // when the settings panel is missing or unavailable for the current profile.
-            val panel = Intent("android.settings.WALLPAPER_SETTINGS").setPackage("com.android.settings")
-            isSelectable = panel.resolveActivity(context.packageManager) != null
-            setOnPreferenceClickListener {
-                try {
-                    startActivity(panel)
-                } catch (_: ActivityNotFoundException) {
-                    isSelectable = false
-                } catch (_: SecurityException) {
-                    isSelectable = false
-                }
-                true
-            }
-        }) else if (android.os.Build.VERSION.SDK_INT >= 31) addPreference(SwitchPreferenceCompat(context).apply {
+        // An active Samsung overlay owns the palette, including dialogs and switches.
+        if (android.os.Build.VERSION.SDK_INT >= 31 && !context.hasOneUiPalette()) addPreference(SwitchPreferenceCompat(context).apply {
             key = APPEARANCE_SYSTEM_COLORS
             setTitle(R.string.settings_system_colors)
             setSummaryOn(R.string.settings_palette_system)
             setSummaryOff(R.string.settings_palette_blue)
-            setDefaultValue(true)
-            isIconSpaceReserved = false
-        })
-        addPreference(SwitchPreferenceCompat(context).apply {
-            key = APPEARANCE_THUMBNAILS
-            setTitle(R.string.workspace_settings_thumbnails)
-            setSummary(R.string.workspace_settings_thumbnails_description)
             setDefaultValue(true)
             isIconSpaceReserved = false
         })
@@ -478,6 +454,22 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
             summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
             isIconSpaceReserved = false
         })
+        category(R.string.drawer_drive_destination).apply {
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = APPEARANCE_THUMBNAILS
+                setTitle(R.string.workspace_settings_thumbnails)
+                setSummary(R.string.workspace_settings_thumbnails_description)
+                setDefaultValue(true)
+                isIconSpaceReserved = false
+            })
+            addPreference(SwitchPreferenceCompat(context).apply {
+                key = DRIVE_FOLDER_STATS
+                setTitle(R.string.workspace_settings_folder_stats)
+                setSummary(R.string.workspace_settings_folder_stats_description)
+                setDefaultValue(true)
+                isIconSpaceReserved = false
+            })
+        }
         category(R.string.drawer_quota_category).apply {
             addPreference(MultiSelectListPreference(context).apply {
                 key = DrawerQuotaPreferences.VISIBLE_KEY
@@ -507,6 +499,20 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
 
     private fun PreferenceScreen.addPlaybackSettings() {
         val video = VideoQualitySettings(context.appearancePreferences())
+        addPreference(ListPreference(context).apply {
+            key = PLAYBACK_DEFAULT_QUALITY
+            setTitle(R.string.playback_default_quality)
+            setDialogTitle(R.string.playback_default_quality)
+            entries = PlaybackQuality.entries.map { it.label(context) }.toTypedArray()
+            entryValues = PlaybackQuality.entries.map { it.value }.toTypedArray()
+            setDefaultValue(PlaybackQuality.Original.value)
+            provideSummary {
+                val choice = PlaybackQuality.read(value)
+                if (choice == PlaybackQuality.Original) choice.label(context)
+                else getString(R.string.playback_default_quality_summary, choice.label(context))
+            }
+            isIconSpaceReserved = false
+        })
         addPreference(Preference(context).apply {
             key = "player_video_processing"
             setTitle(R.string.video_processing_title)
@@ -525,11 +531,21 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
                 true
             }
         })
+        addPreference(ListPreference(context).apply {
+            key = PLAYBACK_RATE_DISPLAY
+            setTitle(R.string.playback_rate_title)
+            setDialogTitle(R.string.playback_rate_title)
+            entries = RateDisplay.entries.map { getString(it.label) }.toTypedArray()
+            entryValues = RateDisplay.entries.map { it.name }.toTypedArray()
+            setDefaultValue(RateDisplay.Automatic.name)
+            summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            isIconSpaceReserved = false
+        })
         metadataAction("subtitle_defaults", R.string.subtitle_settings) {
             val memory = com.snaix.pikpak.player.SubtitleMemory(context)
             com.snaix.pikpak.player.showSubtitleOptions(context, memory.defaults(), { isResumed }, memory::saveDefaults)
         }
-        addDanmakuSettings(this)
+        addDanmakuSettings(category(R.string.playback_comments_group))
     }
 
     private fun PreferenceScreen.addDeveloperSettings() {
@@ -560,6 +576,9 @@ class WorkspacePreferencesFragment : PreferenceFragmentCompat() {
 
     override fun onResume() {
         super.onResume()
+        findPreference<ListPreference>(PLAYBACK_DEFAULT_QUALITY)?.let {
+            it.value = VideoQualitySettings(requireContext().appearancePreferences()).defaultQuality.value
+        }
         findPreference<Preference>(SettingsSection.Developer.name)?.isVisible = DeveloperOptions.isEnabled(requireContext())
         findPreference<Preference>("app_language")?.let { language ->
             val selected = AppLanguages.current(requireContext())[0]

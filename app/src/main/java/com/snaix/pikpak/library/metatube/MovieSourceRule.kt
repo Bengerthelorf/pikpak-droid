@@ -161,7 +161,8 @@ internal class MovieRulePage(obj: JSONObject, isList: Boolean) {
     val items = if (isList) locator(obj.getString("items"), json) else null
     val context = obj.child("context")?.let(::RuleContext)
     val fields = obj.getJSONObject("fields").let { values ->
-        val allowed = setOf("id", "number", "title", "cover", "summary", "release", "duration", "studio", "cast", "genres")
+        val allowed = setOf("id", "number", "title", "cover", "summary", "release", "duration", "studio", "cast", "genres") +
+            if (isList) emptySet() else setOf("stills", "director", "series")
         require(values.has("number") && values.has("title") && (!isList || values.has("id"))) { "Missing movie fields" }
         values.keys().asSequence().associateWith { key ->
             require(key in allowed) { "Unknown movie field $key" }
@@ -254,6 +255,7 @@ internal class MovieSourceRule(obj: JSONObject) {
     private val artwork = obj.child("artwork")
     val cover = RuleUrlPolicy(artwork?.child("cover"))
     val portrait = RuleUrlPolicy(artwork?.child("portrait"))
+    val still = RuleUrlPolicy(artwork?.child("still"))
     val profile = artwork?.child("profile")?.let(::RuleProfile)
-    init { artwork?.allowKeys("cover", "portrait", "profile") }
+    init { artwork?.allowKeys("cover", "portrait", "profile", "still") }
 }

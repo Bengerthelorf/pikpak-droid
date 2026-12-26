@@ -48,15 +48,33 @@ internal class PlaybackControlRows(context: Context, attrs: AttributeSet?) : Lin
 
 internal class PlaybackTimeline(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
     private lateinit var clocks: List<TextView>
+    private lateinit var duration: TextView
+    private lateinit var fallback: TextView
+    private lateinit var seekBar: PlaybackSeekBar
     private val longestClock = elapsedPlaybackTime(35_999_999_000L) // 9999:59:59
 
     override fun onFinishInflate() {
         super.onFinishInflate()
-        clocks = listOf(
-            findViewById(androidx.media3.ui.R.id.exo_position),
-            findViewById(androidx.media3.ui.R.id.exo_duration),
-            findViewById(R.id.playback_unknown_duration),
-        )
+        duration = findViewById(androidx.media3.ui.R.id.exo_duration)
+        fallback = findViewById(R.id.playback_unknown_duration)
+        seekBar = findViewById(androidx.media3.ui.R.id.exo_progress)
+        clocks = listOf(findViewById(androidx.media3.ui.R.id.exo_position), duration, fallback)
+    }
+
+    fun showDuration(measured: Long?, hint: Long?) {
+        seekBar.setDurationHint(hint)
+        val known = measured != null && measured > 0L
+        duration.showWhen(known)
+        fallback.showWhen(!known)
+        if (known) return
+        // Let Media3 own exo_duration. Its clock rounds to the nearest second.
+        if (hint != null && hint > 0) {
+            fallback.text = elapsedPlaybackTime(hint)
+            fallback.contentDescription = null
+        } else {
+            fallback.setText(R.string.playback_unknown_duration)
+            fallback.contentDescription = context.getString(R.string.playback_unknown_duration_description)
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

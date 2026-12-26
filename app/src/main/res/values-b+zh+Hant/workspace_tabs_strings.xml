@@ -3,4 +3,8 @@
     <string name="workspace_tab_new">在此新增分頁</string>
     <string name="workspace_tab_close">關閉目前分頁</string>
     <string name="workspace_tab_missing">此目錄已失效，已開啟最近可用的上層目錄。</string>
+    <string name="drive_root_title">根目錄</string>
+    <string name="drive_go_to_root">返回雲端硬碟根目錄</string>
+    <string name="drive_current_location">%1$s，目前位置</string>
+    <string name="drive_toggle_sort">%1$s，切換至%2$s</string>
 </resources>

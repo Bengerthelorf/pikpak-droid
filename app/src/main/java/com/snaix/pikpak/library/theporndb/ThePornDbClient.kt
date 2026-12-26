@@ -54,10 +54,12 @@ internal data class ThePornDbMatch(
     override val cast: List<String>,
     override val genres: List<String>,
     val posterUrl: String?,
+    val stills: List<String> = emptyList(),
 ) : AdultLibraryMetadata {
     fun json() = JSONObject().put("id", id).put("number", number).put("title", title)
         .put("summary", summary).put("release", release).put("duration", duration).put("studio", studio)
         .put("cast", JSONArray(cast)).put("genres", JSONArray(genres)).put("posterUrl", posterUrl)
+        .apply { if (stills.isNotEmpty()) put("stills", JSONArray(stills.take(24))) }
 
     companion object {
         fun from(json: JSONObject): ThePornDbMatch? {
@@ -67,7 +69,7 @@ internal data class ThePornDbMatch(
             return ThePornDbMatch(id, number, title, json.text("summary", 4000).orEmpty(),
                 json.release("release"), json.optInt("duration").takeIf { it in 1..1800 },
                 json.text("studio", 120).orEmpty(), names(json.optJSONArray("cast")), names(json.optJSONArray("genres")),
-                thePornDbPosterUrl(json.opt("posterUrl") as? String))
+                thePornDbPosterUrl(json.opt("posterUrl") as? String), json.stillImages())
         }
     }
 }
@@ -212,6 +214,19 @@ private fun numberMatches(requested: String, raw: String?): Boolean {
         value == "FC2PPV${requested.substringAfterLast('-')}")
 }
 
+private fun JSONObject.stillImages(): List<String> {
+    val images = optJSONArray("stills") ?: optJSONArray("screenshots") ?: return emptyList()
+    return (0 until minOf(images.length(), 24)).mapNotNull { index ->
+        when (val value = images.opt(index)) {
+            is String -> thePornDbPosterUrl(value)
+            is JSONObject -> listOf("large", "url", "medium", "full").firstNotNullOfOrNull {
+                thePornDbPosterUrl(value.opt(it) as? String)
+            }
+            else -> null
+        }
+    }.distinct()
+}
+
 private fun JSONObject.toMatch(id: String, number: String): ThePornDbMatch? {
     val title = text("title", 240) ?: return null
     val duration = (opt("duration") as? Number)?.toDouble()?.takeIf { it in 1.0..108_000.0 }
@@ -220,7 +235,8 @@ private fun JSONObject.toMatch(id: String, number: String): ThePornDbMatch? {
     val poster = listOf(posters?.opt("medium"), posters?.opt("large"), opt("poster"), posters?.opt("small"),
         posters?.opt("full"), opt("poster_image"), opt("image")).firstNotNullOfOrNull { thePornDbPosterUrl(it as? String) }
     return ThePornDbMatch(id, number, title, text("description", 4000).orEmpty(), release("date"), duration,
-        optJSONObject("site")?.text("name", 120).orEmpty(), names(optJSONArray("performers")), names(optJSONArray("tags")), poster)
+        optJSONObject("site")?.text("name", 120).orEmpty(), names(optJSONArray("performers")), names(optJSONArray("tags")), poster,
+        stillImages().filterNot { it == poster })
 }
 
 private fun JSONObject.text(key: String, limit: Int): String? =

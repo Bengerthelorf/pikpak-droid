@@ -11,7 +11,7 @@
     <string name="test_default">還原預設</string>
     <string name="test_clear">清除</string>
     <string name="test_lookup">測試查詢</string>
-    <string name="test_enabled">測試已啟用的來源</string>
+    <string name="test_enabled">測試已啟用的 JSON 來源</string>
     <string name="library_metadata_deferred">影視庫已更新 · %1$d 項資料暫時無法取得</string>
     <string name="match_none">未配對</string>
     <string name="details_none">暫無詳情</string>
@@ -22,8 +22,8 @@
     <string name="settings_general">一般</string>
     <string name="settings_media">媒體</string>
     <string name="settings_data">資料與儲存</string>
-    <string name="settings_nav">首頁與導覽</string>
-    <string name="nav_hint">啟動頁、側欄</string>
+    <string name="settings_nav">首頁與瀏覽</string>
+    <string name="nav_hint">啟動頁、資料夾封面與統計、側欄</string>
     <string name="system_group">系統整合</string>
     <string name="system_hint">主畫面小工具、檔案選擇器</string>
     <string name="settings_sync">同步</string>

@@ -3,4 +3,8 @@
     <string name="workspace_tab_new">在此新建分页</string>
     <string name="workspace_tab_close">关闭当前分页</string>
     <string name="workspace_tab_missing">此目录已失效，已打开最近可用的上级目录。</string>
+    <string name="drive_root_title">根目录</string>
+    <string name="drive_go_to_root">返回云盘根目录</string>
+    <string name="drive_current_location">%1$s，当前位置</string>
+    <string name="drive_toggle_sort">%1$s，切换到%2$s</string>
 </resources>

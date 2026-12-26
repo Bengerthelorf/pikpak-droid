@@ -47,6 +47,8 @@ internal data class WorkspaceRow(
     val hasSelectedDescendants: Boolean = false,
     val toggleSelection: (() -> Boolean)? = null,
     val driveMetadata: (() -> DriveRowMetadata)? = null,
+    val driveHeader: DrivePresentation? = null,
+    val reverseSort: (() -> Unit)? = null,
     val drag: ((View) -> Boolean)? = null,
     val libraryHero: LibraryHero? = null,
     val libraryPlaceholder: Boolean = false,
@@ -120,6 +122,9 @@ internal class WorkspaceAdapter(
     private fun hasDivider(items: List<WorkspaceRow>, position: Int) = !items[position].section &&
         position < items.lastIndex && !items[position + 1].section && items[position + 1].tile == null
 
+    fun cachedThumbnail(position: Int): Bitmap? =
+        rows.getOrNull(position)?.thumbnail?.let { previews.cachedThumbnail(it)?.bitmap }
+
     fun previewRows(start: Int): List<WorkspaceRow> {
         val first = start.coerceIn(0, rows.size)
         return rows.subList(first, (first + 40).coerceAtMost(rows.size)).map {
@@ -133,7 +138,7 @@ internal class WorkspaceAdapter(
             it.copy(onLongClick = null, overflow = null, thumbnail = null, previewThumbnail = null,
                 thumbnailBitmap = null, tile = it.tile?.copy(cover = null, tmdbPoster = null, adultPoster = null),
                 libraryHero = null, libraryShelf = shelf, libraryGenre = it.libraryGenre?.copy(posters = emptyList()),
-                toggleSelection = null, drag = null, action = null)
+                toggleSelection = null, drag = null, reverseSort = null, action = null)
         }
     }
 
@@ -146,6 +151,7 @@ internal class WorkspaceAdapter(
     fun shelfKey(position: Int) = rows.getOrNull(position)?.libraryShelf?.key
 
     override fun getItemViewType(position: Int) = when {
+        rows[position].driveHeader != null -> 8
         rows[position].emptyAction != null -> 7
         rows[position].facets != null -> 6
         rows[position].libraryGenre != null -> 5
@@ -162,6 +168,7 @@ internal class WorkspaceAdapter(
             2 -> LibraryWorkHeroHolder(parent.context, scope, onLibraryColors)
             3 -> LibraryEpisodeShelfHolder(parent.context, scope, previews, libraryShelfPositions)
             4 -> LibraryMetadataPlaceholderHolder(parent.context)
+            8 -> DriveHeader(parent.context)
             7 -> EmptyHolder(parent.context)
             6 -> FacetHolder(parent.context)
             5 -> LibraryGenreHolder(parent.context, scope)
@@ -180,6 +187,7 @@ internal class WorkspaceAdapter(
         val row = rows[position]
         holder.itemView.setTag(R.id.workspace_list, row.fileId)
         when (holder) {
+            is DriveHeader -> holder.bind(row)
             is EmptyHolder -> holder.bind(row)
             is FacetHolder -> holder.bind(checkNotNull(row.facets))
             is DriveTileHolder -> holder.bind(row)
@@ -354,8 +362,10 @@ internal class WorkspaceAdapter(
                 else -> 2
             }
             detail.ellipsize = TextUtils.TruncateAt.END
-            val drawable = row.icon?.let { context.icon(it, emphasis) }
-            iconFrame.bind(row.thumbnail, previews, scope, drawable, readyBitmap = row.thumbnailBitmap)
+            val driveFolder = metadata != null && row.icon == Symbol.Folder
+            val drawable = row.icon?.let { context.icon(if (driveFolder) Symbol.FolderFilled else it, emphasis) }
+            iconFrame.bind(row.thumbnail, previews, scope, drawable, readyBitmap = row.thumbnailBitmap,
+                placeholderSize = if (driveFolder) 44 else null)
             iconFrame.showWhen(drawable != null || row.thumbnail != null || row.thumbnailBitmap != null)
             val preview = row.previewThumbnail
             iconFrame.contentDescription = preview?.let { appString(R.string.ui_preview_item, row.title) }

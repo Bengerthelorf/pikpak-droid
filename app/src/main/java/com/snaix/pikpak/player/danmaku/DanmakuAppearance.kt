@@ -10,7 +10,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.widget.AppCompatSeekBar
 import androidx.preference.Preference
-import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import com.snaix.pikpak.R
 import com.snaix.pikpak.ui.controlTouchSize
@@ -50,7 +49,7 @@ internal data class DanmakuAppearance(
 
 internal const val AUTO_DANMAKU = "auto_library_danmaku"
 
-internal fun addDanmakuSettings(screen: PreferenceScreen) {
+internal fun addDanmakuSettings(screen: androidx.preference.PreferenceGroup) {
     val context = screen.context
     val prefs = context.danmakuPreferences()
     screen.addPreference(SwitchPreferenceCompat(context).apply {

@@ -10,7 +10,7 @@
     <string name="subtitle_browse_drive">Browse PikPak Drive</string>
     <string name="video_processing_title">Video quality &amp; motion</string>
     <string name="video_processing_mode">Processing</string>
-    <string name="video_target">Target resolution</string>
+    <string name="video_target">Output resolution</string>
     <string name="video_auto">Automatic · smooth playback</string>
     <string name="video_balanced">Balanced · detail enhancement</string>
     <string name="video_cinema">Quality · live action</string>
@@ -20,7 +20,7 @@
     <string name="playback_upscale_fallback">Video processing could not start. Direct playback has resumed.</string>
     <item type="id" name="playback_quality" />
     <string name="video_none">None</string>
-    <string name="video_source_column">Source resolution</string>
+    <string name="video_source_column">Stream quality</string>
     <string name="video_custom_size">Custom…</string>
     <string name="video_custom_hint">Short edge in pixels (1–2160)</string>
     <string name="video_mode_auto_detail">Uses balanced MuLUT processing and moves to a smaller processing size during frame drops or power saving.</string>
@@ -48,4 +48,8 @@
     <string name="video_fewer_resolutions">Fewer resolutions</string>
     <string name="video_mode_button">Processing · %1$s</string>
     <string name="video_suggested_size">Suggested %1$s</string>
+    <string name="playback_default_quality">Default playback quality</string>
+    <string name="playback_default_quality_summary">%1$s · If unavailable, tries a lower quality first</string>
+    <string name="playback_quality_set_default">Use %1$s by default</string>
+    <string name="playback_quality_is_default">Default playback quality · %1$s</string>
 </resources>

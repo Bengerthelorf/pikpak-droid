@@ -3,4 +3,8 @@
     <string name="workspace_tab_new">New tab here</string>
     <string name="workspace_tab_close">Close current tab</string>
     <string name="workspace_tab_missing">This folder is unavailable. Opened the nearest available parent.</string>
+    <string name="drive_root_title">Root folder</string>
+    <string name="drive_go_to_root">Go to drive root</string>
+    <string name="drive_current_location">%1$s, current folder</string>
+    <string name="drive_toggle_sort">%1$s, switch to %2$s</string>
 </resources>

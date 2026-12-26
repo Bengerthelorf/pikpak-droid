@@ -1,7 +1,10 @@
 package com.snaix.pikpak.library.ui
 
 import com.snaix.pikpak.library.metadata.ActorPortraits
+import android.animation.ValueAnimator
 import android.content.Context
+import android.view.animation.OvershootInterpolator
+import kotlin.math.abs
 import android.icu.text.AlphabeticIndex
 import android.icu.text.Collator
 import android.icu.util.ULocale
@@ -9,6 +12,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
+import android.view.accessibility.AccessibilityManager
 import android.widget.*
 import kotlinx.coroutines.*
 import androidx.appcompat.app.AlertDialog
@@ -71,14 +77,41 @@ internal class NameIndex private constructor(locale: Locale) {
     }
 }
 
+/** Pull the trailing edge only while crossing a boundary. Both ends settle on a round dot. */
+internal fun indexStretch(position: Float, target: Int): Float {
+    val delta = target - position
+    val phase = abs(delta).coerceIn(0f, 1f)
+    return kotlin.math.sign(delta) * 2.4f * phase * (1f - phase)
+}
+
+/** The previous cell has a short hold zone to avoid toggling on finger jitter. */
+internal fun indexCell(position: Float, previous: Int, count: Int): Int {
+    if (count <= 0) return -1
+    if (previous in 0 until count && position >= previous - .08f && position < previous + 1.08f) return previous
+    return position.toInt().coerceIn(0, count - 1)
+}
+
 internal class NameRail(context: Context) : SeslIndexScrollView(context) {
     private var active = 0
     private var dragging = false
+    // Several short sections can occupy the same row. A programmatic jump must not
+    // immediately select the first item of that row, or the final bucket near the end.
+    private var fromIndex = false
+    private var markerPosition = 0f
+    private val snap = ValueAnimator().apply {
+        addUpdateListener {
+            markerPosition = it.animatedValue as Float
+            invalidate()
+        }
+    }
+    private val magnet = OvershootInterpolator(.85f)
+    private val fastSnap = android.view.animation.DecelerateInterpolator(1.8f)
 
     // SESL supplies the actual track bounds, including its end padding. Paint behind
     // the current bucket so the marker and the touch targets share the same scale.
+    // SESL 8 reserves 4dp at each end of its index bar.
+    private val inset = context.dp(4).toFloat()
     private val trackBackground = object : GradientDrawable() {
-        private val inset = resources.getDimension(androidx.indexscroll.R.dimen.sesl_indexbar_content_padding)
         private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = androidx.core.graphics.ColorUtils.setAlphaComponent(context.accentColor(), 105)
         }
@@ -91,9 +124,14 @@ internal class NameRail(context: Context) : SeslIndexScrollView(context) {
             super.draw(canvas)
             if (labels.isEmpty()) return
             val step = (bounds.height() - 2 * inset) / labels.size
-            val center = bounds.top + inset + (active + .5f) * step
+            // Only the highlight moves. Rows and the destinations remain discrete ICU buckets.
+            val center = bounds.top + inset + (markerPosition + .5f) * step
             val radius = minOf(step * .5f, bounds.width() * .5f)
-            if (radius > 0) canvas.drawCircle(bounds.exactCenterX(), center, radius, marker)
+            if (radius <= 0f) return
+            val stretch = indexStretch(markerPosition, active) * radius
+            val x = bounds.exactCenterX()
+            canvas.drawRoundRect(x - radius, center - radius - maxOf(0f, stretch),
+                x + radius, center + radius - minOf(0f, stretch), radius, radius, marker)
         }
     }
 
@@ -103,14 +141,41 @@ internal class NameRail(context: Context) : SeslIndexScrollView(context) {
         overlay.clear()
     }
 
-    fun track(label: String?) {
-        if (!dragging) highlight(labels.indexOf(label).coerceAtLeast(0))
+    override fun onDetachedFromWindow() {
+        removeCallbacks(dispatch)
+        pending = null
+        dragging = false
+        fromIndex = false
+        snap.cancel()
+        markerPosition = active.toFloat()
+        super.onDetachedFromWindow()
     }
 
-    private fun highlight(index: Int) {
-        if (active == index) return
+    fun followList() { fromIndex = false }
+
+    fun track(label: String?) {
+        // RecyclerView can have NO_POSITION for one layout pass. Never bounce to the first letter.
+        if (dragging || fromIndex || pending != null) return
+        val index = labels.indexOf(label)
+        if (index >= 0) highlight(index)
+    }
+
+    private fun highlight(index: Int, animate: Boolean = true) {
+        if (index !in labels.indices || (animate && active == index)) return
+        snap.cancel()
         active = index
-        invalidate()
+        val distance = abs(index - markerPosition)
+        if (!animate || !isLaidOut || !isShown || !ValueAnimator.areAnimatorsEnabled() || distance < .01f) {
+            markerPosition = index.toFloat()
+            invalidate()
+            return
+        }
+        // Retarget from the drawn location, including halfway through the preceding step.
+        // A fling should never queue one animation per skipped group.
+        snap.setFloatValues(markerPosition, index.toFloat())
+        snap.duration = if (distance <= 1.4f) 168L else 115L
+        snap.interpolator = if (distance <= 1.4f) magnet else fastSnap
+        snap.start()
     }
 
     private var targets = emptyList<Int>()
@@ -123,39 +188,94 @@ internal class NameRail(context: Context) : SeslIndexScrollView(context) {
         if (target != null && isShown) jump(target)
     }
 
+    private var touchIndex = -1
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+
+    private fun selectIndex(index: Int) {
+        val target = targets.getOrNull(index) ?: return
+        fromIndex = true
+        highlight(index)
+        if (pending == null) postOnAnimation(dispatch)
+        pending = target
+    }
+
+    private fun releaseIndex() {
+        dragging = false
+        touchIndex = -1
+        removeCallbacks(dispatch)
+        dispatch.run()
+    }
+
+    // SESL delays a stationary press by 200ms, so a short tap without MOVE can be lost.
+    // Handle a single contact on the painted rail directly. Keep SESL accessibility navigation.
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (accessibility?.isTouchExplorationEnabled == true) return super.onTouchEvent(event)
+        val bounds = trackBackground.bounds
+        val height = bounds.height() - 2f * inset
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val edge = context.dp(5)
+            if (labels.size < 2 || height <= 0 || event.x < bounds.left - edge || event.x > bounds.right + edge ||
+                event.y < bounds.top || event.y > bounds.bottom) return false
+            parent?.requestDisallowInterceptTouchEvent(true)
+            dragging = true
+            touchIndex = -1
+        } else if (!dragging) return false
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || height <= 0 || labels.isEmpty()) {
+            pending = null
+            releaseIndex()
+            parent?.requestDisallowInterceptTouchEvent(false)
+            return true
+        }
+        val index = indexCell((event.y - bounds.top - inset) * labels.size / height, touchIndex, labels.size)
+        if (index != touchIndex) {
+            touchIndex = index
+            if (index != active) {
+                performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 34)
+                    HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
+            }
+            selectIndex(index)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            releaseIndex()
+            parent?.requestDisallowInterceptTouchEvent(false)
+            performClick()
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     init {
         visibility = GONE
         setIndexBarTextMode(true)
         setIndexBarBackgroundDrawable(trackBackground)
         enableScrollThumb(false)
         setOnIndexBarEventListener(object : OnIndexBarEventListener {
-            override fun onIndexChanged(index: Int) {
-                highlight(index)
-                // Coalesce jumps while the finger passes over many groups.
-                if (pending == null) postDelayed(dispatch, 65)
-                pending = targets.getOrNull(index)
-            }
+            override fun onIndexChanged(index: Int) = selectIndex(index)
             override fun onPressed(y: Float) { dragging = true }
-            override fun onReleased(y: Float) {
-                dragging = false
-                removeCallbacks(dispatch)
-                dispatch.run()
-            }
+            override fun onReleased(y: Float) = releaseIndex()
         })
     }
 
     fun bind(entries: Map<String, Int>, select: (Int) -> Unit) {
         jump = select
         val next = entries.values.toList()
-        if (targets != next) {
+        val names = entries.keys.toList()
+        if (targets != next || names != labels) {
             removeCallbacks(dispatch)
             pending = null
+            dragging = false
+            fromIndex = false
             targets = next
         }
         visibility = if (entries.size > 1) VISIBLE else GONE
-        if (entries.keys.toList() != labels) {
-            labels = entries.keys.toList()
-            highlight(0)
+        if (names != labels) {
+            snap.cancel()
+            labels = names
+            highlight(0, animate = false)
             if (labels.size > 1) setSimpleIndexScroll(labels.toTypedArray(), context.dp(26))
         }
     }
@@ -218,7 +338,9 @@ internal fun showFacetPicker(context: Context, actions: CloudActions, actors: Bo
         list.setSelection(0)
     }
     list.setOnScrollListener(object : AbsListView.OnScrollListener {
-        override fun onScrollStateChanged(view: AbsListView, state: Int) = Unit
+        override fun onScrollStateChanged(view: AbsListView, state: Int) {
+            if (state == AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) rail.followList()
+        }
         override fun onScroll(view: AbsListView, first: Int, count: Int, total: Int) {
             val position = if (first > 0 && !view.canScrollVertically(1)) total - 1 else first
             rail.track(visible.getOrNull(position)?.let(index::label))

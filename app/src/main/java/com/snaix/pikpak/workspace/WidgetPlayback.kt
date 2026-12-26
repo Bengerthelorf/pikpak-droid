@@ -13,7 +13,6 @@ import com.snaix.pikpak.drive.DriveListingCache
 import com.snaix.pikpak.drive.preview.PreviewDiskCache
 import com.snaix.pikpak.drive.preview.previewDiskKey
 import com.snaix.pikpak.library.*
-import com.snaix.pikpak.library.cache.legacyRecords
 import com.snaix.pikpak.library.metadata.LibraryMetadataProvider
 import com.snaix.pikpak.library.metatube.MetaTubeMatchStore
 import com.snaix.pikpak.library.metatube.metaTubeNumberInFilename
@@ -44,15 +43,7 @@ internal class WidgetLibrary(private val context: Context) {
         val queued = queue?.videos.orEmpty().associateBy(QueueVideo::id)
         val listings = DriveListingCache(context)
         val cachedFolders = mutableMapOf<String, Map<String, CloudFile>>()
-        val scoped = history.legacyRecords(owner).toMutableMap()
-        history.deviceRecords(owner).forEach { (id, device) ->
-            val legacy = scoped[id]
-            val legacyTime = legacy?.updatedAt?.cloudInstant()
-            val deviceTime = device.updatedAt?.cloudInstant()
-            scoped[id] = if (legacy != null && legacyTime != null && deviceTime != null && legacyTime > deviceTime) {
-                legacy.copy(title = device.title)
-            } else device
-        }
+        val scoped = history.localRecords(owner)
         val (records, finished) = history.shelf(owner, libraryWatchEvidence(history.cached(profile.coreOwner), scoped, queue))
         return records.values.asSequence().filter { it.fileId !in finished && !it.finished && it.resumeMs > 0 }
             .sortedByDescending { it.updatedAt?.cloudInstant() }

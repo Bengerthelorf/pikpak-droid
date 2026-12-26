@@ -78,6 +78,8 @@ internal class MovieRuleDocument(body: String, private val address: String, json
         }
         fun first(name: String) = read(name).firstOrNull().orEmpty()
         fun names(name: String) = read(name).map { it.take(120) }.distinct().take(24).toList()
+        fun stills() = read("stills").take(64).mapNotNull { resolveRuleUrl(address, it)?.toASCIIString() }
+            .filter { it.length <= 2048 }.distinct().take(24).toList()
         fun movie(provider: String, id: String): MetaTubeCandidate? {
             val raw = first("number").takeIf { it.length in 1..80 && it.none(Char::isISOControl) } ?: return null
             val number = metaTubeNumber(raw) ?: raw
@@ -105,7 +107,9 @@ internal class MovieRuleDocument(body: String, private val address: String, json
         }
         val photos = page.portraits?.let { extractPortraits(it, fields.scope) }
         return MetaTubeMatch(movie, fields.first("summary").take(4000), fields.first("release").take(10),
-            duration, fields.first("studio").take(120), fields.names("cast"), fields.names("genres"), portraits = photos)
+            duration, fields.first("studio").take(120), fields.names("cast"), fields.names("genres"), portraits = photos,
+            stills = fields.stills().filterNot { it == movie.deviceCover },
+            director = fields.first("director").take(120), series = fields.first("series").take(120))
     }
 
     private fun extractPortraits(rule: RulePortraits, scope: Any?): Map<String, String> {

@@ -63,7 +63,7 @@ internal class MetaTubeLibraryActions(
                 if (results.isEmpty()) showSearch(scope, query)
                 else actions.choices(title, results.map { candidate ->
                     val source = if (candidate.local) SourceCatalog.entries(context).find { it.provider == candidate.provider } else null
-                    Choice(candidate.title, Symbol.Movie, "${candidate.number} · ${source?.label ?: candidate.provider}") {
+                    Choice(candidate.title, Symbol.Movie, "${candidate.number} · ${source?.label ?: candidate.provider.removePrefix("Go_")}") {
                         request(scope, R.string.metatube_applying,
                             { model.applyMetaTube(scope, candidate) }) {}
                     }

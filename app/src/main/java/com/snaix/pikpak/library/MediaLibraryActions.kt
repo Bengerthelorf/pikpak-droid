@@ -306,10 +306,14 @@ internal class MediaLibraryActions(
             if (filtered.size > limit) more()
             // Named groups expand each work into every matching cast or tag bucket.
             // A filtered result is a single collection. Keep the saved grouping for browsing.
-            if (nsfwOrganization != null && !showingMatches) {
+            val order = nsfwOrganization?.let { it.sort to it.descending } ?: sort
+            val grouped = nsfwOrganization?.takeIf { !showingMatches && it.grouping != LibraryBrowseGrouping.None }
+            val byTitle = browse != null && grouped == null && order.first == LibraryBrowseSort.Title
+            if (grouped != null || byTitle) {
                 var remaining = limit
-                val sections = data.browseSections(filtered, nsfwOrganization)
-                if (nsfwOrganization.grouping == LibraryBrowseGrouping.Actor || nsfwOrganization.grouping == LibraryBrowseGrouping.Tag)
+                val sections = if (grouped != null) data.browseSections(filtered, grouped)
+                    else data.titleSections(filtered, order.second)
+                if (byTitle || grouped?.grouping == LibraryBrowseGrouping.Actor || grouped?.grouping == LibraryBrowseGrouping.Tag)
                     indexSections(sections)
                 if (sections.sumOf { it.works.size } > limit) more()
                 for (section in sections) {
@@ -321,7 +325,6 @@ internal class MediaLibraryActions(
                     remaining = (remaining - section.works.size).coerceAtLeast(0)
                 }
             } else {
-                val order = nsfwOrganization?.let { it.sort to it.descending } ?: sort
                 addAll((if (browse == null) filtered else data.sortedWorks(filtered, order)).take(limit).map(::tile))
             }
             if (browse != null) {
@@ -730,7 +733,8 @@ internal class MediaLibraryActions(
 
     fun detailRows(data: LibraryPresentation?, fileId: String, season: Int?, metadata: Map<Int, TmdbEpisode>, format: LibraryFormatResult?,
                    tmdbDetails: TmdbDetails?, metadataLoading: Boolean,
-                   loading: Boolean, thumbnails: Boolean, adultCover: Bitmap?): List<WorkspaceRow> = buildList {
+                   loading: Boolean, thumbnails: Boolean, adultCover: Bitmap?,
+                   stillsExpanded: Boolean = false, toggleStills: (() -> Unit)? = null): List<WorkspaceRow> = buildList {
         val access = model.playbackAccess()?.takeIf { it.owner == data?.owner }
         val route = model.location
         val work = data?.workContaining(fileId)
@@ -894,13 +898,34 @@ internal class MediaLibraryActions(
                     { if (current()) com.snaix.pikpak.LibraryWindow.open(context, model, model.browseRelated(filter(name))) }
                 }))
             }
+            // Start collapsed on every visit. The home page never requests these images.
+            val stills = data.stills(work)
+            if (stills.isNotEmpty() && toggleStills != null) {
+                val label = text(R.string.metadata_stills, stills.size)
+                val cards = if (!stillsExpanded) emptyList() else stills.mapIndexed { index, poster ->
+                    LibraryEpisodeCard(index.toString(), "", "", null, null, null, null,
+                        text(R.string.tmdb_gallery_page, index + 1, stills.size), adultPoster = poster)
+                }
+                add(WorkspaceRow(label, libraryShelf = LibraryEpisodeShelf(
+                    key = "${data.owner}:stills:$fileId", cards = cards, title = label,
+                    expanded = stillsExpanded, toggle = toggleStills,
+                    open = { index ->
+                        if (current()) showArtworkPager(context, actions, label, StillPages(context, stills),
+                            index.toIntOrNull() ?: 0, sensitive = true)
+                    },
+                )))
+            }
+            if (adultMatch is MetaTubeMatch) {
+                if (adultMatch.director.isNotBlank()) add(WorkspaceRow(text(R.string.metadata_director), adultMatch.director, Symbol.Person))
+                if (adultMatch.series.isNotBlank()) add(WorkspaceRow(text(R.string.metadata_series), adultMatch.series, Symbol.Movie))
+            }
             links(R.string.tmdb_cast, adultMatch.cast) { LibraryNsfwFilter(actor = it) }
             links(R.string.library_nsfw_tags_title, adultMatch.genres) { LibraryNsfwFilter(tags = setOf(it)) }
             val source = when (adultMatch) {
                 is MetaTubeMatch -> {
                     val movie = adultMatch.movie
                     val site = if (movie.local) SourceCatalog.entries(context).find { it.provider == movie.provider } else null
-                    text(R.string.metatube_source, site?.label ?: movie.provider)
+                    text(R.string.metatube_source, site?.label ?: movie.provider.removePrefix("Go_"))
                 }
                 is ThePornDbMatch -> text(R.string.theporndb_source, text(R.string.metadata_theporndb))
                 else -> null

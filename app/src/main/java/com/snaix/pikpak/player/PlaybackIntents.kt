@@ -98,6 +98,7 @@ internal object PlaybackIntents {
             .putExtra("playbackAccountScope", TransferHistory(context).verifiedAccountScope())
             .putExtra("reportWatchProgress", watchStart.verified)
             .putExtra("watchPosition", watchStart.position)
+            .putExtra("playbackDurationMs", watchStart.durationMs ?: -1L)
             .putExtra("watchWarning", watchStart.warning)
             .putExtra("name", file.name)
             .putExtra("playbackParent", file.parentId ?: folderPath.lastOrNull()?.id)
